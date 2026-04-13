@@ -23,6 +23,7 @@ if str(ROOT_DIR) not in sys.path:
 from ai_backend.rag.query.query_bo1_medical import retrieve
 from ai_backend.prompts.system_prompts import get_doctor_system_prompt
 from ai_backend.scoring.scorer import score_visit, get_coach_advice
+from ai_backend.scoring.pdf_report import generate_session_report
 
 load_dotenv()
 
@@ -224,7 +225,7 @@ with col_info:
 
 # ── Colonne gauche : Chat ─────────────────────────────────────────────────────
 with col_chat:
-    btn_col1, btn_col2, btn_col3 = st.columns(3)
+    btn_col1, btn_col2, btn_col3, btn_col4 = st.columns(4)
 
     with btn_col1:
         if st.button("🚀 Démarrer la simulation", type="primary", use_container_width=True):
@@ -267,6 +268,45 @@ with col_chat:
                 st.rerun()
 
     with btn_col3:
+        # ── Export PDF ─────────────────────────────────────────────────────
+        pdf_ready = (
+            st.session_state.score_data is not None
+            and "error" not in st.session_state.score_data
+        )
+        if pdf_ready:
+            with st.spinner("📄 Génération du rapport PDF..."):
+                try:
+                    pdf_bytes = generate_session_report(
+                        score_data=st.session_state.score_data,
+                        messages=st.session_state.messages,
+                        config=st.session_state.config,
+                        coach_feedback=st.session_state.coach_feedback or "",
+                        visit_number=st.session_state.visit_count,
+                    )
+                    doctor_slug = st.session_state.config.get("doctor_name", "medecin").replace(" ", "_")
+                    product_slug = st.session_state.config.get("product_focus", "produit").replace(" ", "_")
+                    from datetime import datetime
+                    date_slug = datetime.now().strftime("%Y%m%d_%H%M")
+                    filename = f"rapport_AVA_{date_slug}_{doctor_slug}_{product_slug}.pdf"
+
+                    st.download_button(
+                        label="📥 Télécharger le rapport PDF",
+                        data=pdf_bytes,
+                        file_name=filename,
+                        mime="application/pdf",
+                        use_container_width=True,
+                    )
+                except Exception as e:
+                    st.error(f"❌ Erreur génération PDF : {e}")
+        else:
+            st.button(
+                "📄 Exporter en PDF",
+                use_container_width=True,
+                disabled=True,
+                help="Évaluez d'abord votre visite pour générer le rapport PDF.",
+            )
+
+    with btn_col4:
         if st.button("🔄 Réinitialiser", use_container_width=True):
             st.session_state.messages = []
             st.session_state.simulation_active = False
