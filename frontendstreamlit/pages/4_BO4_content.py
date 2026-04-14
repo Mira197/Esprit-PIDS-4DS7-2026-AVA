@@ -2,17 +2,20 @@ import streamlit as st
 import sys
 import os
 
-# 👇 ajouter dossier services
-SERVICES_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "../../ai_backend/services/BO4")
+# 🔥 ROOT PATH (meilleure version)
+ROOT_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "../../")
 )
 
-if SERVICES_PATH not in sys.path:
-    sys.path.append(SERVICES_PATH)
+if ROOT_PATH not in sys.path:
+    sys.path.append(ROOT_PATH)
 
-# 👇 imports
-from BO4_llm_service import generate_caption
+# ✅ imports propres
+from ai_backend.services.BO4.BO4_llm_service import generate_caption
+from ai_backend.services.BO4.bo4_rag_service import product_exists_in_rag
 
+# ⚠️ email (à adapter)
+#from ai_backend.services.email_service import generate_email_content, send_email
 
 
 st.set_page_config(page_title="AVA BO4", layout="centered")
@@ -31,17 +34,23 @@ if st.button("🚀 Generate Caption"):
 
     if product_name:
 
-        with st.spinner("Génération en cours..."):
-            caption = generate_caption(product_name)
+        # 🔍 CHECK RAG
+        if not product_exists_in_rag(product_name):
+            st.error("❌ Product not found in database")
 
-        if "❌" in caption:
-            st.error(caption)
         else:
-            st.success("✅ Caption généré")
-            st.text_area("📢 Instagram Caption", caption, height=200)
+            with st.spinner("Génération en cours..."):
+                caption = generate_caption(product_name)
+
+            if "❌" in caption:
+                st.error(caption)
+            else:
+                st.success("✅ Caption généré")
+                st.text_area("📢 Instagram Caption", caption, height=200)
 
     else:
         st.warning("⚠️ entrer un nom produit")
+
 
 # =========================
 # 🔹 PARTIE EMAIL
@@ -67,7 +76,7 @@ if st.button("📤 Envoyer Email"):
             body=email_content
         )
 
-        if result == True:
+        if result is True:
             st.success("✅ Email envoyé avec succès")
         else:
             st.error(result)

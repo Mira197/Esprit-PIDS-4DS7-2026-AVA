@@ -1,5 +1,5 @@
-from BO4_caption_service import generate_instagram_caption
-from bo4_rag_service import search_product_context
+from ai_backend.services.BO4.BO4_caption_service import generate_instagram_caption
+from ai_backend.services.BO4.bo4_rag_service import search_product_context
 from dotenv import load_dotenv
 import os
 
