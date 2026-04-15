@@ -1,65 +1,93 @@
 #services/BO4/bo4_rag_service.py
+import re
 import chromadb
-from chromadb.utils import embedding_functions
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
 CHROMA_DIR = "ai_backend/rag/chroma_db"
 
-embedding_function = embedding_functions.SentenceTransformerEmbeddingFunction(
-    model_name="paraphrase-multilingual-MiniLM-L12-v2"
-)
+embedding_function = DefaultEmbeddingFunction()
 
 client = chromadb.PersistentClient(path=CHROMA_DIR)
 
+# ✅ FIXED: use "products" collection (not "global_docs")
 collection = client.get_or_create_collection(
-    name="global_docs",
+    name="products",
     embedding_function=embedding_function
 )
 
-# 🔍 récupérer contexte produit
-def search_product_context(query: str, n_results: int = 3):
+
+def search_product_context(query: str, n_results: int = 3) -> str:
     results = collection.query(
         query_texts=[query],
         n_results=n_results
     )
-
     documents = results.get("documents", [[]])[0]
-    context = "\n\n".join(documents)
-
-    return context
+    return "\n\n".join(documents)
 
 
-# 🔥 AJOUT IMPORTANT
+def _tokenize(text: str) -> set:
+    STOPWORDS = {
+        "ml", "mg", "g", "l", "le", "la", "les", "de", "du", "des",
+        "un", "une", "et", "en", "vital", "sa", "the", "for",
+        "sol", "solution", "spray", "creme", "cream", "lotion"
+    }
+    words = re.findall(r"[a-zA-Z\xc0-\xff0-9]+", text.lower())
+    return {w for w in words if len(w) >= 3 and w not in STOPWORDS}
+
+
 def product_exists_in_rag(product_name: str) -> bool:
     try:
-        results = collection.query(
+        user_tokens = _tokenize(product_name)
+        print(f"\n[RAG] LOOKUP: '{product_name}' | tokens={user_tokens}")
+
+        all_docs = collection.get(include=["metadatas", "documents"])
+        metadatas = all_docs.get("metadatas", [])
+        documents  = all_docs.get("documents", [])
+
+        print(f"[RAG] total docs in 'products' collection: {len(metadatas)}")
+
+        # Strategy 1: token match across ALL metadata values
+        # Handles "produit", "name", "product", or any future key
+        for i, meta in enumerate(metadatas):
+            if not meta:
+                continue
+            all_values = " ".join(str(v) for v in meta.values() if v)
+            rag_tokens = _tokenize(all_values)
+            common = user_tokens & rag_tokens
+            if common:
+                print(f"[RAG] ✅ Token match | meta={meta} | common={common}")
+                return True
+
+        # Strategy 2: token match on raw document text
+        for i, doc in enumerate(documents):
+            if not doc:
+                continue
+            doc_tokens = _tokenize(doc[:500])
+            common = user_tokens & doc_tokens
+            if common:
+                print(f"[RAG] ✅ Doc-text match | common={common}")
+                return True
+
+        # Strategy 3: semantic fallback
+        semantic = collection.query(
             query_texts=[product_name],
-            n_results=1,
-            include=["documents", "distances", "metadatas"]
+            n_results=3,
+            include=["distances", "metadatas"]
         )
+        distances = semantic.get("distances", [[]])[0]
+        metas     = semantic.get("metadatas", [[]])[0]
 
-        documents = results.get("documents", [[]])[0]
-        distances = results.get("distances", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
-
-        # 🔥 vérifier similarité avec seuil strict
-        if documents and distances:
-            score = distances[0]
-            print(f"[RAG DEBUG] query='{product_name}' | score={score:.4f} | doc_preview={documents[0][:80]}")
-
-            # ✅ Seuil strict : accepte uniquement les correspondances proches
-            # Distance cosine : 0 = identique, 2 = opposé
-            # < 0.3 = très proche (quasi même produit)
-            if score < 0.3:
+        for dist, meta in zip(distances, metas):
+            print(f"[RAG] semantic: dist={dist:.4f} | meta={meta}")
+            if dist < 0.5:
+                print(f"[RAG] ✅ Semantic match")
                 return True
 
-            # 🔍 Vérification bonus : le nom du produit apparaît-il dans le document ?
-            doc_lower = documents[0].lower()
-            query_lower = product_name.lower()
-            if query_lower in doc_lower:
-                return True
-
+        print(f"[RAG] ❌ No match for '{product_name}'")
         return False
 
     except Exception as e:
-        print("RAG ERROR:", e)
+        import traceback
+        print(f"[RAG ERROR] {e}")
+        traceback.print_exc()
         return False
