@@ -147,6 +147,11 @@ st.header("📧 Email Marketing")
 product_email = st.text_input("Nom du produit")
 doctor_email = st.text_input("Email du docteur")
 
+uploaded_file_email = st.file_uploader(
+    "📎 Ajouter un fichier (optionnel)",
+    type=["pdf", "png", "jpg", "jpeg"]
+)
+
 if st.button("📤 Envoyer Email"):
 
     if not product_email or not doctor_email:
@@ -154,17 +159,29 @@ if st.button("📤 Envoyer Email"):
 
     else:
         try:
-            # 🔥 PAS D'IMPORT ICI (déjà en haut du fichier)
-
             with st.spinner("Génération email..."):
                 email_content = generate_email_content(product_email)
 
             st.text_area("📨 Email généré", email_content, height=200)
 
+            # 🔥 GESTION DU FICHIER
+            attachment_path = None
+
+            if uploaded_file_email:
+                temp_dir = "temp_email"
+                os.makedirs(temp_dir, exist_ok=True)
+
+                attachment_path = os.path.join(temp_dir, uploaded_file_email.name)
+
+                with open(attachment_path, "wb") as f:
+                    f.write(uploaded_file_email.read())
+
+            # 🔥 ENVOI EMAIL AVEC OU SANS FICHIER
             result = send_email(
                 to_email=doctor_email,
                 subject=f"Présentation produit {product_email}",
-                body=email_content
+                body=email_content,
+                attachment_path=attachment_path
             )
 
             if result == True:
