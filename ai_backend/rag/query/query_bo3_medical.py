@@ -16,6 +16,10 @@ import os
 from sklearn.metrics.pairwise import cosine_similarity
 from rank_bm25 import BM25Okapi
 from functools import lru_cache
+import groq
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # ============================================================================
 # CONFIGURATION
@@ -118,6 +122,14 @@ class MedicalRecommendationEngine:
         self._init_embeddings()
         self._init_bm25()
         
+        self.use_groq = True
+        try:
+            self.groq_client = groq.Groq(api_key=os.environ.get("GROQ_API_KEY", ""))
+        except Exception as e:
+            print(f"[WARN] Failed to initialize Groq client: {e}")
+            self.use_groq = False
+            self.groq_client = None
+
         if self._initialized and self.model:
             print(f"[OK] AVATAR Engine ready: {len(self.products_db)} products, {len(self.scripts_db)} scripts")
     
@@ -302,62 +314,64 @@ class MedicalRecommendationEngine:
         # Filter empty strings and limit
         return [str(item).strip() for item in val if str(item).strip()][:max_items]
     
-    def _generate_explanation_enhanced(self, product: Dict, scores: Dict, query: str) -> str:
-        """Enhanced XAI explanation with better fallbacks"""
-        explanations = []
-        query_lower = query.lower()
+    def _fallback_explanation(self, query: str, product: Dict) -> str:
+        """Simple fallback explanation when LLM is unavailable"""
+        name = product.get('name', 'Ce produit')
+        indications = self._safe_get_list(product, 'indications', 2)
+        target = self._safe_get_list(product, 'target', 1)
+        if indications:
+            text = f"{name} est indiqué pour {', '.join(indications).lower()}"
+            if target:
+                text += f", adapté pour {target[0]}"
+            return text + "."
+        return f"{name} correspond à votre recherche."
+    
+    def generate_llm_explanation(self, query: str, product: Dict) -> str:
+        """Generate a natural explanation using Groq API with fallback"""
+        if not self.use_groq or not self.groq_client:
+            return self._fallback_explanation(query, product)
+            
+        product_name = product.get('name', 'Ce produit')
+        indications = ', '.join(self._safe_get_list(product, 'indications', 3))
+        compositions = ', '.join(self._safe_get_list(product, 'compositions', 3))
+        benefits = ', '.join(self._safe_get_list(product, 'benefices', 2))
         
-        # 1. Symptom detection in query
-        detected_symptom = self.detect_symptom(query)
-        indications = self._safe_get_list(product, 'indications', 3)
-        if detected_symptom and indications:
-            for ind in indications:
-                if any(sym in ind.lower() for sym in [detected_symptom, 'nausea', 'fatigue', 'pain']):
-                    explanations.append(f"🩺 Formulated for {ind}")
-                    break
-        elif indications:
-            explanations.append(f"🩺 Indicated for {indications[0]}")
+        system_prompt = (
+            "Tu es AVA, un assistant médical expert, concis et professionnel. "
+            "Génère une explication TRÈS courte (1 à 2 phrases) et naturelle pour expliquer "
+            "pourquoi ce produit correspond exactement à la demande du médecin/pharmacien. "
+            "RÈGLES STRICTES: "
+            "1) JAMAIS de listes à puces, numéros, tirets ou symboles spéciaux. "
+            "2) Phrases fluides et conversationnelles. "
+            "3) Intègre les données de manière personnalisée. "
+            "4) Direct et clair, sans remplissage. "
+            "5) Explique le lien entre la demande et le produit. "
+            "Sois bref, impactant et pertinent."
+        )
         
-        # 2. Population match
-        target = self._safe_get_list(product, 'target', 2)
-        detected_pop = self.detect_population(query)
-        if detected_pop and target:
-            for t in target:
-                if detected_pop.lower() in t.lower():
-                    explanations.append(f"👤 Designed for {t}")
-                    break
-        elif target:
-            explanations.append(f"👤 For {target[0]}")
+        user_prompt = (
+            f"Demande du médecin: '{query}'\n"
+            f"Produit: {product_name}\n"
+            f"Indications: {indications}\n"
+            f"Composants actifs: {compositions}\n"
+            f"Bénéfices: {benefits}\n\n"
+            f"Génère une explication courte qui connecte la demande au produit."
+        )
         
-        # 3. Active ingredient
-        compositions = self._safe_get_list(product, 'compositions', 1)
-        if compositions and scores.get('composition', 0) > 0.35:
-            ingredient = re.sub(r'\s*\d+\s*(mg|µg|g|ml).*', '', compositions[0]).strip()
-            if ingredient and len(ingredient) > 2:
-                explanations.append(f"💊 Contains {ingredient}")
-        
-        # 4. Benefits
-        benefits = self._safe_get_list(product, 'benefices', 1)
-        if benefits and len(explanations) < 3:
-            explanations.append(f"✨ {benefits[0]}")
-        
-        # 5. Price value
-        price_str = product.get('prix_original', product.get('prix', ''))
-        if price_str:
-            price = self._extract_price_float(price_str)
-            if 0 < price < 40:
-                explanations.append(f"💰 Value at {price_str}")
-        
-        if not explanations:
-            # Fallback generic explanation
-            categories = product.get('type_medical', [])
-            if categories:
-                cat = categories[0] if isinstance(categories, list) else categories
-                explanations.append(f"📌 {cat.capitalize()} support product")
-            else:
-                explanations.append("📌 Matches your search criteria")
-        
-        return " → ".join(explanations[:3])
+        try:
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                temperature=0.4,  # Less creative for medical consistency
+                max_tokens=120  # Force brevity
+            )
+            return completion.choices[0].message.content.strip()
+        except Exception as e:
+            print(f"[ERROR] Groq API explanation error: {e}")
+            return self._fallback_explanation(query, product)
     
     def _format_for_doctor(self, product_name: str, product: Dict, scores: Dict, final_score: float, query: str) -> Dict:
         """Format product specifically for doctor role - clinical focus"""
@@ -367,6 +381,7 @@ class MedicalRecommendationEngine:
             'form': product.get('forme', 'N/A'),
             'score': round(final_score * 100, 1),
             'price': self._get_product_price(product),
+            'contenance': product.get('contenance', 'N/A'),
             'dimension_scores': {
                 'semantic': round(scores['semantic'] * 100, 1),
                 'target': round(scores['target'] * 100, 1),
@@ -374,14 +389,15 @@ class MedicalRecommendationEngine:
                 'composition': round(scores['composition'] * 100, 1),
                 'price': round(scores['price'] * 100, 1)
             },
-            # SPECIFIC TO DOCTOR - Clinical details
+            # SPECIFIC TO DOCTOR - Clinical details from actual JSON fields
             'indications': self._safe_get_list(product, 'indications', 4),
-            'compositions': self._safe_get_list(product, 'compositions', 3),
-            'posology': self._safe_get_list(product, 'posologie', 1)[0] if self._safe_get_list(product, 'posologie') else "As prescribed",
-            'contraindications': self._safe_get_list(product, 'contre_indications', 3),
+            'indications_detaillees': self._safe_get_list(product, 'indications_detaillees', 3),
+            'compositions': self._safe_get_list(product, 'compositions', 5),
+            'posology': self._safe_get_list(product, 'posologie', 3),  # Get all posology items as list
+            'contraindications': self._safe_get_list(product, 'contre_indications', 5),
             'target_population': self._safe_get_list(product, 'target', 3),
-            'dosage_info': product.get('dosage_info', 'See package insert'),
-            'bioavailability': product.get('bioavailability', 'Standard'),
+            'type_medical': self._safe_get_list(product, 'type_medical', 3),
+            'description': product.get('description', 'Pas de description disponible'),
             'explanation': self._generate_explanation_enhanced(product, scores, query),
             'role_specific': 'doctor'
         }
@@ -394,6 +410,7 @@ class MedicalRecommendationEngine:
             'form': product.get('forme', 'N/A'),
             'score': round(final_score * 100, 1),
             'price': self._get_product_price(product),
+            'contenance': product.get('contenance', 'N/A'),
             'dimension_scores': {
                 'semantic': round(scores['semantic'] * 100, 1),
                 'target': round(scores['target'] * 100, 1),
@@ -401,13 +418,17 @@ class MedicalRecommendationEngine:
                 'composition': round(scores['composition'] * 100, 1),
                 'price': round(scores['price'] * 100, 1)
             },
-            # SPECIFIC TO PHARMACIST - Practical advice
+            # SPECIFIC TO PHARMACIST - Practical advice from actual JSON fields
             'indications': self._safe_get_list(product, 'indications', 2),
             'benefits': self._safe_get_list(product, 'benefices', 3),
-            'advice': product.get('conseils_utilisation', 'Follow package directions'),
+            'advice': product.get('conseils_utilisation', 'Voir la notice du produit'),
             'form_tip': self._get_form_tip(product.get('forme', '')),
             'target_population': self._safe_get_list(product, 'target', 2),
-            'storage': product.get('conservation', 'Store in a cool, dry place'),
+            'type_medical': self._safe_get_list(product, 'type_medical', 2),
+            'posology': self._safe_get_list(product, 'posologie', 3),
+            'compositions': self._safe_get_list(product, 'compositions', 3),
+            'contraindications': self._safe_get_list(product, 'contre_indications', 3),
+            'storage': product.get('conservation', 'Conserver dans un endroit frais et sec'),
             'explanation': self._generate_explanation_enhanced(product, scores, query),
             'role_specific': 'pharmacist'
         }
@@ -796,19 +817,66 @@ class MedicalRecommendationEngine:
             return []
     
     def get_stats(self) -> Dict:
-        return {
-            'total_searches': self.stats['total_searches'],
-            'top_symptom': self.stats['symptom_counts'].most_common(1)[0][0] if self.stats['symptom_counts'] else 'None',
-            'top_population': self.stats['population_counts'].most_common(1)[0][0] if self.stats['population_counts'] else 'None',
-            'top_product': self.stats['top_recommendations'].most_common(1)[0][0] if self.stats['top_recommendations'] else 'None',
-            'season': self.detect_season(),
-            'avg_score': np.mean([s[1] for s in self.stats['feedback_scores']]) if self.stats['feedback_scores'] else 0
-        }
+        """Get statistics with safe fallbacks"""
+        try:
+            print(f"[DEBUG] get_stats called - self.stats type: {type(self.stats)}")
+            
+            # Ensure stats is properly initialized
+            if not isinstance(self.stats, dict):
+                print(f"[WARN] self.stats not a dict, reinitializing...")
+                self.stats = {
+                    'total_searches': 0,
+                    'symptom_counts': Counter(),
+                    'population_counts': Counter(),
+                    'top_recommendations': Counter(),
+                    'feedback_scores': []
+                }
+            
+            feedback_scores = self.stats.get('feedback_scores', [])
+            print(f"[DEBUG] feedback_scores type: {type(feedback_scores)}, value: {feedback_scores}")
+            
+            return {
+                'total_searches': self.stats.get('total_searches', 0),
+                'top_symptom': self.stats.get('symptom_counts', Counter()).most_common(1)[0][0] if self.stats.get('symptom_counts') else 'None',
+                'top_population': self.stats.get('population_counts', Counter()).most_common(1)[0][0] if self.stats.get('population_counts') else 'None',
+                'top_product': self.stats.get('top_recommendations', Counter()).most_common(1)[0][0] if self.stats.get('top_recommendations') else 'None',
+                'season': self.detect_season(),
+                'avg_score': float(np.mean(feedback_scores)) if feedback_scores and len(feedback_scores) > 0 else 0
+            }
+        except Exception as e:
+            print(f"[ERROR] get_stats error: {type(e).__name__}: {e}")
+            import traceback
+            traceback.print_exc()
+            return {
+                'total_searches': 0,
+                'top_symptom': 'None',
+                'top_population': 'None',
+                'top_product': 'None',
+                'season': 'Unknown',
+                'avg_score': 0
+            }
     
     def add_feedback(self, product_name: str, is_helpful: bool):
-        self.stats['feedback_scores'].append(1 if is_helpful else 0)
-        if is_helpful:
-            self.product_popularity[product_name] += 2
+        """Add feedback with safe initialization"""
+        try:
+            # Ensure stats is properly initialized
+            if not isinstance(self.stats, dict):
+                self.stats = {
+                    'total_searches': 0,
+                    'symptom_counts': Counter(),
+                    'population_counts': Counter(),
+                    'top_recommendations': Counter(),
+                    'feedback_scores': []
+                }
+            
+            if 'feedback_scores' not in self.stats:
+                self.stats['feedback_scores'] = []
+            
+            self.stats['feedback_scores'].append(1 if is_helpful else 0)
+            if is_helpful:
+                self.product_popularity[product_name] += 2
+        except Exception as e:
+            print(f"[ERROR] add_feedback error: {e}")
     
     def get_trending_products(self, top_k: int = 5):
         return self.product_popularity.most_common(top_k)
@@ -819,34 +887,58 @@ class MedicalRecommendationEngine:
         return "fatigue"
     
     def generate_prescription(self, product: Dict, query: str) -> str:
-        """Generate a prescription recommendation based on product and query"""
-        name = product.get('name', 'Product')
-        form = product.get('forme', 'product').lower()
-        posology = product.get('posology', '')
-        dosage = product.get('dosage_info', '')
-        duration = product.get('duration', '2-4 weeks')
+        """Generate detailed prescription with real product data"""
+        name = product.get('name', 'Produit')
+        form = product.get('forme', 'produit').lower()
+        brand = product.get('gamme', '')
+        contenance = product.get('contenance', '')
         
-        # Determine format-specific instructions
-        if 'gélule' in form or 'capsule' in form:
-            instruction = "Take 1-2 capsule(s) with water during meals"
-        elif 'comprimé' in form or 'tablet' in form:
-            instruction = "Swallow whole with water. Do not chew"
-        elif 'sirop' in form or 'syrup' in form:
-            instruction = "Use the measuring spoon provided. 1-2 spoons per day"
-        elif 'crème' in form or 'cream' in form or 'gel' in form:
-            instruction = "Apply thin layer to affected area 2-3 times daily"
+        # Get posology - actual field from JSON
+        posology_list = product.get('posologie', [])
+        if isinstance(posology_list, list) and posology_list:
+            posology_text = '\n'.join([f"   • {p}" for p in posology_list])
         else:
-            instruction = "Follow package instructions carefully"
+            posology_text = "   • Voir notice du produit"
+        
+        # Get indications
+        indications = product.get('indications', [])
+        indications_text = ', '.join(indications) if indications else 'Non spécifiées'
+        
+        # Get contre-indications
+        contre_indications = product.get('contre_indications', [])
+        contraindications_text = '\n'.join([f"   • {c}" for c in contre_indications]) if contre_indications else "   • Aucune connue"
+        
+        # Get usage advice
+        conseils = product.get('conseils_utilisation', '')
+        conseils_text = conseils if conseils else "Administrer selon la notice"
         
         prescription = f"""
-Prescription: {name}
-Form: {form.capitalize()}
-Dosage: {dosage if dosage and dosage != 'N/A' else 'As per product instructions'}
-Duration: {duration}
-Instructions: {instruction}
-Notes: - Take consistently for best results
-       - Consult pharmacist if symptoms persist after 1 week
-       - Keep out of reach of children
+💊 PRESCRIPTION – {name}
+{'─' * 60}
+
+📋 PRODUIT
+   Nom: {name}
+   Marque: {brand if brand else 'N/A'}
+   Forme: {form.capitalize()}
+   Contenance: {contenance if contenance else 'N/A'}
+
+🩺 INDICATIONS
+   {indications_text}
+
+💊 POSOLOGIE
+{posology_text}
+
+📌 CONSEILS D'UTILISATION
+   {conseils_text}
+
+⚠️ CONTRE-INDICATIONS
+{contraindications_text}
+
+📝 NOTES
+   • Prendre régulièrement pour de meilleurs résultats
+   • Consulter le pharmacien si les symptômes persistent après 1 semaine
+   • Tenir hors de portée des enfants
+   • Respecter les conditions de conservation
 """
         return prescription.strip()
     
