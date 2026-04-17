@@ -22,13 +22,20 @@ def format_conversation(messages: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def score_visit(messages: list[dict], api_key: str) -> dict:
+def score_visit(
+    messages: list[dict],
+    api_key: str,
+    difficulty: str = "Junior",
+    visit_format: str = "Standard (2-4 min)",
+) -> dict:
     """
     Évalue la performance du VM sur une conversation.
 
     Args:
-        messages: Liste des messages [{"role": "user"|"assistant", "content": str}]
-        api_key: Clé API Groq
+        messages:     Liste des messages [{"role": "user"|"assistant", "content": str}]
+        api_key:      Clé API Groq
+        difficulty:   Niveau choisi pour la simulation (Débutant/Junior/Confirmé/Expert)
+        visit_format: Format de visite (Flash/Standard/Approfondie)
 
     Returns:
         Dict avec scores et feedback structuré
@@ -44,7 +51,7 @@ def score_visit(messages: list[dict], api_key: str) -> dict:
             model=GROQ_MODEL,
             max_tokens=2000,
             messages=[
-                {"role": "system", "content": get_scorer_system_prompt()},
+                {"role": "system", "content": get_scorer_system_prompt(difficulty, visit_format)},
                 {
                     "role": "user",
                     "content": f"Voici la transcription de la visite à évaluer:\n\n{conversation_text}"
