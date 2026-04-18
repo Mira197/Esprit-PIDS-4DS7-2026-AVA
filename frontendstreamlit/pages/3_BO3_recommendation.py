@@ -188,9 +188,17 @@ class VoiceAssistant:
         return whisper.load_model("base")
     
     def detect_language(self, text):
-        """Detect French or English from text"""
-        if re.search(r'[éèêàâçîïôûùü]', text, re.IGNORECASE) or 'pour' in text.lower() or 'et' in text.lower():
+        """Detect language: French, Arabic, or English"""
+        # Arabic detection - Arabic Unicode range
+        if re.search(r'[\u0600-\u06FF]', text):
+            return "ar"
+        
+        # French detection - French specific characters and common words
+        french_indicators = r'[éèêàâçîïôûùü]|bon|bonjour|jour|merci|oui|non|pour|et|le|la|de|des|un|une|ça|c\'est'
+        if re.search(french_indicators, text, re.IGNORECASE):
             return "fr"
+        
+        # Default to English
         return "en"
     
     def detect_urgency(self, text):
@@ -202,29 +210,77 @@ class VoiceAssistant:
             return "urgence"
         return "normal"
     
+    def detect_role_from_input(self, text):
+        """SMART: Detect if speaker mentions they're doctor/pharmacist"""
+        text_lower = text.lower()
+        doctor_indicators = ['je suis médecin', 'i am doctor', "i'm a doctor", 'am doctor', 'je suis doctor', 'médecin speaking']
+        pharmacist_indicators = ['je suis pharmacien', 'i am pharmacist', "i'm a pharmacist", 'am pharmacist', 'je suis pharmacist', 'pharmacien speaking']
+        
+        if any(ind in text_lower for ind in doctor_indicators):
+            return "doctor"
+        elif any(ind in text_lower for ind in pharmacist_indicators):
+            return "pharmacist"
+        return None
+    
+    def limit_by_mode(self, results, mode):
+        """FIX_3: Limit results based on voice mode"""
+        if mode == "flash":
+            return results[:1]  # 1 product for flash
+        elif mode == "urgent":
+            return results[:2]  # 2 products for urgent
+        else:
+            return results[:5]  # Up to 5 for normal
+    
+    def get_language_filtered_history(self, conversation_history, target_lang):
+        """FIX_5: Keep only messages in target language to avoid language confusion"""
+        filtered = []
+        for msg in conversation_history[-10:]:  # Last 10 messages
+            msg_content = msg.get('content', '')
+            if not msg_content:
+                continue
+            msg_lang = self.detect_language(msg_content)
+            # Keep messages in same language or system messages
+            if msg_lang == target_lang or msg.get('role') == 'system':
+                filtered.append(msg)
+        return filtered
+    
     def speech_to_text(self, audio_bytes):
-        """Convert audio bytes to text using Whisper"""
+        """Convert audio bytes to text using Whisper - multilingual"""
         try:
             model = self._get_model()
             with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as fp:
                 fp.write(audio_bytes)
                 tmp_path = fp.name
             
-            medical_prompt = "Je cherche un médicament, grossesse, femme enceinte, fatigue, douleur, paracetamol, ordonnance, urgence, mode flash, détails."
-            result = model.transcribe(tmp_path, language="fr", initial_prompt=medical_prompt)
+            # Medical keywords for all supported languages
+            medical_prompt = "medicine, medication, product, pregnancy, children, adults, pain, fatigue, cream, syrup, capsule, medicament, ordonnance, injection, mal, enceinte, enfants, traitement, مرض, دواء, حامل, أطفال, ألم, كريم, شراب"
+            
+            # Transcribe with auto-language detection
+            result = model.transcribe(tmp_path, initial_prompt=medical_prompt)
             try:
                 os.unlink(tmp_path)
             except:
                 pass
-            return result["text"].strip()
+            
+            transcribed_text = result["text"].strip()
+            detected_lang = result.get("language", "en")  # Whisper detects language
+            
+            return transcribed_text
         except Exception as e:
             print(f"[ERROR] Speech to text failed: {e}")
             return ""
     
-    async def _async_text_to_speech(self, text, lang="fr"):
-        """Convert text to speech using Edge TTS"""
+    async def _async_text_to_speech(self, text, lang="en"):
+        """Convert text to speech using Edge TTS with multilingual support"""
         try:
-            voice = "fr-FR-DeniseNeural" if lang == "fr" else "en-GB-SoniaNeural"
+            # Map language codes to Edge TTS voices
+            voices = {
+                "fr": "fr-FR-DeniseNeural",
+                "en": "en-GB-SoniaNeural",
+                "ar": "ar-AE-FatimaNeural"
+            }
+            voice = voices.get(lang, "en-GB-SoniaNeural")
+            
             communicate = edge_tts.Communicate(text, voice)
             with tempfile.NamedTemporaryFile(delete=False, suffix=".mp3") as fp:
                 temp_file = fp.name
@@ -238,110 +294,192 @@ class VoiceAssistant:
         """Synchronous wrapper for text to speech"""
         return asyncio.run(self._async_text_to_speech(text, lang))
     
-    def _build_product_context(self, results):
-        """Build product information for LLM context - detailed format for voice"""
+    def _build_product_context(self, results, lang="en"):
+        """Build product information for LLM context - brief summaries for voice"""
         if not results:
-            return "Aucun produit trouvé."
+            if lang == "fr":
+                return "No products found."
+            elif lang == "ar":
+                return "لم يتم العثور على منتجات."
+            else:
+                return "No products found."
         
-        lines = ["Voici mes recommandations:"]
-        for i, r in enumerate(results[:5], 1):
-            name = r.get('name', 'Produit inconnu')
-            price = str(r.get('price', ''))
-            indications = ', '.join(r.get('indications', [])[:2]) if r.get('indications') else 'Général'
-            score = r.get('score', 0)
-            form = r.get('form', 'Non spécifié')
-            
-            product_line = f"\n{i}. {name}"
-            product_line += f"\n   - Score de correspondance: {score}%"
-            product_line += f"\n   - Forme: {form}"
-            product_line += f"\n   - Prix: {price}"
-            product_line += f"\n   - Indications: {indications}"
-            lines.append(product_line)
+        if lang == "fr":
+            lines = ["Voici mes recommandations:"]
+            for i, r in enumerate(results[:5], 1):
+                name = r.get('name', 'Produit inconnu')
+                score = r.get('score', 0)
+                indications = ', '.join(r.get('indications', [])[:1]) if r.get('indications') else 'Général'
+                target_pop = ', '.join(r.get('target_population', ['Adulte'])[:1])
+                
+                product_line = f"\n{i}. {name} ({score}%) - Pour: {indications} - Cible: {target_pop}"
+                lines.append(product_line)
+        elif lang == "ar":
+            lines = ["إليك توصياتي:"]
+            for i, r in enumerate(results[:5], 1):
+                name = r.get('name', 'منتج مجهول')
+                score = r.get('score', 0)
+                indications = ', '.join(r.get('indications', [])[:1]) if r.get('indications') else 'عام'
+                
+                product_line = f"\n{i}. {name} ({score}%) - ل: {indications}"
+                lines.append(product_line)
+        else:  # English
+            lines = ["Here are my recommendations:"]
+            for i, r in enumerate(results[:5], 1):
+                name = r.get('name', 'Unknown Product')
+                score = r.get('score', 0)
+                indications = ', '.join(r.get('indications', [])[:1]) if r.get('indications') else 'General'
+                target_pop = ', '.join(r.get('target_population', ['Adult'])[:1])
+                
+                product_line = f"\n{i}. {name} ({score}%) - For: {indications} - Target: {target_pop}"
+                lines.append(product_line)
         
         return "\n".join(lines)
     
-    def generate_llm_response(self, user_message, conversation_history, results=None, mode="normal"):
-        """Generate natural response using Groq API with conversation context"""
+    def generate_llm_response(self, user_message, conversation_history, results=None, mode="normal", force_lang=None):
+        """Generate natural response using Groq API with conversation context
+        
+        Args:
+            force_lang: Force output language ('en', 'fr', 'ar') - overrides detection
+        """
         results = results or []
-        lang = self.detect_language(user_message)
+        # Use forced language if provided, otherwise detect from user message
+        lang = force_lang if force_lang else self.detect_language(user_message)
         
-        product_context = self._build_product_context(results) if results else "Aucun produit trouvé."
+        # Use language-filtered history to prevent LLM confusion with multilingual context
+        filtered_history = self.get_language_filtered_history(conversation_history, lang)
         
-        mode_instructions = {
-            "urgence": "MODE URGENCE: Donne 2 produits maximum, réponse en 1-2 phrases TRÈS direct et concis.",
-            "flash": "MODE FLASH: 1 SEUL produit, une phrase maximum, ultra-direct.",
-            "normal": "Mode normal: 5 produits avec détails clairs et lisibles. Formatage avec tirets et sauts de ligne. Termine par une question pour continuer."
-        }
+        product_context = self._build_product_context(results, lang) if results else ""
         
-        system_prompt = (
-            "Tu es AVA, assistante médicale vocale expert et chaleureuse. "
-            "Tu aides les médecins et pharmaciens à trouver des produits de parapharmacie. "
-            "\n\nRègles STRICTES:"
-            "\n• Formatage LISIBLE: utilise des tirets (-), numéro, et sauts de ligne"
-            "\n• PAS de listes à puces markdown ou caractères spéciaux complexes"
-            "\n• Intègre les données produit de manière naturelle"
-            "\n• COURT, DIRECT et fluide pour synthèse vocale"
-            f"\n• {mode_instructions.get(mode, mode_instructions['normal'])}"
-            f"\n• Langue: {'Français' if lang == 'fr' else 'English'}"
-            f"\n• TERMINE TOUJOURS ta réponse par une question pour continuer la conversation"
-            f"\n\nProduits trouvés:\n{product_context}"
-        )
-        
-        if not self.groq_client:
-            return self._fallback_response(user_message, results, lang, mode)
+        # Build system prompt based on language with STRICTER language-purity rules
+        if lang == "fr":
+            system_prompt = (
+                "🇫🇷 **PARLEZ UNIQUEMENT EN FRANÇAIS - PAS UN SEUL MOT DANS UNE AUTRE LANGUE** 🇫🇷\n\n"
+                "Tu es AVA, assistante médicale vocale experte et empathique.\n"
+                "Tu aides les médecins et pharmaciens à trouver produits VITAL.\n\n"
+                "RÈGLES STRICTES - **ABSOLUMENT NON-NÉGOCIABLES**:\n"
+                "1) **TOUTE réponse DOIT être 100% EN FRANÇAIS** - pas un seul mot en anglais, arabe, ou autre langue\n"
+                "2) Parle BRIÈVEMENT (3-4 phrases max) des produits trouvés\n"
+                "3) ⚠️ CRITIQUE: UNIQUEMENT les produits VITAL ci-dessous, JAMAIS Aspirine/Ibuprofen/Paracetamol\n"
+                "4) Si NO produits trouvés: dis 'Aucun produit VITAL trouvé'\n"
+                "5) Termine TOUJOURS par une question en FRANÇAIS\n"
+                "6) Ne jamais mélanger avec d'autres langues\n\n"
+                f"Produits disponibles:\n{product_context}\n\n"
+                "Format: Sois naturelle, conversationnelle, brève, vocale-friendly et **100% FRANÇAISE**."
+            )
+        elif lang == "ar":
+            system_prompt = (
+                "🇸🇦 **تحدثي بالعربية فقط - لا كلمات بلغات أخرى** 🇸🇦\n\n"
+                "أنتِ AVA، مساعدة طبية صوتية خبيرة وتعاطفية.\n"
+                "تساعدين الأطباء والصيادلة في العثور على منتجات VITAL.\n\n"
+                "القواعد الصارمة - **ملزمة تماماً**:\n"
+                "1) **جميع ردودك يجب أن تكون بالعربية حصراً 100٪** - لا فرنسية ولا إنجليزية ولا لغات أخرى\n"
+                "2) تحدثي بإيجاز (3-4 جمل كحد أقصى) عن المنتجات الموجودة\n"
+                "3) استخدمي منتجات VITAL فقط، بدون Aspirine أو Ibuprofen أو Paracetamol\n"
+                "4) إذا لا توجد منتجات: قولي 'لم يتم العثور على منتجات VITAL'\n"
+                "5) أنهي دائماً بسؤال بالعربية\n"
+                "6) لا تخلطي مع لغات أخرى\n\n"
+                f"المنتجات المتاحة:\n{product_context}\n\n"
+                "الصيغة: كوني طبيعية وحوارية وموجزة وملائمة للصوت و**عربية بنسبة 100٪**."
+            )
+        else:  # English
+            system_prompt = (
+                "🇺🇸 **SPEAK ONLY IN ENGLISH - NOT A SINGLE WORD IN OTHER LANGUAGES** 🇺🇸\n\n"
+                "You are AVA, an expert and empathetic voice medical assistant.\n"
+                "You help doctors and pharmacists find VITAL products.\n\n"
+                "STRICT RULES - **ABSOLUTELY NON-NEGOTIABLE**:\n"
+                "1) **ALL responses MUST be 100% ENGLISH** - never French, Arabic, or other languages\n"
+                "2) Speak BRIEFLY (3-4 sentences max) about found products\n"
+                "3) Use ONLY provided VITAL products, NEVER Aspirin/Ibuprofen/Paracetamol\n"
+                "4) If NO products found, say: 'No VITAL products found for this search'\n"
+                "5) ALWAYS end with a question in ENGLISH\n"
+                "6) Never mix with other languages\n\n"
+                f"Available products:\n{product_context}\n\n"
+                "Style: Be natural, conversational, brief, voice-friendly and **100% ENGLISH**."
+            )
         
         try:
             messages = [{"role": "system", "content": system_prompt}]
             
-            # Add conversation history (last 10 messages for context)
-            for msg in conversation_history[-10:]:
-                messages.append({
-                    "role": msg["role"],
-                    "content": msg["content"]
-                })
+            # Add language-filtered conversation history (prevent multilingual confusion)
+            for msg in filtered_history[-10:]:
+                messages.append({"role": msg["role"], "content": msg["content"]})
             
-            # Add current user message
+            # Add current message
             messages.append({"role": "user", "content": user_message})
             
             completion = self.groq_client.chat.completions.create(
                 model="llama-3.1-8b-instant",
                 messages=messages,
-                temperature=0.5,
-                max_tokens=400
+                temperature=0.3,
+                max_tokens=300
             )
             
             response = completion.choices[0].message.content.strip()
+            
+            # VALIDATION 1: Check for hallucinated non-VITAL products
+            forbidden_terms = ['aspirine', 'aspirin', 'ibuprofen', 'paracetamol', 'acetaminophen', 'tylenol', 'advil']
+            if any(term in response.lower() for term in forbidden_terms):
+                return self._fallback_response(user_message, results, lang, mode)
+            
+            # VALIDATION 2: Language purity check - if forced language, ensure response is in that language
+            if force_lang:
+                response_lang = self.detect_language(response)
+                if response_lang != lang:
+                    # LLM mixed languages - use fallback to ensure purity
+                    return self._fallback_response(user_message, results, lang, mode)
+            
             return response, lang
         except Exception as e:
             print(f"[ERROR] Groq API error: {e}")
             return self._fallback_response(user_message, results, lang, mode)
     
     def _fallback_response(self, user_message, results, lang, mode):
-        """Fallback response when LLM is unavailable"""
+        """Fallback response when LLM is unavailable - multilingual support"""
         if not results:
-            return ("Désolé, je n'ai pas trouvé de produit pour cette demande. Pouvez-vous préciser votre question ?" if lang == "fr" 
-                    else "I'm sorry, I didn't find any products for that request. Could you clarify your question?"), lang
+            if lang == "fr":
+                return "Désolé, je n'ai pas trouvé de produit. Précisez votre question s'il vous plaît.", lang
+            elif lang == "ar":
+                return "آسف، لم أجد أي منتج. يرجى توضيح سؤالك.", lang
+            else:
+                return "Sorry, I couldn't find any products. Please clarify your question.", lang
         
-        name = results[0].get('name', 'ce produit')
-        price = str(results[0].get('price', ''))
-        
-        if mode == "flash":
-            resp = f"J'ai trouvé {name}" if lang == "fr" else f"I found {name}"
-            if price:
-                resp += f" à {price}" if lang == "fr" else f" at {price}"
-            return resp + ".", lang
-        elif mode == "urgence":
-            resp = f"Top résultat : {name}" if lang == "fr" else f"Top result: {name}"
-            if price:
-                resp += f". Prix : {price}" if lang == "fr" else f". Price: {price}"
-            return resp + ".", lang
-        else:
-            resp = f"J'ai trouvé {len(results)} produits. Le meilleur est {name}" if lang == "fr" else f"I found {len(results)} products. The best is {name}"
-            if price:
-                resp += f" à {price}" if lang == "fr" else f" at {price}"
-            resp += ". Souhaitez-vous plus de détails ?" if lang == "fr" else ". Would you like more details?"
-            return resp, lang
-
+        # Build response with product details
+        if lang == "fr":
+            if mode == "flash":
+                name = results[0].get('name', 'ce produit')
+                indications = ', '.join(results[0].get('indications', [])[:1]) if results[0].get('indications') else 'usage général'
+                return f"J'ai trouvé {name} pour {indications}. Consultez le panel pour plus de détails. Autre question ?", lang
+            elif mode == "urgent":
+                name = results[0].get('name', 'ce produit')
+                indications = ', '.join(results[0].get('indications', [])[:1]) if results[0].get('indications') else 'usage général'
+                return f"Top résultat : {name} ({indications}). Consultez le panel pour plus. Avez-vous d'autres questions ?", lang
+            else:
+                top_names = ", ".join([r.get('name', 'produit')[:20] for r in results[:3]])
+                return f"J'ai trouvé {len(results)} produits. Top 3 : {top_names}. Consultez le panel pour details complets. Qui vous intéresse ?", lang
+        elif lang == "ar":
+            if mode == "flash":
+                name = results[0].get('name', 'هذا المنتج')
+                indications = ', '.join(results[0].get('indications', [])[:1]) if results[0].get('indications') else 'الاستخدام العام'
+                return f"وجدت {name} ل {indications}. اطلع على اللوحة لمزيد من التفاصيل. سؤال آخر؟", lang
+            elif mode == "urgent":
+                name = results[0].get('name', 'هذا المنتج')
+                return f"النتيجة الأولى: {name}. راجع اللوحة للمزيد. هل لديك أسئلة أخرى؟", lang
+            else:
+                top_names = ", ".join([r.get('name', 'منتج')[:20] for r in results[:3]])
+                return f"وجدت {len(results)} منتج. أفضل 3: {top_names}. اطلع على اللوحة للتفاصيل. ما الذي يهمك؟", lang
+        else:  # English
+            if mode == "flash":
+                name = results[0].get('name', 'this product')
+                indications = ', '.join(results[0].get('indications', [])[:1]) if results[0].get('indications') else 'general use'
+                return f"I found {name} for {indications}. Check the panel for more details. Any other questions?", lang
+            elif mode == "urgent":
+                name = results[0].get('name', 'this product')
+                indications = ', '.join(results[0].get('indications', [])[:1]) if results[0].get('indications') else 'general use'
+                return f"Top result: {name} ({indications}). Check the panel for more. Interested?", lang
+            else:
+                top_names = ", ".join([r.get('name', 'product')[:20] for r in results[:3]])
+                return f"I found {len(results)} products. Top 3: {top_names}. Check the panel for full details. Which interests you?", lang
     
     def handle_search_followup(self, user_message, current_results):
         """Handle follow-up questions about search results"""
@@ -598,14 +736,26 @@ if 'ava_welcomed' not in st.session_state:
 if 'last_processed_voice_hash' not in st.session_state:
     st.session_state.last_processed_voice_hash = None
 
+# NEW: Language and symptom tracking for multilingual voice assistant
+if 'current_user_lang' not in st.session_state:
+    st.session_state.current_user_lang = None  # Detected language: 'en', 'fr', 'ar'
+if 'current_symptom' not in st.session_state:
+    st.session_state.current_symptom = None  # Current symptom being discussed
+if 'last_response_lang' not in st.session_state:
+    st.session_state.last_response_lang = None  # Language of last response
+if 'current_role' not in st.session_state:
+    st.session_state.current_role = None  # Detected role: 'doctor', 'pharmacist', or None
+if 'voice_mode' not in st.session_state:
+    st.session_state.voice_mode = "normal"  # Voice mode: 'normal', 'urgent', 'flash'
+
 # ============================================================================
 # HEADER
 # ============================================================================
 
 st.markdown(f"""
 <div class="main-header">
-    <h1>⚕️ AVATAR - Clinical Assistant</h1>
-    <p>Advanced health product recommendation with 5D scoring, XAI, and sales scripts</p>
+    <h1>⚕️ AVA - Clinical Assistant</h1>
+    <p>Advanced health product recommendation</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -618,14 +768,14 @@ with st.sidebar:
     
     role = st.radio(
         "Your Role",
-        ["👨‍⚕️ Doctor", "💊 Pharmacist", "📋 Medical Visitor"],
+        ["👨‍⚕️ Doctor", "💊 Pharmacist"],
         index=1,
         key="role_selector"
     )
-    role_key = "doctor" if "Doctor" in role else "pharmacist" if "Pharmacist" in role else "visitor"
+    role_key = "doctor" if "Doctor" in role else "pharmacist"
     st.session_state.preferences['role'] = role
     
-    if "Doctor" in role or "Visitor" in role:
+    if "Doctor" in role:
         specialty = st.selectbox(
             "🎯 Medical Specialty",
             ["All"] + SPECIALITES_MEDICALES,
@@ -652,29 +802,28 @@ with st.sidebar:
     st.markdown("---")
     
     st.markdown("### ⚡ Special Modes")
-    st.session_state.urgent_mode = st.toggle("🚨 Urgent Mode", help="Quick consultation - 2 recommendations only")
     st.session_state.compare_mode = st.toggle("📊 Comparison Mode", help="Select multiple products to compare")
     
     st.markdown("---")
-    st.markdown("### 🎙️ AVA Configuration")
+    st.markdown("### 🎙️ Voice Configuration")
     
     # Input mode toggle
     input_mode_choice = st.selectbox(
-        "🔄 Mode de Saisie",
-        ["📝 Recherche Textuelle", "🎤 Assistant Vocal"],
+        "🔄 Input Mode",
+        ["📝 Text Search", "🎤 Voice Assistant"],
         index=0 if st.session_state.input_mode == "text" else 1,
-        help="Choisissez entre recherche textuelle ou conversation vocale"
+        help="Choose between text search or voice conversation"
     )
     st.session_state.input_mode = "text" if "📝" in input_mode_choice else "voice"
     
     if 'voice_mode' not in st.session_state:
         st.session_state.voice_mode = "normal"
-    m_index = {"normal": 0, "urgence": 1, "flash": 2}.get(st.session_state.voice_mode, 0)
-    st.session_state.voice_mode = st.selectbox("Mode vocal", ["normal", "urgence", "flash"], index=m_index, help="Mode urgence: 2 produits | Mode flash: 1 seul")
+    m_index = {"normal": 0, "urgent": 1, "flash": 2}.get(st.session_state.voice_mode, 0)
+    st.session_state.voice_mode = st.selectbox("Voice Mode", ["normal", "urgent", "flash"], index=m_index, help="Urgent: 2 products | Flash: 1 only")
     
     st.markdown("---")
     
-    st.markdown("### 📎 Export Résultats")
+    st.markdown("### 📎 Export Results")
     export_format = st.selectbox("Format", ["CSV", "JSON", "PDF"], key="export_format_select")
     
     if st.session_state.current_results:
@@ -695,7 +844,7 @@ with st.sidebar:
             csv_buffer = io.StringIO()
             pd.DataFrame(export_data).to_csv(csv_buffer, index=False, encoding='utf-8-sig')
             st.download_button(
-                label="📥 Télécharger CSV",
+                label="📥 Download CSV",
                 data=csv_buffer.getvalue(),
                 file_name=f"avatar_recommendations_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
                 mime="text/csv",
@@ -705,7 +854,7 @@ with st.sidebar:
         elif export_format == "JSON":
             import json
             st.download_button(
-                label="📥 Télécharger JSON",
+                label="📥 Download JSON",
                 data=json.dumps(export_data, ensure_ascii=False, indent=2),
                 file_name=f"avatar_recommendations_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
                 mime="application/json",
@@ -715,7 +864,7 @@ with st.sidebar:
         else:  # PDF
             pdf_buffer = generate_results_pdf(st.session_state.current_results)
             st.download_button(
-                label="📥 Télécharger PDF",
+                label="📥 Download PDF",
                 data=pdf_buffer.getvalue(),
                 file_name=f"avatar_recommendations_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
                 mime="application/pdf",
@@ -723,7 +872,7 @@ with st.sidebar:
                 key="export_pdf_btn"
             )
     else:
-        st.info("Aucun résultat à exporter. Lancez d'abord une recherche.", icon="ℹ️")
+        st.info("No results to export. Run a search first.", icon="ℹ️")
     
     st.markdown("---")
     st.markdown("### 📜 Search History")
@@ -786,26 +935,26 @@ with col5:
 # ============================================================================
 
 if st.session_state.input_mode == "text":
-    # ======================== MODE TEXTUEL ========================
-    st.markdown("### 💬 Recherche Textuelle")
-    st.info("Décrivez vos besoins en détail pour une recherche précise.", icon="ℹ️")
+    # ======================== TEXT SEARCH ========================
+    st.markdown("### 💬 Text Search")
+    st.info("Describe your needs in detail for precise search results.", icon="ℹ️")
     
     col1, col2 = st.columns([4, 1])
     with col1:
         text_query = st.text_area(
-            "Votre demande:",
+            "Your request:",
             value=st.session_state.query_input,
-            placeholder="Ex: fatigue chez la femme enceinte, nausées matinales, problèmes de concentration...",
+            placeholder="E.g., fatigue during pregnancy, morning nausea, concentration problems...",
             height=80,
             key="text_search_area"
         )
     with col2:
         st.write("")
         st.write("")
-        text_search_btn = st.button("🔍 Rechercher", type="primary", use_container_width=True, key="text_search_btn")
+        text_search_btn = st.button("🔍 Search", type="primary", use_container_width=True, key="text_search_btn")
     
     if text_search_btn and text_query:
-        with st.spinner("🔍 Recherche en cours..."):
+        with st.spinner("🔍 Searching..."):
             filters = {
                 'budget_max': budget if budget > 0 else None,
                 'form': form_filter if form_filter != "All" else None,
@@ -828,313 +977,484 @@ if st.session_state.input_mode == "text":
                     st.session_state.history.append(text_query)
                 
                 st.session_state.last_query = text_query
-                st.success(f"✅ {len(results)} produit(s) trouvé(s)")
             else:
-                st.warning("❌ Aucun produit trouvé. Essayez une autre recherche.", icon="⚠️")
+                st.warning("❌ No products found. Try another search.", icon="⚠️")
 
 else:
-    # ======================== MODE VOCAL ========================
-    st.markdown("### 🎙️ Assistant Vocal AVA (Conversation Vocale)")
-    st.info("Mode de conversation vocale continue. L'assistant répondra automatiquement à chaque demande.", icon="ℹ️")
+    # ======================== VOICE MODE ========================
+    st.markdown("### 🎙️ Voice Assistant")
+    st.info("Speak to ask for products and get role-specific recommendations.", icon="ℹ️")
     
-    # Voice chat container with auto-welcome
-    voice_chat_container = st.container(height=500, border=True)
+    # ===== DUAL COLUMNS =====
+    left_col, right_col = st.columns([1.5, 1])
     
-    with voice_chat_container:
-        # Auto-welcome message
-        if not st.session_state.get('ava_welcomed', False):
-            welcome_msg = "Bonjour ! Je suis AVA, votre assistante médicale vocale. Je suis ici pour vous aider à trouver les meilleurs produits de parapharmacie adaptés à vos besoins. Dites-moi, comment puis-je vous aider aujourd'hui ?"
-            
-            # Generate welcome audio once
-            welcome_audio = None
-            try:
-                welcome_audio = ava.text_to_speech(welcome_msg, "fr")
-            except Exception as e:
-                print(f"[WARN] Welcome audio generation failed: {e}")
-            
-            # Add to history
-            if not st.session_state.ava_messages:
-                st.session_state.ava_messages.append({
-                    "role": "assistant",
-                    "content": welcome_msg,
-                    "audio_file": welcome_audio,
-                    "audio_autoplay": True
-                })
-            
-            st.session_state.ava_welcomed = True
+    with left_col:        
+        # Chat display container
+        chat_container = st.container(height=700, border=True)
         
-        # Display conversation history with autoplay
-        for msg_idx, msg in enumerate(st.session_state.ava_messages):
-            if msg["role"] == "assistant":
-                with st.chat_message("assistant", avatar="🎙️"):
-                    st.write(f"**AVA**: {msg['content']}")
+        with chat_container:
+            # Auto-welcome message
+            if not st.session_state.get('ava_welcomed', False):
+                welcome_msg = "Hello! I'm AVA, your voice medical assistant. I'm here to help you find VITAL products suited to your needs. What can I help you with today?"
+                
+                # Generate welcome audio once
+                welcome_audio = None
+                try:
+                    welcome_audio = ava.text_to_speech(welcome_msg, "en")
+                except Exception as e:
+                    print(f"[WARN] Welcome audio generation failed: {e}")
+                
+                # Add to history
+                if not st.session_state.ava_messages:
+                    st.session_state.ava_messages.append({
+                        "role": "assistant",
+                        "content": welcome_msg,
+                        "audio_file": welcome_audio,
+                        "audio_autoplay": True
+                    })
+                
+                st.session_state.ava_welcomed = True
+            
+            # Display conversation with Instagram-style chat bubbles
+            for msg_idx, msg in enumerate(st.session_state.ava_messages):
+                if msg["role"] == "assistant":
+                    # Blue bubble on left (AVA)
+                    st.markdown(f"""
+                    <div style="display: flex; justify-content: flex-start; margin-bottom: 12px;">
+                        <div style="background: #0066CC; color: white; padding: 12px 16px; border-radius: 16px; max-width: 80%; word-wrap: break-word;">
+                            <span style="font-size: 0.9em;">🎙️ {msg['content']}</span>
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
                     
                     # Play audio if available
                     if msg.get("audio_file"):
                         try:
-                            should_autoplay = msg.get("audio_autoplay", False) or msg.get("audio_auto_welcome", False)
+                            should_autoplay = msg.get("audio_autoplay", False)
                             st.audio(msg["audio_file"], format="audio/mp3", autoplay=should_autoplay)
                         except Exception as e:
                             print(f"[WARN] Audio playback error: {e}")
-            else:
-                with st.chat_message("user", avatar="🗣️"):
-                    st.write(f"**Vous**: {msg['content']}")
-    
-    st.markdown("---")
-    
-    # Voice input section
-    st.markdown("#### 🎤 Microphone - Parlez maintenant")
-    voice_input = st.audio_input(
-        "Appuyez sur le bouton et parlez:",
-        key="voice_input"
-    )
-    
-    if voice_input:
-        audio_bytes = voice_input.getvalue()
-        audio_hash = hash(audio_bytes)
+                else:
+                    # Gray bubble on right (User)
+                    st.markdown(f"""
+                    <div style="display: flex; justify-content: flex-end; margin-bottom: 12px;">
+                        <div style="background: #E8E8E8; color: black; padding: 12px 16px; border-radius: 16px; max-width: 80%; word-wrap: break-word;">
+                            <span style="font-size: 0.9em;">🗣️ {msg['content']}</span>
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
         
-        # Prevent duplicate processing
-        if st.session_state.get('last_processed_voice_hash') != audio_hash:
-            st.session_state.last_processed_voice_hash = audio_hash
+        # Microphone input integrated below chat
+        st.markdown("#### 🎤 Speak Now")
+        voice_input = st.audio_input(
+            "Click microphone and speak",
+            key="voice_input"
+        )
+        
+        if voice_input:
+            audio_bytes = voice_input.getvalue()
+            audio_hash = hash(audio_bytes)
             
-            # Fast transcription
-            progress_placeholder = st.empty()
-            progress_placeholder.info("🎤 Transcription et traitement en cours...")
-            
-            try:
-                transcribed = ava.speech_to_text(audio_bytes)
+            # Prevent duplicate processing
+            if st.session_state.get('last_processed_voice_hash') != audio_hash:
+                st.session_state.last_processed_voice_hash = audio_hash
                 
-                if transcribed:
-                    st.session_state.ava_messages.append({
-                        "role": "user",
-                        "content": transcribed
-                    })
+                # Fast transcription
+                progress_placeholder = st.empty()
+                progress_placeholder.info("🎤 Transcribing and processing...")
+                
+                try:
+                    transcribed = ava.speech_to_text(audio_bytes)
                     
-                    transcribed_lower = transcribed.lower()
-                    
-                    # Check for exit phrases
-                    if any(phrase in transcribed_lower for phrase in ["merci", "au revoir", "fin", "adieu", "stop"]):
-                        response_text = "Au revoir ! Je reste à votre disposition pour d'autres consultations."
+                    if transcribed:
+                        transcribed_lower = transcribed.lower()
+                        
+                        # Detect language from transcribed text
+                        user_lang = ava.detect_language(transcribed)
+                        
+                        # Store detected language in session state for consistency
+                        st.session_state.current_user_lang = user_lang
+                        
+                        # NEW: Detect role from voice input (doctor/pharmacist)
+                        detected_role = ava.detect_role_from_input(transcribed)
+                        if detected_role:
+                            st.session_state.current_role = detected_role
+                        
+                        # Check for exit phrases in all languages
+                        exit_phrases = {
+                            "en": ["thank you", "goodbye", "bye", "thank", "stop", "farewell"],
+                            "fr": ["merci", "au revoir", "bye", "stop", "adieu", "fin"],
+                            "ar": ["شكرا", "وداعا", "توقف", "نهاية", "وديع"]
+                        }
+                        if any(phrase in transcribed_lower for phrase in exit_phrases.get(user_lang, exit_phrases["en"])):
+                            if user_lang == "fr":
+                                response_text = "Au revoir ! Je suis là quand vous avez besoin d'aide pour trouver les bons produits."
+                            elif user_lang == "ar":
+                                response_text = "وداعا! أنا هنا عندما تحتاج إلى المساعدة في العثور على المنتجات المناسبة."
+                            else:
+                                response_text = "Goodbye! I'm here whenever you need help finding the right products."
+                            try:
+                                audio_file = ava.text_to_speech(response_text, user_lang)
+                                st.session_state.ava_messages.append({
+                                    "role": "user",
+                                    "content": transcribed
+                                })
+                                st.session_state.ava_messages.append({
+                                    "role": "assistant",
+                                    "content": response_text,
+                                    "audio_file": audio_file,
+                                    "audio_autoplay": True
+                                })
+                            except:
+                                st.session_state.ava_messages.append({"role": "user", "content": transcribed})
+                                st.session_state.ava_messages.append({"role": "assistant", "content": response_text})
+                            st.session_state.ava_welcomed = False
+                            progress_placeholder.empty()
+                            st.rerun()
+                        
+                        # Multilingual intent detection
+                        search_keywords = {
+                            "en": ["find", "product", "recommend", "need", "pain", "symptom", "problem", "medicine", "pregnant", "tired", "cream", "gel", "looking", "show", "what", "any", "children"],
+                            "fr": ["cherche", "produit", "recommande", "besoin", "douleur", "symptôme", "problème", "médicament", "enceinte", "fatigue", "crème", "gel", "chercher", "trouvez", "avoir", "quoi", "enfants"],
+                            "ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض", "دواء", "حامل", "تعب", "كريم", "جل", "أريد", "اطلب", "ماذا", "للأطفال", "للحامل"]
+                        }
+                        # Followup keywords (for questions about already-recommended products)
+                        # Removed: "pour"(FR), "for"(EN), "للأطفال"/"للحامل"(AR) - these are NEW_SEARCH indicators
+                        followup_keywords = {
+                            "en": ["effect", "side", "dose", "how", "price", "cost", "more", "another", "details", "explain", "tell", "about", "dosage", "side effect"],
+                            "fr": ["effet", "côté", "dose", "comment", "prix", "coût", "plus", "autre", "détails", "explique", "raconte", "sur", "posologie", "interaction"],
+                            "ar": ["تأثير", "جانب", "جرعة", "كيف", "السعر", "التكلفة", "المزيد", "آخر", "التفاصيل", "اشرح", "عن", "الجرعة", "التفاعل"]
+                        }
+                        
+                        keywords_by_lang = search_keywords.get(user_lang, search_keywords["en"])
+                        followup_by_lang = followup_keywords.get(user_lang, followup_keywords["en"])
+                        
+                        is_new_search = any(kw in transcribed_lower for kw in keywords_by_lang)
+                        is_followup = any(kw in transcribed_lower for kw in followup_by_lang)
+                        
+                        # Disambiguate: if both detected, check message length
+                        if is_new_search and is_followup:
+                            is_new_search = len(transcribed.split()) > 5
+                        
+                        # Generate response and products
+                        if is_new_search and not is_followup:
+                            # New search - recommend products
+                            voice_results = engine.recommend(
+                                transcribed,
+                                role=role_key,
+                                filters={'budget_max': budget if budget > 0 else None},
+                                urgent_mode=False
+                            )
+                            st.session_state.current_results = voice_results
+                            
+                            # Track current symptom for persistence (FIX_2)
+                            st.session_state.current_symptom = transcribed
+                            
+                            # Apply mode limiting (FIX_3) - limit results based on voice mode
+                            limited_results = ava.limit_by_mode(voice_results, st.session_state.voice_mode)
+                            
+                            # Use LLM for intelligent product-aware response with language forcing (FIX_1)
+                            response_text, resp_lang = ava.generate_llm_response(
+                                transcribed,
+                                st.session_state.ava_messages,
+                                results=limited_results,
+                                mode=st.session_state.voice_mode,
+                                force_lang=st.session_state.current_user_lang  # Force consistency
+                            )
+                            lang = resp_lang
+                        else:
+                            # Follow-up question or no intent detected - use LLM with current results
+                            current_results = st.session_state.get('current_results', [])
+                            
+                            # Apply mode limiting to follow-up results too
+                            limited_results = ava.limit_by_mode(current_results, st.session_state.voice_mode)
+                            
+                            # Use LLM with language forcing
+                            response_text, resp_lang = ava.generate_llm_response(
+                                transcribed,
+                                st.session_state.ava_messages,
+                                results=limited_results,
+                                mode=st.session_state.voice_mode,
+                                force_lang=st.session_state.current_user_lang  # Force consistency
+                            )
+                            lang = resp_lang
+                        
+                        # Add user message and response to chat history
+                        st.session_state.ava_messages.append({
+                            "role": "user",
+                            "content": transcribed
+                        })
+                        
+                        # Ensure TTS uses the forced language for consistency (FIX_1)
+                        tts_lang = st.session_state.current_user_lang or lang
+                        st.session_state.last_response_lang = tts_lang
+                        
+                        # Auto-play response
                         try:
-                            audio_file = ava.text_to_speech(response_text, "fr")
+                            audio_file = ava.text_to_speech(response_text, tts_lang)
                             st.session_state.ava_messages.append({
                                 "role": "assistant",
                                 "content": response_text,
                                 "audio_file": audio_file,
                                 "audio_autoplay": True
                             })
-                        except:
-                            st.session_state.ava_messages.append({"role": "assistant", "content": response_text})
-                        st.session_state.ava_welcomed = False
+                        except Exception as e:
+                            print(f"[ERROR] TTS error: {e}")
+                            st.session_state.ava_messages.append({
+                                "role": "assistant",
+                                "content": response_text
+                            })
+                        
                         progress_placeholder.empty()
                         st.rerun()
+                except Exception as e:
+                    progress_placeholder.error(f"Error: {str(e)}")
+                    print(f"[ERROR] Voice processing error: {e}")
+    
+    with right_col:
+        st.markdown("#### 📋 Recommendations")
+        
+        # Get voice results if any
+        voice_results = st.session_state.get('current_results', [])
+        
+        if voice_results:
+            st.success(f" {len(voice_results)} product(s) found", icon="✅")
+            
+            # Determine max products to display based on voice_mode
+            if st.session_state.voice_mode == "flash":
+                max_products = 1
+            elif st.session_state.voice_mode == "urgent":
+                max_products = 2
+            else:
+                max_products = 5
+            
+            # Show products briefly first, expandable for details
+            for idx, product in enumerate(voice_results[:max_products], 1):
+                name = product.get('name', 'Unknown Product')
+                score = product.get('score', 0)
+                price = product.get('price', 'N/A')
+                form = product.get('form', 'N/A')
+                brand = product.get('brand', 'N/A')
+                
+                # Determine score badge
+                if score >= 85:
+                    score_color = "#27AE60"
+                    score_label = "Excellent"
+                elif score >= 70:
+                    score_color = "#F39C12"
+                    score_label = "Good"
+                else:
+                    score_color = "#E74C3C"
+                    score_label = "Fair"
+                
+                # Brief product card
+                st.markdown(f"""
+                <div class="product-card" style="padding: 12px; background: #f8f9fa; border-radius: 8px; margin-bottom: 12px; border-left: 4px solid {score_color};">
+                    <strong>{idx}. {name}</strong><br>
+                    <span style="color: #666; font-size: 0.9em;">
+                        {score_label} ({score}%) • {form} • {price}
+                    </span>
+                </div>
+                """, unsafe_allow_html=True)
+                
+                # Expandable details for each product with role-specific info
+                with st.expander(f"📖 Details - {name[:25]}..."):
+                    # Role-specific information
+                    if role_key == "doctor":
+                        posology_list = product.get('posology', [])
+                        if isinstance(posology_list, list) and posology_list:
+                            posology_text = '<br>'.join([f"• {p}" for p in posology_list])
+                        else:
+                            posology_text = product.get('posology', 'See package') if isinstance(product.get('posology'), str) else 'See package'
+                        
+                        st.markdown(f"""
+                        <div style="background: #f0f5ff; padding: 12px; border-radius: 8px; border-left: 4px solid #0066CC;">
+                            <strong>📋 Clinical Information</strong><br><br>
+                            <strong>🔬 Indications:</strong> {', '.join(product.get('indications', ['N/A'])[:2])}<br>
+                            <strong>💊 Active Composition:</strong> {', '.join(product.get('compositions', ['N/A'])[:2])}<br>
+                            <strong>🎯 Target Population:</strong> {', '.join(product.get('target_population', ['Adult']))}<br>
+                            <strong>💉 Dosage:</strong><br>{posology_text}<br>
+                            <strong>⚠️ Contraindications:</strong> {', '.join(product.get('contraindications', ['None known'])[:1])}
+                        </div>
+                        """, unsafe_allow_html=True)
                     
-                    # Detect intent: new search or follow-up
-                    search_keywords = ["cherche", "ordonnance", "besoin", "symptôme", "mal", "fatigue", "douleur", "produit", "médicament", "enceinte", "femme"]
-                    followup_keywords = ["effet", "secondaire", "contre", "posologie", "prendre", "dose", "prix", "autre", "alternative", "détails", "explication"]
+                    else:  # Pharmacist
+                        posology_list = product.get('posology', [])
+                        if isinstance(posology_list, list) and posology_list:
+                            posology_text = '<br>'.join([f"• {p}" for p in posology_list])
+                        else:
+                            posology_text = product.get('posology', 'See package') if isinstance(product.get('posology'), str) else 'See package'
+                        
+                        st.markdown(f"""
+                        <div style="background: #f0fff4; padding: 12px; border-radius: 8px; border-left: 4px solid #27AE60;">
+                            <strong>💊 Pharmacist Advice</strong><br><br>
+                            <strong>👤 For Whom?</strong> {', '.join(product.get('target_population', ['General use']))}<br>
+                            <strong>🩺 For What?</strong> {', '.join(product.get('indications', ['General wellness'])[:2])}<br>
+                            <strong>✨ Benefits:</strong> {', '.join(product.get('benefits', ['Wellness'])[:2])}<br>
+                            <strong>💡 How to Take?</strong><br>{posology_text}<br>
+                            <strong>💰 Price:</strong> {price}
+                        </div>
+                        """, unsafe_allow_html=True)
                     
-                    is_new_search = any(kw in transcribed_lower for kw in search_keywords)
-                    is_followup = any(kw in transcribed_lower for kw in followup_keywords)
-                    
-                    if is_new_search and is_followup:
-                        is_new_search = len(transcribed.split()) > 5
-                    
-                    # Generate response
-                    if is_new_search and not is_followup:
-                        voice_results = engine.recommend(
-                            transcribed,
-                            role=role_key,
-                            filters={'budget_max': budget if budget > 0 else None},
-                            urgent_mode=False
-                        )
-                        st.session_state.current_results = voice_results
-                        response_text, lang = ava.generate_llm_response(
-                            transcribed,
-                            st.session_state.ava_messages[:-1],
-                            voice_results,
-                            mode=st.session_state.voice_mode
-                        )
-                    else:
-                        response_text, lang = ava.generate_llm_response(
-                            transcribed,
-                            st.session_state.ava_messages[:-1],
-                            st.session_state.current_results,
-                            mode=st.session_state.voice_mode
-                        )
-                    
-                    # Auto-play response
-                    try:
-                        audio_file = ava.text_to_speech(response_text, lang)
-                        st.session_state.ava_messages.append({
-                            "role": "assistant",
-                            "content": response_text,
-                            "audio_file": audio_file,
-                            "audio_autoplay": True
-                        })
-                    except Exception as e:
-                        print(f"[ERROR] TTS error: {e}")
-                        st.session_state.ava_messages.append({
-                            "role": "assistant",
-                            "content": response_text
-                        })
-                    
-                    progress_placeholder.empty()
-                    st.rerun()
-            except Exception as e:
-                progress_placeholder.error(f"Erreur: {str(e)}")
-                print(f"[ERROR] Voice processing error: {e}")
+                    # XAI Explanation
+                    explanation = product.get('explanation', 'Product matching your request')
+                    st.info(f"💡 Why this product? {explanation}")
+        else:
+            st.info("No products yet. Ask a voice question to get recommendations!", icon="ℹ️")
 
 st.markdown("---")
 
 # ============================================================================
-# DISPLAY RESULTS (UNIFIED FOR BOTH TEXT AND VOICE MODES)
+# DISPLAY RESULTS - TEXT MODE ONLY (Voice mode shows results in right sidebar)
 # ============================================================================
 
-# Determine which results to display and how many
-results = st.session_state.get('current_results', [])
-
-# Determine product count based on mode
-if st.session_state.voice_mode == "flash":
-    products_to_show = results[:1]
-    mode_label = "🚀 MODE FLASH (1 produit)"
-elif st.session_state.voice_mode == "urgence":
-    products_to_show = results[:2]
-    mode_label = "🚨 MODE URGENCE (2 produits)"
-else:
-    products_to_show = results[:5]
-    mode_label = "📋 MODE NORMAL (5 produits max)"
-
-if results:
-    st.markdown(f"### {mode_label}")
-    st.success(f" {len(products_to_show)} produit(s) prêt(s) pour affichage (sur {len(results)} trouvés)", icon="✅")
+# Only display results section in TEXT MODE
+if st.session_state.input_mode == "text":
     
-    # Seasonal info
-    try:
-        seasonal_info = engine.get_seasonal_recommendations()
-        if seasonal_info and seasonal_info.get('recommendation'):
-            season = seasonal_info.get('season', '')
-            rec = seasonal_info.get('recommendation', '')
-            st.markdown(f"""
+    # Get results
+    results = st.session_state.get('current_results', [])
+    
+    # Determine product count based on mode
+    if st.session_state.voice_mode == "flash":
+        products_to_show = results[:1]
+        mode_label = "🚀 Flash Mode (1 product)"
+    elif st.session_state.voice_mode == "urgent":
+        products_to_show = results[:2]
+        mode_label = "🚨 Urgent Mode (2 products)"
+    else:
+        products_to_show = results[:5]
+        mode_label = "📋 Normal Mode (Max 5 products)"
+    
+    if results:
+        st.markdown(f"### {mode_label}")
+        st.success(f"✅ {len(products_to_show)} product(s) ready (from {len(results)} found)", icon="✅")
+        
+        # Seasonal info
+        try:
+            seasonal_info = engine.get_seasonal_recommendations()
+            if seasonal_info and seasonal_info.get('recommendation'):
+                season = seasonal_info.get('season', '')
+                rec = seasonal_info.get('recommendation', '')
+                st.markdown(f"""
 <div class="seasonal-box">
-<h4>{season} Conseil Saisonnier</h4>
+<h4>{season} Seasonal Advice</h4>
 <p><strong>💡 {rec}</strong></p>
 </div>
         """, unsafe_allow_html=True)
-    except Exception as e:
-        print(f"[WARN] Seasonal recommendations error: {e}")
-    
-    # Display products - COMPLETE STRUCTURE WITH ALL DETAILS
-    st.markdown(f"#### 📦 Produits Recommandés ({len(products_to_show)})")
-    
-    for i, product in enumerate(products_to_show, 1):
-        name = product.get('name', 'Produit inconnu')
-        score = product.get('score', 0)
-        brand = product.get('brand', 'N/A')
-        form = product.get('form', 'N/A')
-        price = product.get('price', 'N/A')
+        except Exception as e:
+            print(f"[WARN] Seasonal recommendations error: {e}")
         
-        # Determine badge class based on score
-        if score >= 85:
-            badge_class = "badge-excellent"
-            badge_text = "Excellent"
-        elif score >= 70:
-            badge_class = "badge-good"
-            badge_text = "Good"
-        else:
-            badge_class = "badge-fair"
-            badge_text = "Fair"
+        # Display products - COMPLETE STRUCTURE WITH ALL DETAILS
         
-        # Product card header with badge
-        st.markdown(f"""
-        <div class="product-card">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-                <h3 style="margin: 0;">#{i} 🏷️ {name}</h3>
-                <span class="{badge_class}">{badge_text} • {score}%</span>
-            </div>
-            <p style="margin: 8px 0 0 0; color: #666;">
-                🏢 {brand} | 📦 {form} | 💰 {price}
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
-        
-        # 5D SCORES VISUALIZATION
-        dimension_scores = product.get('dimension_scores', {})
-        if dimension_scores:
-            dims = ['semantic', 'target', 'symptom', 'composition', 'price']
-            labels = ['🧠 Sémantique', '👥 Population', '🎯 Symptôme', '💊 Composition', '💰 Prix']
-            values = [dimension_scores.get(d, 0) for d in dims]
+        for i, product in enumerate(products_to_show, 1):
+            name = product.get('name', 'Produit inconnu')
+            score = product.get('score', 0)
+            brand = product.get('brand', 'N/A')
+            form = product.get('form', 'N/A')
+            price = product.get('price', 'N/A')
             
-            fig = go.Figure(data=go.Bar(
-                x=labels,
-                y=values,
-                marker_color=['#0066CC', '#27AE60', '#F39C12', '#9B59B6', '#E74C3C'],
-                text=[f"{v}%" for v in values],
-                textposition='auto',
-            ))
-            fig.update_layout(
-                height=300,
-                margin=dict(l=0, r=0, t=20, b=0),
-                showlegend=False,
-                plot_bgcolor='rgba(0,0,0,0)',
-                yaxis_title="Score (%)",
-                yaxis_range=[0, 100]
-            )
-            st.plotly_chart(fig, use_container_width=True)
-        
-        # XAI EXPLANATION BOX - "Pourquoi ce produit?"
-        explanation = product.get('explanation', 'Produit correspondant à votre recherche')
-        st.markdown(f"""
-        <div class="xai-box">
-            <strong>💡 Pourquoi ce produit?</strong><br>
-            {explanation}
-        </div>
-        """, unsafe_allow_html=True)
-        
-        # ROLE-SPECIFIC DETAILED INFORMATION
-        if role_key == "doctor":
-            # ========== DOCTOR MODE ==========
-            # Format posology list
-            posology_list = product.get('posology', [])
-            if isinstance(posology_list, list) and posology_list:
-                posology_text = '<br>'.join([f"• {p}" for p in posology_list])
+            # Determine badge class based on score
+            if score >= 85:
+                badge_class = "badge-excellent"
+                badge_text = "Excellent"
+            elif score >= 70:
+                badge_class = "badge-good"
+                badge_text = "Good"
             else:
-                posology_text = product.get('posology', 'Voir notice') if isinstance(product.get('posology'), str) else 'Voir notice'
+                badge_class = "badge-fair"
+                badge_text = "Fair"
             
+            # Product card header with badge
             st.markdown(f"""
-            <div class="doctor-card">
-                <strong>📋 INFORMATIONS CLINIQUES</strong><br><br>
-                <strong>🔬 Indication clinique:</strong> {', '.join(product.get('indications', ['N/A'])[:3])}<br>
-                <strong>💊 Composition active:</strong> {', '.join(product.get('compositions', ['N/A'])[:3])}<br>
-                <strong>🎯 Populations cibles:</strong> {', '.join(product.get('target_population', ['Adulte']))}<br>
-                <strong>💉 Posologie:</strong><br>{posology_text}<br>
-                <strong>⚠️ Contre-indications:</strong> {', '.join(product.get('contraindications', ['Aucune connue']))}
+            <div class="product-card">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <h3 style="margin: 0;">#{i} 🏷️ {name}</h3>
+                    <span class="{badge_class}">{badge_text} • {score}%</span>
+                </div>
+                <p style="margin: 8px 0 0 0; color: #666;">
+                    🏢 {brand} | 📦 {form} | 💰 {price}
+                </p>
             </div>
             """, unsafe_allow_html=True)
-        
-        else:
-            # ========== PHARMACIST MODE ==========
-            # Format posology list
-            posology_list = product.get('posology', [])
-            if isinstance(posology_list, list) and posology_list:
-                posology_text = '<br>'.join([f"• {p}" for p in posology_list])
-            else:
-                posology_text = product.get('posology', 'Voir notice') if isinstance(product.get('posology'), str) else 'Voir notice'
             
+            # 5D SCORES VISUALIZATION
+            dimension_scores = product.get('dimension_scores', {})
+            if dimension_scores:
+                dims = ['semantic', 'target', 'symptom', 'composition', 'price']
+                labels = ['🧠 Semantic', '👥 Population', '🎯 Symptom', '💊 Composition', '💰 Price']
+                values = [dimension_scores.get(d, 0) for d in dims]
+                
+                fig = go.Figure(data=go.Bar(
+                    x=labels,
+                    y=values,
+                    marker_color=['#0066CC', '#27AE60', '#F39C12', '#9B59B6', '#E74C3C'],
+                    text=[f"{v}%" for v in values],
+                    textposition='auto',
+                ))
+                fig.update_layout(
+                    height=300,
+                    margin=dict(l=0, r=0, t=20, b=0),
+                    showlegend=False,
+                    plot_bgcolor='rgba(0,0,0,0)',
+                    yaxis_title="Score (%)",
+                    yaxis_range=[0, 100]
+                )
+                st.plotly_chart(fig, use_container_width=True)
+            
+            # XAI EXPLANATION BOX - "Why this product?"
+            explanation = product.get('explanation', 'Product matching your search')
             st.markdown(f"""
-            <div class="pharmacist-card">
-                <strong>💊 CONSEIL PHARMACIEN</strong><br><br>
-                <strong>👤 Pour qui?</strong> {', '.join(product.get('target_population', ['Usage général']))}<br>
-                <strong>🩺 Pour quoi?</strong> {', '.join(product.get('indications', ['Bien-être général'])[:2])}<br>
-                <strong>✨ Bénéfices:</strong> {', '.join(product.get('benefits', ['Bien-être'])[:2])}<br>
-                <strong>💡 Comment donner?</strong> {product.get('advice', 'Selon notice')}<br>
-                <strong>💰 Prix:</strong> {price}
+            <div class="xai-box">
+                <strong>💡 Why this product?</strong><br>
+                {explanation}
             </div>
             """, unsafe_allow_html=True)
+            
+            # ROLE-SPECIFIC DETAILED INFORMATION
+            if role_key == "doctor":
+                # ========== DOCTOR MODE ==========
+                # Format posology list
+                posology_list = product.get('posology', [])
+                if isinstance(posology_list, list) and posology_list:
+                    posology_text = '<br>'.join([f"• {p}" for p in posology_list])
+                else:
+                    posology_text = product.get('posology', 'See package') if isinstance(product.get('posology'), str) else 'See package'
+                
+                st.markdown(f"""
+                <div class="doctor-card">
+                    <strong>📋 CLINICAL INFORMATION</strong><br><br>
+                    <strong>🔬 Clinical Indication:</strong> {', '.join(product.get('indications', ['N/A'])[:3])}<br>
+                    <strong>💊 Active Composition:</strong> {', '.join(product.get('compositions', ['N/A'])[:3])}<br>
+                    <strong>🎯 Target Populations:</strong> {', '.join(product.get('target_population', ['Adult']))}<br>
+                    <strong>💉 Dosage:</strong><br>{posology_text}<br>
+                    <strong>⚠️ Contraindications:</strong> {', '.join(product.get('contraindications', ['None known']))}
+                </div>
+                """, unsafe_allow_html=True)
+            
+            else:
+                # ========== PHARMACIST MODE ==========
+                # Format posology list
+                posology_list = product.get('posology', [])
+                if isinstance(posology_list, list) and posology_list:
+                    posology_text = '<br>'.join([f"• {p}" for p in posology_list])
+                else:
+                    posology_text = product.get('posology', 'See package') if isinstance(product.get('posology'), str) else 'See package'
+                
+                st.markdown(f"""
+                <div class="pharmacist-card">
+                    <strong>💊 PHARMACIST ADVICE</strong><br><br>
+                    <strong>👤 For Whom?</strong> {', '.join(product.get('target_population', ['General use']))}<br>
+                    <strong>🩺 For What?</strong> {', '.join(product.get('indications', ['General wellness'])[:2])}<br>
+                    <strong>✨ Benefits:</strong> {', '.join(product.get('benefits', ['Wellness'])[:2])}<br>
+                    <strong>💡 How to Take?</strong> {product.get('advice', 'See package')}<br>
+                    <strong>💰 Price:</strong> {price}
+                </div>
+                """, unsafe_allow_html=True)
         
         # PRESCRIPTION DETAILS
         prescription = product.get('prescription')
         if prescription:
-            with st.expander("💊 Détails Prescription"):
+            with st.expander("💊 Prescription Details"):
                 st.markdown(f"""
                 <div class="prescription-box">
                     {prescription.replace(chr(10), '<br>')}
@@ -1142,30 +1462,30 @@ if results:
                 """, unsafe_allow_html=True)
         
         # FULL DETAILS EXPANDABLE
-        with st.expander(f"📖 Détails Complets - {name}"):
+        with st.expander(f"📖 Full Details - {name}"):
             col_det1, col_det2 = st.columns(2)
             
             with col_det1:
-                st.markdown("**📋 Indications Détaillées:**")
+                st.markdown("**📋 Detailed Indications:**")
                 for ind in product.get('indications', []):
                     st.markdown(f"- {ind}")
             
             with col_det2:
-                st.markdown("**💊 Composants Détaillés:**")
+                st.markdown("**💊 Detailed Compositions:**")
                 for comp in product.get('compositions', []):
                     st.markdown(f"- {comp}")
             
             # Contraindications detailed
             contraindications = product.get('contraindications', [])
             if contraindications:
-                st.markdown("**⚠️ Contre-indications Détaillées:**")
+                st.markdown("**⚠️ Detailed Contraindications:**")
                 for ci in contraindications[:3]:
                     st.markdown(f"- {ci}")
             
             # Benefits detailed
             benefits = product.get('benefits', [])
             if benefits:
-                st.markdown("**✨ Bénéfices Détaillés:**")
+                st.markdown("**✨ Detailed Benefits:**")
                 for ben in benefits:
                     st.markdown(f"- {ben}")
         
@@ -1175,32 +1495,30 @@ if results:
         with action_col1:
             pdf_buffer = generate_prescription_pdf(product)
             st.download_button(
-                label="📄 Ordonnance PDF",
+                label="📄 Download Prescription PDF",
                 data=pdf_buffer.getvalue(),
-                file_name=f"ordonnance_{name[:20]}.pdf",
+                file_name=f"prescription_{name[:20]}.pdf",
                 mime="application/pdf",
                 use_container_width=True,
                 key=f"pdf_{i}"
             )
         
         with action_col2:
-            if st.button("👍 Utile", key=f"helpful_{i}", use_container_width=True):
+            if st.button("👍 Helpful", key=f"helpful_{i}", use_container_width=True):
                 engine.add_feedback(name, True)
-                st.toast("✓ Merci pour votre retour!")
+                st.toast("✓ Thank you for your feedback!")
         
         with action_col3:
-            if st.button("👎 Pas utile", key=f"not_helpful_{i}", use_container_width=True):
+            if st.button("👎 Not Helpful", key=f"not_helpful_{i}", use_container_width=True):
                 engine.add_feedback(name, False)
-                st.toast("ℹ️ Nous améliorerons cette recommandation")
+                st.toast("ℹ️ We will improve this recommendation")
         
         st.markdown("---")
-else:
+    
     # No results
-    if st.session_state.get('last_query'):
-        st.info("Aucun résultat trouvé. Essayez une autre recherche.", icon="ℹ️")
     else:
-        st.info("Lancez une recherche pour voir les résultats.", icon="ℹ️")
-
+        if st.session_state.get('last_query'):
+            st.info("No products found. Try another search.", icon="ℹ️")
 # ============================================================================
 # FOOTER
 # ============================================================================

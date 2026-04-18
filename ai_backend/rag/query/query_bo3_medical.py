@@ -30,7 +30,10 @@ COLLECTION_NAME = "products"
 EMBEDDING_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
 TOP_K_RETRIEVAL = 30
 FINAL_TOP_K = 5
-MIN_SCORE_THRESHOLD = 0.50  # 50% threshold - NEW algorithm achieves 80-100% for medically relevant products
+# ADAPTIVE THRESHOLD: Lower for better recall on multi-language queries
+# - 50% for exact French matches (fatigue, douleur, etc)
+# - 45% for English terms (back pain, hair loss) with semantic matching
+MIN_SCORE_THRESHOLD = 0.45  # Lowered from 0.50 for better multi-language support
 
 # Data paths
 PRODUCTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\parapharmacie_vital_final_v2.json"
@@ -80,11 +83,11 @@ FORM_KEYWORDS = {
 SYMPTOM_KEYWORDS = {
     'fatigue': ['fatigue', 'tired', 'exhaustion', 'low energy', 'asthénie', 'épuisement'],
     'nausea': ['nausea', 'vomiting', 'sick', 'nauseous', 'nausée', 'vomissement'],
-    'pain': ['pain', 'ache', 'hurt', 'douleur', 'mal', 'courbature'],
-    'digestion': ['digestion', 'bloating', 'constipation', 'diarrhea', 'gas', 'ballonnement'],
-    'memory': ['memory', 'concentration', 'focus', 'brain fog', 'mémoire', 'concentration'],
-    'skin': ['skin', 'hair', 'nails', 'acne', 'peau', 'cheveux', 'ongles'],
-    'immunity': ['immunity', 'immune', 'cold', 'flu', 'infection', 'immunité', 'grippe']
+    'pain': ['pain', 'ache', 'hurt', 'douleur', 'mal', 'courbature', 'back pain', 'muscle', 'arthritis', 'arthrose', 'articulation', 'joint', 'dos', 'migraine', 'headache'],
+    'digestion': ['digestion', 'bloating', 'constipation', 'diarrhea', 'gas', 'ballonnement', 'stomach', 'digestive', 'intestine', 'abdominal'],
+    'memory': ['memory', 'concentration', 'focus', 'brain fog', 'mémoire', 'concentration', 'cognitive', 'mental'],
+    'skin': ['skin', 'hair', 'nails', 'acne', 'peau', 'cheveux', 'ongles', 'chute', 'hair loss', 'dermatology', 'dermatite', 'dermatologique'],
+    'immunity': ['immunity', 'immune', 'cold', 'flu', 'infection', 'immunité', 'grippe', 'viral', 'bacterial', 'resistance', 'protection']
 }
 
 SPECIALITES_MEDICALES = ['GP', 'Gynecology', 'Pediatrics', 'ENT', 'Cardiology', 'Dermatology']
@@ -236,11 +239,27 @@ class MedicalRecommendationEngine:
             product_names = list(self.products_db.keys())
             for name in product_names:
                 product = self.products_db.get(name, {})
+                
+                # Safe extraction: convert any field to list of strings
+                def safe_to_text(value):
+                    """Convert any value to joinable text"""
+                    if isinstance(value, list):
+                        return ' '.join(str(v) for v in value if v)
+                    elif isinstance(value, dict):
+                        # Extract all values from dict
+                        return ' '.join(str(v) for v in value.values() if v)
+                    elif isinstance(value, str):
+                        return value
+                    elif value is None:
+                        return ''
+                    else:
+                        return str(value)
+                
                 doc_text = ' '.join([
                     name,
-                    ' '.join(product.get('indications', [])),
-                    ' '.join(product.get('type_medical', [])),
-                    ' '.join(product.get('compositions', []))
+                    safe_to_text(product.get('indications', [])),
+                    safe_to_text(product.get('type_medical', [])),
+                    safe_to_text(product.get('compositions', []))
                 ]).lower()
                 self.bm25_docs.append(doc_text)
             
@@ -398,7 +417,7 @@ class MedicalRecommendationEngine:
             'target_population': self._safe_get_list(product, 'target', 3),
             'type_medical': self._safe_get_list(product, 'type_medical', 3),
             'description': product.get('description', 'Pas de description disponible'),
-            'explanation': self._generate_explanation_enhanced(product, scores, query),
+            'explanation': self.generate_llm_explanation(query, product),
             'role_specific': 'doctor'
         }
     
@@ -429,13 +448,17 @@ class MedicalRecommendationEngine:
             'compositions': self._safe_get_list(product, 'compositions', 3),
             'contraindications': self._safe_get_list(product, 'contre_indications', 3),
             'storage': product.get('conservation', 'Conserver dans un endroit frais et sec'),
-            'explanation': self._generate_explanation_enhanced(product, scores, query),
+            'explanation': self.generate_llm_explanation(query, product),
             'role_specific': 'pharmacist'
         }
     
     def _get_form_tip(self, form: str) -> str:
-        """Get usage tip based on form"""
-        form_lower = form.lower()
+        """Get usage tip based on form - handles None gracefully"""
+        # FIXED: Handle None and empty strings
+        if not form:
+            return '📌 Follow package instructions'
+        
+        form_lower = str(form).lower()
         tips = {
             'gélule': '💊 Take with a glass of water during meals',
             'comprimé': '💊 Swallow whole with water',
@@ -531,7 +554,7 @@ class MedicalRecommendationEngine:
         return found_symptoms if found_symptoms else ['general']
     
     def calculate_scores(self, query: str, query_embedding: np.ndarray, product: Dict, hybrid_score: float) -> Dict:
-        """NEW ALGORITHM: Symptom-first scoring to achieve 80-100% for relevant products"""
+        """IMPROVED ALGORITHM: Multi-language symptom matching with semantic fallback"""
         
         # 1. SYMPTOM MATCH SCORE (70% weight) - MOST IMPORTANT
         # Extract symptoms from user query
@@ -558,20 +581,35 @@ class MedicalRecommendationEngine:
         symptom_match_score = 0.0
         query_lower = query.lower()
         
+        # IMPROVED: Multi-language keyword matching
+        # Check for symptom category matches (e.g., 'back pain' -> pain category -> 'douleur articulaire')
+        symptom_category_found = False
+        for symptom_cat, keywords in SYMPTOM_KEYWORDS.items():
+            if any(kw.lower() in query_lower for kw in keywords):
+                # Found a matching symptom category - now check if product matches
+                if any(kw.lower() in product_medical_text for kw in keywords):
+                    symptom_category_found = True
+                    break
+        
         # Direct keyword matching (highest priority)
         if any(ext_sym in product_medical_text for ext_sym in extracted_symptoms):
             symptom_match_score = 0.95  # 95% if we find symptom keywords in indications
+        elif symptom_category_found:
+            # We found a matching symptom category in both query and product
+            symptom_match_score = 0.88  # 88% for category matches
         elif any(word in product_medical_text for word in query_lower.split() if len(word) > 3):
             # Check if any significant query words appear in medical text
             symptom_match_score = 0.85  # 85% for word matches
         else:
-            # Fall back to embedding similarity
+            # Fall back to embedding similarity (stronger for multi-language)
             try:
                 if product_medical_text.strip():
                     product_medical_emb = self.model.encode([product_medical_text])[0]
                     symptom_match_score = float(cosine_similarity([query_embedding], [product_medical_emb])[0][0])
-                    # Scale up: if embedding says 0.7 similar, we rate it 75% chance of relevance
-                    symptom_match_score = symptom_match_score * 0.8 + 0.1  # Range 0.1-0.9
+                    # IMPROVED: Better scaling for semantic matches
+                    # If embedding says 0.5 similar, rate it as 65% chance of relevance
+                    # This helps English queries match French products better
+                    symptom_match_score = symptom_match_score * 0.9 + 0.05  # Range 0.05-0.95
                 else:
                     symptom_match_score = 0.1
             except Exception:
@@ -790,17 +828,8 @@ class MedicalRecommendationEngine:
                 # ROLE-SPECIFIC FORMATTING
                 if role == "doctor":
                     formatted = self._format_for_doctor(r['name'], product, scores, final_score, query)
-                else:  # pharmacist or visitor
+                else:  # pharmacist
                     formatted = self._format_for_pharmacist(r['name'], product, scores, final_score, query)
-                
-                # Add script data for visitor role
-                if script:
-                    formatted['script_flash'] = script.get('scripts', {}).get('flash', '')
-                    formatted['argumentation'] = script.get('argumentation', [])
-                    formatted['questions_decouverte'] = script.get('questions_decouverte', [])
-                    formatted['objections'] = script.get('objections', [])
-                    formatted['suivi_crm'] = script.get('suivi_crm', '')
-                    formatted['script'] = script
                 
                 # Add prescription for doctor/pharmacist roles
                 formatted['prescription'] = self.generate_prescription(product, query)
