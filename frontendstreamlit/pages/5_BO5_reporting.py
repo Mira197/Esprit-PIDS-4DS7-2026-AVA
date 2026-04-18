@@ -2,10 +2,53 @@
 # BO5 REPORTING avec RAG + GROQ
 # ========================================
 import streamlit as st
+
+# Pre-load and cache embedding models
+try:
+    from cached_models import load_finetuned_model, load_standard_model
+
+    _ = load_finetuned_model()
+    _ = load_standard_model()  # ✅ IMPORTANT ()
+
+except Exception as e:
+    print("⚠️ Model preload failed:", e)
+
 import pandas as pd
 import sys
 import os
 from datetime import datetime
+import plotly.graph_objects as go
+import plotly.express as px
+from fpdf import FPDF
+import re
+import json
+
+
+@st.cache_data
+def load_products_safe():
+    try:
+        path = os.path.join(
+            os.path.dirname(__file__),
+            "../../ai_backend/data/parapharmacie_vital_final_v2.json",
+        )
+
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    except Exception as e:
+        st.error(f"❌ Erreur chargement produits: {e}")
+
+
+# ========================================
+# 🧠 INIT SESSION STATE
+# ========================================
+if "products_data" not in st.session_state:
+    st.session_state["products_data"] = load_products_safe()
+
+# ========================================
+# 🔐 SAFE ACCESS (IMPORTANT)
+# ========================================
+products_data = st.session_state.get("products_data", [])
 
 # ========================================
 # FIX PATHS
@@ -17,14 +60,203 @@ BACKEND_DIR = os.path.join(BASE_DIR, "ai_backend")
 sys.path.insert(0, BASE_DIR)
 sys.path.insert(0, BACKEND_DIR)
 
+
+# ========================================
+# FONCTION POUR SAUVEGARDER DANS CRM (MONGODB)
+# ========================================
+import requests
+
+
+def save_report_to_crm(
+    transcript,
+    doctor_name,
+    delegate_name,
+    specialty,
+    objections_detected,
+    main_objection_type,
+    strategies,
+    sentiment,
+    interest,
+    visit_score,
+    json_data,
+    # 🔥 NOUVEAUX PARAMÈTRES
+    detected_language=None,
+    medical_specialty=None,
+    engagement=None,
+    detected_needs=None,
+    client_typology=None,
+    proposed_product=None,
+    report_date=None,
+):
+    """Sauvegarde le rapport dans MongoDB via l'API Node.js"""
+    try:
+        # URL de l'API Node.js
+        API_URL = "http://localhost:5000/api/reports"
+
+        print(f"[DEBUG] Tentative de sauvegarde sur {API_URL}")
+
+        # Données à envoyer
+        payload = {
+            "doctor_id": "DOC_001",  # Statique pour maintenant
+            "doctor_name": doctor_name,
+            "delegate_name": delegate_name or "Délégué",
+            "specialty": specialty,
+            "transcript": transcript,
+            "objections_detected": objections_detected,
+            "main_objection_type": main_objection_type,
+            "strategies": strategies,
+            "sentiment": float(sentiment) if sentiment else 0,
+            "interest": float(interest) if interest else 0,
+            "visit_score": float(visit_score) if visit_score else 0,
+            "json_data": json_data,
+            # 🔥 NOUVEAUX CHAMPS
+            "detected_language": detected_language or "FRANÇAIS",
+            "medical_specialty": medical_specialty or "Médecine Générale",
+            "engagement": engagement
+            or {"obtained": False, "score": 0, "indicators": []},
+            "detected_needs": detected_needs or [],
+            "client_typology": client_typology
+            or {"primary": "Analysant", "confidence": 0},
+            "proposed_product": proposed_product or "Non spécifié",
+            "report_date": report_date or datetime.now().isoformat(),
+        }
+
+        print(f"[DEBUG] Payload créé avec {len(str(payload))} caractères")
+
+        # Envoyer la requête POST
+        response = requests.post(API_URL, json=payload, timeout=10)
+
+        print(f"[DEBUG] Status code reçu: {response.status_code}")
+        print(f"[DEBUG] Response body: {response.text[:300]}")
+
+        if response.status_code == 201:
+            data = response.json()
+            print(f"[DEBUG] Sauvegarde réussie: {data}")
+            return {
+                "success": True,
+                "message": data.get("message", "✅ Rapport sauvegardé"),
+                "visit_id": data.get("visit_id"),
+                "report_id": data.get("report_id"),
+            }
+        else:
+            print(f"[DEBUG] Erreur {response.status_code}")
+            return {
+                "success": False,
+                "message": f"❌ Erreur {response.status_code}: {response.text}",
+            }
+
+    except requests.exceptions.ConnectionError as e:
+        print(f"[DEBUG] Erreur de connexion: {str(e)}")
+        return {
+            "success": False,
+            "message": "❌ Erreur: Impossible de se connecter au serveur CRM (Node.js). Assurez-vous que le backend est lancé sur http://localhost:5000",
+        }
+    except Exception as e:
+        print(f"[DEBUG] Erreur générale: {str(e)}")
+        import traceback
+
+        print(traceback.format_exc())
+        return {
+            "success": False,
+            "message": f"❌ Erreur lors de la sauvegarde: {str(e)}",
+        }
+
+
+# ========================================
+# FONCTION POUR GÉNÉRER PDF
+# ========================================
+def generate_pdf_report(result: dict, rapport_type: str) -> bytes:
+    """Génère un PDF du rapport"""
+    try:
+        pdf = FPDF(format="A4", unit="mm")
+        pdf.set_margins(15, 15, 15)
+        pdf.add_page()
+
+        # Titre
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.write(8, "RAPPORT BO5 - ANALYSE DE VISITE\n\n")
+
+        # Date
+        pdf.set_font("Helvetica", "I", 9)
+        pdf.write(5, f"Date: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n")
+        pdf.ln(3)
+
+        # 🔥 NEW: Afficher les informations de base du rapport
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.write(6, "Informations de la Visite\n")
+        pdf.set_font("Helvetica", "", 9)
+
+        detected_language = result.get("detected_language", "FR")
+        medical_specialty = result.get("medical_specialty", "Médecine Générale")
+        proposed_product = result.get("proposed_product", "Non spécifié")
+        engagement = result.get("engagement", {})
+        detected_needs = result.get("detected_needs", [])
+        client_typology = result.get("client_typology", {})
+
+        pdf.write(5, f"Langue: {detected_language}\n")
+        pdf.write(5, f"Spécialité: {medical_specialty}\n")
+        pdf.write(5, f"Produit: {proposed_product[:50]}\n")
+        pdf.write(5, f"Engagement: {'OUI' if engagement.get('obtained') else 'NON'}\n")
+        if detected_needs:
+            pdf.write(5, f"Besoins: {', '.join(detected_needs[:3])}\n")
+        if client_typology:
+            pdf.write(5, f"Profil Client: {client_typology.get('primary', 'N/A')}\n")
+        pdf.ln(3)
+
+        # Résumé
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.write(6, "Resume de la Visite\n")
+        pdf.set_font("Helvetica", "", 9)
+
+        analysis_text = result.get("analysis", "Pas d'analyse")
+        first_lines = "\n".join(analysis_text.split("\n")[:2])[:300]
+        pdf.write(5, first_lines + "\n\n")
+
+        # Score
+        score_match = re.search(r"(\d+)\s*/\s*100", analysis_text)
+        score = (
+            int(score_match.group(1)) if score_match else result.get("visit_score", 50)
+        )
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.write(6, f"Score Performance: {score}/100\n")
+        pdf.ln(3)
+
+        # Objections
+        if result.get("objections"):
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.write(6, f"Objections ({len(result['objections'])})\n")
+            pdf.set_font("Helvetica", "", 8)
+
+            for i, obj in enumerate(result["objections"][:3], 1):
+                text = f"{i}. {obj['type']}: {obj['text'][:60]}\n"
+                pdf.write(4, text)
+            pdf.ln(2)
+
+        # Points clés
+        if result.get("key_points"):
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.write(6, "Points Cles\n")
+            pdf.set_font("Helvetica", "", 8)
+
+            for key, value in list(result.get("key_points", {}).items())[:3]:
+                text = f"- {key}: {str(value)[:40]}\n"
+                pdf.write(4, text)
+
+        pdf.ln(5)
+        pdf.set_font("Helvetica", "I", 7)
+        pdf.write(4, "Rapport genere par systeme BO5 - Confidential")
+
+        pdf_output = pdf.output(dest="S")
+        return bytes(pdf_output)
+    except Exception as e:
+        print(f"[PDF ERROR] {str(e)}")
+        raise
+
+
 # ========================================
 # PAGE CONFIG
 # ========================================
-st.set_page_config(
-    page_title="BO5 - Reporting",
-    layout="wide",
-    page_icon="📄"
-)
+st.set_page_config(page_title="BO5 - Reporting", layout="wide", page_icon="📄")
 
 st.title("📄 BO5 - Reporting avec IA")
 st.write("Génération de rapports intelligents utilisant Groq LLM + Chroma")
@@ -36,636 +268,1292 @@ tab1, tab2 = st.tabs(["📝 Analyse Conversation", "🎯 Fine-tuning Tests"])
 
 with tab1:
     # ========================================
-    # SIDEBAR FILTERS
+    # SIDEBAR FILTERS (TAB 1)
     # ========================================
-    
-    rapport_type = st.sidebar.selectbox(
-        "Type de rapport",
-        ["Analyse Objections", "Synthèse Produits", "Recommandations", "Statistiques"]
-    )
-    
-    st.sidebar.markdown("---")
-    
-    # Exemple de conversations
-    exemples = {
+    st.sidebar.header("📋 Paramètres Rapport")
+
+rapport_type = st.sidebar.selectbox(
+    "Type de rapport",
+    ["Analyse Objections", "Synthèse Produits", "Recommandations", "Statistiques"],
+)
+
+st.sidebar.markdown("---")
+
+# Exemple de conversations
+exemples = {
     "📍 Cardiologie (défaut)": """DÉLÉGUÉ: Bonjour docteur, merci de m'accorder ce moment
-MÉDECIN: Bien sûr, que me proposez-vous?
-DÉLÉGUÉ: Nous avons lancé un nouveau produit pour la cardiologie
-MÉDECIN: Intéressant! Quel est le prix?
-DÉLÉGUÉ: 45 euros par boîte, pour un traitement mensuel
-MÉDECIN: C'est assez cher, n'avez-vous pas quelque chose de moins onéreux?
-DÉLÉGUÉ: Je comprends votre préoccupation. Cependant, les études cliniques montrent 35% d'efficacité supérieure
-MÉDECIN: Vous avez les données cliniques?
-DÉLÉGUÉ: Absolument, voici les résultats des essais phase 3
-MÉDECIN: Et la sécurité? Y a-t-il des effets secondaires?
-DÉLÉGUÉ: Le profil de sécurité est excellent, tolérance supérieure aux produits concurrents
-MÉDECIN: Bon, et la disponibilité? Avez-vous du stock?
-DÉLÉGUÉ: Oui, nous avons en stock chez notre grossiste
-MÉDECIN: Et la couverture CNAM?
-DÉLÉGUÉ: C'est en cours d'évaluation, mais je vous fournirai la documentation""",
-    
+        MÉDECIN: Bien sûr, que me proposez-vous?
+        DÉLÉGUÉ: Nous avons lancé un nouveau produit pour la cardiologie
+        MÉDECIN: Intéressant! Quel est le prix?
+        DÉLÉGUÉ: 45 euros par boîte, pour un traitement mensuel
+        MÉDECIN: C'est assez cher, n'avez-vous pas quelque chose de moins onéreux?
+        DÉLÉGUÉ: Je comprends votre préoccupation. Cependant, les études cliniques montrent 35% d'efficacité supérieure
+        MÉDECIN: Vous avez les données cliniques?
+        DÉLÉGUÉ: Absolument, voici les résultats des essais phase 3
+        MÉDECIN: Et la sécurité? Y a-t-il des effets secondaires?
+        DÉLÉGUÉ: Le profil de sécurité est excellent, tolérance supérieure aux produits concurrents
+        MÉDECIN: Bon, et la disponibilité? Avez-vous du stock?
+        DÉLÉGUÉ: Oui, nous avons en stock chez notre grossiste
+        MÉDECIN: Et la couverture CNAM?
+        DÉLÉGUÉ: C'est en cours d'évaluation, mais je vous fournirai la documentation""",
     "🩺 Dermatologie": """DÉLÉGUÉ: Bonjour Dr Martin, comment allez-vous?
-MÉDECIN: Bien, je suis occupé. Dites-moi rapidement.
-DÉLÉGUÉ: Nous avons une nouvelle crème pour le traitement de l'acné
-MÉDECIN: Une crème de plus... Qu'est-ce qui la rend spéciale?
-DÉLÉGUÉ: Notre formule combine acide salicylique et probiotiques naturels
-MÉDECIN: Les probiotiques dans une crème? C'est quoi, la preuve scientifique?
-DÉLÉGUÉ: Nous avons des résultats d'essais sur 500 patients montrant 78% d'amélioration
-MÉDECIN: Et les effets secondaires? L'irritation cutanée?
-DÉLÉGUÉ: Non, elle est hypoallergénique et testée dermatologiquement
-MÉDECIN: Quel est le prix comparé à Duac?
-DÉLÉGUÉ: 28 euros par tube, moins cher de 30% mais plus efficace
-MÉDECIN: Et l'assurance? Elle rembourse?
-DÉLÉGUÉ: Oui, sur prescription médicale""",
-    
+        MÉDECIN: Bien, je suis occupé. Dites-moi rapidement.
+        DÉLÉGUÉ: Nous avons une nouvelle crème pour le traitement de l'acné
+        MÉDECIN: Une crème de plus... Qu'est-ce qui la rend spéciale?
+        DÉLÉGUÉ: Notre formule combine acide salicylique et probiotiques naturels
+        MÉDECIN: Les probiotiques dans une crème? C'est quoi, la preuve scientifique?
+        DÉLÉGUÉ: Nous avons des résultats d'essais sur 500 patients montrant 78% d'amélioration
+        MÉDECIN: Et les effets secondaires? L'irritation cutanée?
+        DÉLÉGUÉ: Non, elle est hypoallergénique et testée dermatologiquement
+        MÉDECIN: Quel est le prix comparé à Duac?
+        DÉLÉGUÉ: 28 euros par tube, moins cher de 30% mais plus efficace
+        MÉDECIN: Et l'assurance? Elle rembourse?
+        DÉLÉGUÉ: Oui, sur prescription médicale""",
     "💊 Antibiothérapie": """DÉLÉGUÉ: Docteur, pouvez-vous m'accorder 5 minutes?
-MÉDECIN: D'accord, mais soyez rapide.
-DÉLÉGUÉ: Nous commercialisons un nouvel antibiotique large spectre
-MÉDECIN: Encore un! Nous en avons déjà assez. L'antibioresistance?
-DÉLÉGUÉ: C'est justement pour cela. Notre molécule a montré efficacité contre les souches multirésistantes
-MÉDECIN: Des souches vraiment multirésistantes? BLSE? Pseudomonas?
-DÉLÉGUÉ: Oui, spécifiquement. Essai pédiatrique en cours d'évaluation
-MÉDECIN: Pédiatrique? Les effets secondaires chez l'enfant?
-DÉLÉGUÉ: Sécurité démontrée dans tous les groupes d'âge. Dosage pédiatrique disponible
-MÉDECIN: Qu'en est-il de la pharmacocinétique? Interactions médicamenteuses?
-DÉLÉGUÉ: Excellente pénétration tissulaire. Très peu d'interactions. Documentation complète disponible
-MÉDECIN: OK, envoyez-moi les données d'essai""",
-    
+        MÉDECIN: D'accord, mais soyez rapide.
+        DÉLÉGUÉ: Nous commercialisons un nouvel antibiotique large spectre
+        MÉDECIN: Encore un! Nous en avons déjà assez. L'antibioresistance?
+        DÉLÉGUÉ: C'est justement pour cela. Notre molécule a montré efficacité contre les souches multirésistantes
+        MÉDECIN: Des souches vraiment multirésistantes? BLSE? Pseudomonas?
+        DÉLÉGUÉ: Oui, spécifiquement. Essai pédiatrique en cours d'évaluation
+        MÉDECIN: Pédiatrique? Les effets secondaires chez l'enfant?
+        DÉLÉGUÉ: Sécurité démontrée dans tous les groupes d'âge. Dosage pédiatrique disponible
+        MÉDECIN: Qu'en est-il de la pharmacocinétique? Interactions médicamenteuses?
+        DÉLÉGUÉ: Excellente pénétration tissulaire. Très peu d'interactions. Documentation complète disponible
+        MÉDECIN: OK, envoyez-moi les données d'essai""",
     "📈 Cas Simple": """DÉLÉGUÉ: Bonjour, voici le produit X
-MÉDECIN: Pourquoi je devrais l'utiliser?
-DÉLÉGUÉ: Meilleur que les concurrents
-MÉDECIN: Comment? Données?
-DÉLÉGUÉ: Nous avons des études
-MÉDECIN: Quelles études?
-DÉLÉGUÉ: Je vais vous les envoyer""",
-    
+        MÉDECIN: Pourquoi je devrais l'utiliser?
+        DÉLÉGUÉ: Meilleur que les concurrents
+        MÉDECIN: Comment? Données?
+        DÉLÉGUÉ: Nous avons des études
+        MÉDECIN: Quelles études?
+        DÉLÉGUÉ: Je vais vous les envoyer""",
     "🫧 Gastroentérologie": """DÉLÉGUÉ: Docteur, j'aimerais vous présenter notre nouveau complément probiotique
-MÉDECIN: Je prescris déjà plusieurs marques. Quel est l'intérêt?
-DÉLÉGUÉ: Notre formule contient 9 souches brevetées avec une viabilité de 95% jusqu'à l'intestin
-MÉDECIN: Viabilité? Comment vous le prouvez?
-DÉLÉGUÉ: Études indépendantes réalisées à l'Université de Lyon, publiées en 2025
-MÉDECIN: Et les contre-indications? Je traite beaucoup d'immunodéprimés
-DÉLÉGUÉ: Aucune contre-indication majeure. Déjà utilisé en milieu hospitalier
-MÉDECIN: Quel est le coût par cure?
-DÉLÉGUÉ: 32 euros pour 30 jours, moins cher que nos concurrents directs
-MÉDECIN: C'est remboursé?
-DÉLÉGUÉ: Actuellement en attente d'inscription ANSM, devrais être approuvé en Q3 2026""",
-    
+        MÉDECIN: Je prescris déjà plusieurs marques. Quel est l'intérêt?
+        DÉLÉGUÉ: Notre formule contient 9 souches brevetées avec une viabilité de 95% jusqu'à l'intestin
+        MÉDECIN: Viabilité? Comment vous le prouvez?
+        DÉLÉGUÉ: Études indépendantes réalisées à l'Université de Lyon, publiées en 2025
+        MÉDECIN: Et les contre-indications? Je traite beaucoup d'immunodéprimés
+        DÉLÉGUÉ: Aucune contre-indication majeure. Déjà utilisé en milieu hospitalier
+        MÉDECIN: Quel est le coût par cure?
+        DÉLÉGUÉ: 32 euros pour 30 jours, moins cher que nos concurrents directs
+        MÉDECIN: C'est remboursé?
+        DÉLÉGUÉ: Actuellement en attente d'inscription ANSM, devrais être approuvé en Q3 2026""",
     "💉 Immunologie": """DÉLÉGUÉ: Dr Dubois, une visite rapide pour vous parler d'un nouveau produit de renforcement immunitaire
-MÉDECIN: Renforcement immunitaire? C'est vague. Soyez précis.
-DÉLÉGUÉ: Notre formule combine vitamine D3, zinc et extrait de sureau noir
-MÉDECIN: Des preuves d'efficacité contre la grippe?
-DÉLÉGUÉ: Oui, essai clinique randomisé montrant 40% de réduction des infections respiratoires
-MÉDECIN: Sur combien de patients?
-DÉLÉGUÉ: 1200 patients sur 12 mois, publié dans le Journal of Immunology 2025
-MÉDECIN: Et les effets indésirables? Allergie possible?
-DÉLÉGUÉ: Très bien toléré. Moins de 2% d'effets secondaires mineurs
-MÉDECIN: Quelle est la posologie?
-DÉLÉGUÉ: 1 gélule par jour pendant les mois d'hiver
-MÉDECIN: Stock disponible?
-DÉLÉGUÉ: Oui, livraison sous 48h. En stock chez nos partenaires""",
-    
+        MÉDECIN: Renforcement immunitaire? C'est vague. Soyez précis.
+        DÉLÉGUÉ: Notre formule combine vitamine D3, zinc et extrait de sureau noir
+        MÉDECIN: Des preuves d'efficacité contre la grippe?
+        DÉLÉGUÉ: Oui, essai clinique randomisé montrant 40% de réduction des infections respiratoires
+        MÉDECIN: Sur combien de patients?
+        DÉLÉGUÉ: 1200 patients sur 12 mois, publié dans le Journal of Immunology 2025
+        MÉDECIN: Et les effets indésirables? Allergie possible?
+        DÉLÉGUÉ: Très bien toléré. Moins de 2% d'effets secondaires mineurs
+        MÉDECIN: Quelle est la posologie?
+        DÉLÉGUÉ: 1 gélule par jour pendant les mois d'hiver
+        MÉDECIN: Stock disponible?
+        DÉLÉGUÉ: Oui, livraison sous 48h. En stock chez nos partenaires""",
     "🦴 Rhumatologie": """DÉLÉGUÉ: Docteur, je viens vous parler d'une solution pour l'arthrose et les douleurs articulaires
-MÉDECIN: J'en prescris déjà 3-4 marques différentes. Pourquoi celle-ci?
-DÉLÉGUÉ: Notre formule combine curcuma 95% curcuminoïdes, bambou silicium et boswellia serrata
-MÉDECIN: Curcuma encore? Le curcuma seul n'est pas très biodisponible
-DÉLÉGUÉ: C'est pourquoi nous l'avons combiné avec de la pipérine pour augmenter l'absorption de 2000%
-MÉDECIN: 2000%? C'est énorme. Des études?
-DÉLÉGUÉ: Oui, essai comparatif contre glucosamine classique, notre formule 2x plus efficace
-MÉDECIN: Et pour les patients sous anticoagulants? Je dois être prudent.
-DÉLÉGUÉ: Aucune interaction connue avec warfarine ou autres anticoagulants
-MÉDECIN: Prix compétitif?
-DÉLÉGUÉ: 24 euros par boîte 60 gélules, parmi les moins chers du marché
-MÉDECIN: Remboursement?
-DÉLÉGUÉ: Complément alimentaire, non remboursé mais très abordable""",
-    
+        MÉDECIN: J'en prescris déjà 3-4 marques différentes. Pourquoi celle-ci?
+        DÉLÉGUÉ: Notre formule combine curcuma 95% curcuminoïdes, bambou silicium et boswellia serrata
+        MÉDECIN: Curcuma encore? Le curcuma seul n'est pas très biodisponible
+        DÉLÉGUÉ: C'est pourquoi nous l'avons combiné avec de la pipérine pour augmenter l'absorption de 2000%
+        MÉDECIN: 2000%? C'est énorme. Des études?
+        DÉLÉGUÉ: Oui, essai comparatif contre glucosamine classique, notre formule 2x plus efficace
+        MÉDECIN: Et pour les patients sous anticoagulants? Je dois être prudent.
+        DÉLÉGUÉ: Aucune interaction connue avec warfarine ou autres anticoagulants
+        MÉDECIN: Prix compétitif?
+        DÉLÉGUÉ: 24 euros par boîte 60 gélules, parmi les moins chers du marché
+        MÉDECIN: Remboursement?
+        DÉLÉGUÉ: Complément alimentaire, non remboursé mais très abordable""",
     "😴 Sommeil & Stress": """DÉLÉGUÉ: Dr Sophie, vous êtes toujours débordée? J'ai quelque chose qui pourrait aider vos patients
-MÉDECIN: Des problèmes de sommeil? Oui, 30% de mes patients se plaignent
-DÉLÉGUÉ: Nous avons une formule avec mélatonine 1.9mg, L-théanine et passiflore
-MÉDECIN: Mélatonine... elle crée une dépendance?
-DÉLÉGUÉ: Aucune dépendance cliniquement prouvée. La mélatonine est naturelle, produite par le corps
-MÉDECIN: Et les effets indésirables?
-DÉLÉGUÉ: Très bien toléré, estudos montrent 5% d'effets secondaires légers (maux de tête occasionnels)
-MÉDECIN: Pour quelle durée de traitement?
-DÉLÉGUÉ: Recommandée 2-3 mois pour réinitialiser les cycles, sans dépendance après arrêt
-MÉDECIN: Et le prix?
-DÉLÉGUÉ: 19.90 euros pour 30 jours, vraiment accessible pour vos patients
-MÉDECIN: Prescription obligatoire ou en libre accès?
-DÉLÉGUÉ: Libre accès en pharmacie, ou sur prescription pour meilleure prise en charge""",
-    
+        MÉDECIN: Des problèmes de sommeil? Oui, 30% de mes patients se plaignent
+        DÉLÉGUÉ: Nous avons une formule avec mélatonine 1.9mg, L-théanine et passiflore
+        MÉDECIN: Mélatonine... elle crée une dépendance?
+        DÉLÉGUÉ: Aucune dépendance cliniquement prouvée. La mélatonine est naturelle, produite par le corps
+        MÉDECIN: Et les effets indésirables?
+        DÉLÉGUÉ: Très bien toléré, estudos montrent 5% d'effets secondaires légers (maux de tête occasionnels)
+        MÉDECIN: Pour quelle durée de traitement?
+        DÉLÉGUÉ: Recommandée 2-3 mois pour réinitialiser les cycles, sans dépendance après arrêt
+        MÉDECIN: Et le prix?
+        DÉLÉGUÉ: 19.90 euros pour 30 jours, vraiment accessible pour vos patients
+        MÉDECIN: Prescription obligatoire ou en libre accès?
+        DÉLÉGUÉ: Libre accès en pharmacie, ou sur prescription pour meilleure prise en charge""",
     "⚡ Fatigue & Vitalité": """DÉLÉGUÉ: Bonjour Dr Martin, vous voyez beaucoup de patients fatigués?
-MÉDECIN: Oui, surtout après 50 ans. Burnout, fatigue chronique...
-DÉLÉGUÉ: Nos patients rapportent une amélioration significative avec notre formule CoQ10 + ginseng
-MÉDECIN: CoQ10 300mg? C'est élevé. Efficacité prouvée?
-DÉLÉGUÉ: Oui, étude cardiologique montrant amélioration de 35% des niveaux d'énergie
-MÉDECIN: Des risques? Je prescris des statines à beaucoup de patients
-MÉDECIN: C'est bon, CoQ10 complète les statines qui les épuisent
-MÉDECIN: Combinaison ginseng + CoQ10, pas d'interaction?
-DÉLÉGUÉ: Aucune interaction connue. Les deux agissent de manière synergique
-MÉDECIN: Combien de temps avant résultats?
-DÉLÉGUÉ: 3-4 semaines généralement pour une amélioration notable
-MÉDECIN: Stock? Prix?
-DÉLÉGUÉ: En stock. 35 euros par boîte 30 gélules, très compétitif"""
+        MÉDECIN: Oui, surtout après 50 ans. Burnout, fatigue chronique...
+        DÉLÉGUÉ: Nos patients rapportent une amélioration significative avec notre formule CoQ10 + ginseng
+        MÉDECIN: CoQ10 300mg? C'est élevé. Efficacité prouvée?
+        DÉLÉGUÉ: Oui, étude cardiologique montrant amélioration de 35% des niveaux d'énergie
+        MÉDECIN: Des risques? Je prescris des statines à beaucoup de patients
+        MÉDECIN: C'est bon, CoQ10 complète les statines qui les épuisent
+        MÉDECIN: Combinaison ginseng + CoQ10, pas d'interaction?
+        DÉLÉGUÉ: Aucune interaction connue. Les deux agissent de manière synergique
+        MÉDECIN: Combien de temps avant résultats?
+        DÉLÉGUÉ: 3-4 semaines généralement pour une amélioration notable
+        MÉDECIN: Stock? Prix?
+        DÉLÉGUÉ: En stock. 35 euros par boîte 30 gélules, très compétitif""",
 }
 
-    st.sidebar.subheader("🎯 Exemples de Conversations")
-    choix = st.sidebar.selectbox("Sélectionnez un exemple:", list(exemples.keys()))
+st.sidebar.subheader("🎯 Exemples de Conversations")
+choix = st.sidebar.selectbox("Sélectionnez un exemple:", list(exemples.keys()))
 
-    top_k = st.sidebar.slider("Nombre de sources", 1, 10, 5)
+top_k = st.sidebar.slider("Nombre de sources", 1, 10, 5)
 
-    # ========================================
-    # MAIN CONTENT
-    # ========================================
+# ========================================
+# MAIN CONTENT
+# ========================================
 
-    st.markdown("---")
-    st.subheader("📞 Entrez la Discussion Délégué-Médecin")
+st.markdown("---")
+st.subheader("📞 Entrez la Discussion Délégué-Médecin")
 
-    query_input = st.text_area(
-        "Dialogue complet:",
-        value=exemples[choix],
-        height=250,
-        key="dialogue_textarea"
-    )
+query_input = st.text_area(
+    "Dialogue complet:", value=exemples[choix], height=250, key="dialogue_textarea"
+)
+col1, col2 = st.columns([3, 1])
 
-    col1, col2 = st.columns([3, 1])
+with col1:
+    st.write("**Format attendu:** Alternez DÉLÉGUÉ: et MÉDECIN:")
 
-    with col1:
-        st.write("**Format attendu:** Alternez DÉLÉGUÉ: et MÉDECIN:")
+with col2:
+    generate_btn = st.button("🚀 Générer Rapport avec IA", use_container_width=True)
 
-    with col2:
-        generate_btn = st.button("🚀 Générer Rapport avec IA", use_container_width=True)
+# Vérifier si un rapport existe déjà en session_state
+# Si oui, l'afficher directement sans avoir besoin de regénérer
+if "bo5_result" in st.session_state and st.session_state.bo5_result:
+    st.info("✅ Rapport généré trouvé en mémoire (cliquez pour regénérer)")
+    use_existing = True
+else:
+    use_existing = False
 
-    if generate_btn:
-        if not query_input.strip():
-            st.error("❌ Veuillez entrer la conversation")
-        else:
+if generate_btn or use_existing:
+    if not use_existing and not query_input.strip():
+        st.error("❌ Veuillez entrer la conversation")
+    else:
+        if generate_btn:
+            # Regénérer le rapport
             with st.spinner("⏳ Analyse de la discussion..."):
                 try:
                     # Importer les services RAG
                     from rag.query.query_bo5_medical import analyze_conversation
-                    
+
                     # Analyser la conversation complète
                     result = analyze_conversation(
-                        dialogue=query_input,
-                        rapport_type=rapport_type,
-                        top_k=top_k
+                        dialogue=query_input, rapport_type=rapport_type, top_k=top_k
                     )
-                    
-                    # Enregistrer le transcript utilisé pour tests croisés
-                    st.session_state.bo5_last_dialogue = query_input
 
-                    # Display Response
-                    st.success("✅ Rapport généré!")
-                    
-                    # Afficher analyse
-                    col1, col2 = st.columns([2, 1])
-                    
-                    with col1:
-                        st.markdown("### 📝 Analyse IA")
-                        st.write(result["analysis"])
-                    
-                    with col2:
-                        st.markdown("### 🎯 Points Clés")
-                        for key, value in result.get("key_points", {}).items():
-                            st.write(f"**{key}:** {value}")
-                    
-                    # Objections détectées
-                    if result.get("objections"):
-                        st.markdown("### 🚫 Objections Détectées")
-                        for i, obj in enumerate(result["objections"], 1):
-                            with st.expander(f"Objection {i}: {obj['type']}"):
-                                st.write(f"**Énoncé:** {obj['text']}")
-                                st.write(f"**Stratégie:** {obj['strategy']}")
-                    
-                    # Sources
-                    st.markdown("### 📚 Sources Utilisées")
-                    for i, source in enumerate(result["sources"], 1):
-                        with st.expander(f"Source {i} (Score: {source['score']:.3f})"):
-                            st.write(source["content"][:500] + "...")
-                    
-                    # Export
-                    st.markdown("---")
-                    col1, col2, col3 = st.columns(3)
-                    
-                    with col1:
-                        if st.button("📥 Télécharger en PDF"):
-                            st.info("PDF export coming soon...")
-                    
-                    with col2:
-                        if st.button("📊 Exporter en JSON"):
-                            st.download_button(
-                                label="Télécharger JSON",
-                                data=str(result),
-                                file_name=f"rapport_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-                            )
-                    
-                    with col3:
-                        if st.button("💾 Sauvegarder"):
-                            try:
-                                from rag.query.query_bo5_medical import save_rapport
-                                filepath = save_rapport(result)
-                                st.success(f"✅ Rapport sauvegardé !\n📁 {filepath}")
-                            except Exception as e:
-                                st.error(f"❌ Erreur sauvegarde: {str(e)}")
-                                import traceback
-                                st.code(traceback.format_exc())
-                    
-                    # Afficher rapports existants
-                    st.markdown("---")
-                    st.subheader("📂 Rapports Sauvegardés")
-                    
-                    try:
-                        from rag.query.query_bo5_medical import list_saved_rapports
-                        saved = list_saved_rapports()
-                        
-                        if saved:
-                            for i, rapport in enumerate(saved[:5], 1):
-                                st.write(f"{i}. 📄 {rapport['filename']}")
-                        else:
-                            st.info("Aucun rapport sauvegardé pour le moment")
-                    except ImportError as e:
-                        st.warning(f"⚠️ Rechargez la page si les listes ne s'affichent pas: {str(e)}")
-                
+                    # Sauvegarder dans session_state pour persister entre les reruns
+                    st.session_state.bo5_result = result
+                    st.session_state.bo5_query_input = query_input
+                    st.session_state.bo5_rapport_type = rapport_type
+
                 except Exception as e:
-                    st.error(f"❌ Erreur: {str(e)}")
+                    st.error(f"❌ Erreur lors de l'analyse: {str(e)}")
                     import traceback
+
                     st.code(traceback.format_exc())
+
+        # Afficher le rapport (soit généré, soit depuis session_state)
+        if "bo5_result" in st.session_state:
+            result = st.session_state.bo5_result
+            query_input_display = st.session_state.bo5_query_input
+            rapport_type_display = st.session_state.bo5_rapport_type
+
+            # Display Response
+            st.success("✅ Rapport généré!")
+
+            # ========================================
+            # RÉSUMÉ COURT DE LA VISITE
+            # ========================================
+            st.markdown("---")
+            st.markdown("### 📋 Résumé de la Visite")
+
+            # Générer un résumé court de ce qui s'est passé
+            try:
+                from services.rag_service import generate_response
+
+                # Créer un prompt pour résumer la visite
+                resume_prompt = f"""
+        Fais un résumé DIRECT sans introduction.
+
+        ❌ Ne dis PAS:
+        - "Voici un résumé"
+        - "Résumé de la conversation"
+
+        ✅ Donne directement le contenu.
+
+        Résumé en 3-4 lignes maximum.
+
+        Conversation:
+        {query_input_display}
+        """
+
+                resume = generate_response(
+                    query=resume_prompt,
+                    context_docs=[],
+                    system_prompt="Tu es un résumeur d'entretiens médicaux. Soit très concis.",
+                )
+
+                st.markdown(f"**{resume}**")
+
+            except Exception as e:
+                # Si la génération échoue, créer un résumé basé sur l'analyse
+                first_lines = "\n".join(result["analysis"].split("\n")[:3])
+                st.markdown(f"**{first_lines}**")
+
+            # ========================================
+            # DÉTAILS DÉPLIABLES
+            # ========================================
+            st.markdown("---")
+            st.markdown("### 📖 Détails Complets")
+
+            # Stats du rapport
+            num_objections = len(result.get("objections", []))
+            num_sources = len(result.get("sources", []))
+            avg_score = (
+                sum(s["score"] for s in result.get("sources", [])) / num_sources
+                if num_sources > 0
+                else 0
+            )
+
+            # 🔥 NEW: Afficher les informations générales du rapport
+            st.markdown("---")
+            # ========================================
+            # 🎯 AMÉLIORATIONS - NOUVELLE INTERFACE
+            # ========================================
+if "bo5_result" in st.session_state:
+
+    result = st.session_state.bo5_result
+
+    card_style = """
+    background: linear-gradient(145deg, #1e1e2f, #2a2a40);
+    padding:20px;
+    border-radius:15px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+    color:white;
+    text-align:center;
+    """
+
+    col1, col2, col3 = st.columns(3)
+
+    # 🌐 LANGUE
+    with col1:
+        st.markdown(
+            f"""
+    <div style="{card_style}">
+        <div style="font-size:14px;color:#aaa;">🌐 Langue</div>
+        <div style="font-size:28px;font-weight:bold;">
+            {result.get("detected_language")}
+        </div>
+    </div>
+    """,
+            unsafe_allow_html=True,
+        )
+
+    # 👨‍⚕️ SPÉCIALITÉ
+    with col2:
+        st.markdown(
+            f"""
+    <div style="{card_style}">
+        <div style="font-size:14px;color:#aaa;">👨‍⚕️ Spécialité</div>
+        <div style="font-size:28px;font-weight:bold;">
+            {result.get("medical_specialty")}
+        </div>
+    </div>
+    """,
+            unsafe_allow_html=True,
+        )
+
+    # ⭐ SCORE
+    with col3:
+        score = result.get("visit_score", 0)
+
+        color = "#4CAF50" if score >= 80 else "#FFC107" if score >= 60 else "#F44336"
+
+        st.markdown(
+            f"""
+    <div style="{card_style}">
+        <div style="font-size:14px;color:#aaa;">⭐ Score</div>
+        <div style="font-size:32px;font-weight:bold;color:{color};">
+            {score}/100
+        </div>
+    </div>
+    """,
+            unsafe_allow_html=True,
+        )
+
+    # ========================================
+    # Section 2: ENGAGEMENT (Détaillé)
+    # ========================================
+
+if "bo5_result" in st.session_state:
+
+    result = st.session_state.bo5_result
+
+    st.markdown("---")
+    st.markdown("### 💼 Engagement Client")
+
+    engagement = result.get("engagement", {})
+    engagement_obtained = engagement.get("obtained", False)
+    engagement_score = engagement.get("score", 0)
+    engagement_indicators = engagement.get("indicators", [])
+
+    col1, col2 = st.columns([1.5, 2])
+
+    # 🎯 LEFT SIDE
+    with col1:
+        if engagement_obtained:
+            st.success("✅ **ENGAGEMENT OBTENU**")
+        else:
+            st.warning("❌ **ENGAGEMENT À CONFIRMER**")
+
+        st.progress(
+            value=min(1.0, engagement_score), text=f"Score: {engagement_score:.0%}"
+        )
+
+    # 📊 RIGHT SIDE
+    with col2:
+        st.markdown("**Indicateurs Détectés:**")
+
+        if engagement_indicators:
+            for indicator in engagement_indicators[:5]:
+
+                indicator_clean = indicator.replace("✅", "").replace("❌", "").strip()
+
+                if (
+                    "✅" in indicator
+                    or "oui" in indicator.lower()
+                    or "accord" in indicator.lower()
+                ):
+                    st.markdown(f"✅ {indicator_clean}")
+                else:
+                    st.markdown(f"❌ {indicator_clean}")
+        else:
+            st.markdown("*Aucun indicateur détecté*")
+
+# ========================================
+# Section 3: BESOINS DÉTECTÉS
+# ========================================
+if "bo5_result" in st.session_state:
+
+    result = st.session_state.bo5_result
+    st.markdown("---")
+    st.markdown("### 🏥 Besoins Détectés")
+
+    detected_needs = result.get("detected_needs", [])
+
+    if detected_needs:
+
+        # 🔥 couleurs par type de besoin
+        color_map = {
+            "Fatigue": "#ff9800",
+            "Infection": "#f44336",
+            "Stress": "#2196f3",
+            "Immunité": "#4caf50",
+            "Cardiovasculaire": "#9c27b0",
+        }
+
+        cols = st.columns(min(4, len(detected_needs)))
+
+        for idx, need in enumerate(detected_needs[:4]):
+            with cols[idx % len(cols)]:
+
+                color = color_map.get(need, "#444")
+
+                st.markdown(
+                    f"""
+                    <div style="
+                        background:{color};
+                        padding:12px;
+                        border-radius:10px;
+                        text-align:center;
+                        color:white;
+                        font-weight:bold;
+                        box-shadow:0 2px 6px rgba(0,0,0,0.3);
+                    ">
+                        {need}
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+        # 🔥 besoins supplémentaires
+        if len(detected_needs) > 4:
+            st.markdown(
+                f"**➕ Et {len(detected_needs) - 4} autre(s) besoin(s):** {', '.join(detected_needs[4:])}"
+            )
+
     else:
-        st.write("💡 **Comment utiliser:**")
-        st.write("1. Collez la conversation entre le délégué et le médecin")
-        st.write("2. Sélectionnez le type de rapport")
-        st.write("3. Cliquez sur \"Générer Rapport\"")
-        st.write("4. L'IA analysera les objections et générera des stratégies")
-        st.write("")
-        st.write("**Exemple de format acceptable:**")
-        st.code("""
-DÉLÉGUÉ: Bonjour docteur...
-MÉDECIN: Réponse...
-DÉLÉGUÉ: Sujet suivant...
-MÉDECIN: Réaction...
-""")
+        st.info("ℹ️ Aucun besoin spécifique détecté dans cette visite")
+
+# ========================================
+# Section 4: PROFIL CLIENT (4 Typologies)
+# ========================================
+
+
+if "bo5_result" in st.session_state:
+    result = st.session_state.bo5_result
+
+    st.markdown("---")
+    st.markdown("### 👤 Profil du Client")
+
+    # ✅ ICI (indenté)
+    client_typology = result.get("client_typology", {})
+
+    if client_typology:
+        primary_type = client_typology.get("primary", "Analysant")
+        confidence = client_typology.get("confidence", 0)
+        all_types = client_typology.get("all_types", {})
+
+        col1, col2 = st.columns([1, 2])
+
+        # 🎯 LEFT SIDE
+        with col1:
+            st.markdown(f"**Profil Principal:** {primary_type}")
+            st.progress(confidence, text=f"Confiance: {confidence:.0%}")
+
+        # 🎨 RADAR
+        with col2:
+            if all_types:
+
+                categories = list(all_types.keys())
+                values = list(all_types.values())
+
+                categories.append(categories[0])
+                values.append(values[0])
+
+                fig = go.Figure()
+
+                fig.add_trace(
+                    go.Scatterpolar(
+                        r=values,
+                        theta=categories,
+                        fill="toself",
+                        line=dict(color="#00AEEF", width=3),
+                        fillcolor="rgba(0, 174, 239, 0.3)",
+                    )
+                )
+
+                fig.update_layout(
+                    polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
+                    showlegend=False,
+                    template="plotly_dark",
+                    height=400,
+                )
+
+                st.plotly_chart(fig, use_container_width=True)
+
+# ========================================
+# Section 5: PRODUIT PROPOSÉ
+# ========================================
+
+# Initialize products_data in session_state if not present
+if "products_data" not in st.session_state:
+    try:
+        # Try multiple possible paths
+        possible_paths = [
+            os.path.join("ai_backend", "data", "parapharmacie_vital_final_v2.json"),
+            os.path.join(
+                "..", "ai_backend", "data", "parapharmacie_vital_final_v2.json"
+            ),
+            os.path.join(
+                os.path.dirname(__file__),
+                "..",
+                "..",
+                "ai_backend",
+                "data",
+                "parapharmacie_vital_final_v2.json",
+            ),
+        ]
+
+        products_raw = None
+        for path in possible_paths:
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    products_raw = json.load(f)
+                break
+
+        if products_raw:
+            # Filter products without 'name' field to avoid KeyError
+            st.session_state.products_data = [
+                p for p in products_raw if "name" in p and p["name"]
+            ]
+        else:
+            st.warning("⚠️ Fichier produits non trouvé")
+            st.session_state.products_data = []
+
+    except Exception as e:
+        st.error(f"❌ Erreur chargement produits: {e}")
+        st.session_state.products_data = []
+
+# Safely get products_data from session_state
+products_data = st.session_state.products_data
+
+# ========================================
+# 🧠 TEXTE CONVERSATION
+# ========================================
+text = ""
+
+if "bo5_query_input" in st.session_state:
+    text = st.session_state.bo5_query_input.lower()
+
+    # ========================================
+    # 💊 AFFICHAGE PRODUIT PRINCIPAL
+    # ========================================
+# ========================================
+# 💊 PRODUIT PROPOSÉ
+# ========================================
+if "bo5_result" in st.session_state:
+
+    result = st.session_state.bo5_result
+
+    st.markdown("---")
+    st.markdown("### 💊 Produit Proposé")
+
+    main_product = result.get("proposed_product")
+
+    if main_product and main_product != "Non spécifié":
+
+        st.markdown(
+            f"""
+        <div style="
+            background: linear-gradient(135deg, #1b5e20, #2e7d32);
+            padding:18px;
+            border-radius:12px;
+            color:white;
+            font-size:18px;
+            font-weight:bold;
+            box-shadow:0 4px 15px rgba(0,0,0,0.3);
+        ">
+            💊 Produit proposé : {main_product}
+        </div>
+        """,
+            unsafe_allow_html=True,
+        )
+
+    else:
+        st.warning("⚠️ Aucun produit détecté")
+
+
+# ========================================
+# 💡 PRODUITS RECOMMANDÉS
+# ========================================
+if "bo5_result" in st.session_state:
+
+    result = st.session_state.bo5_result
+
+    st.markdown("---")
+    st.markdown("### 💊 Produits Recommandés")
+
+    recommended_products = result.get("recommended_products", [])
+
+    if recommended_products:
+
+        for p in recommended_products:
+            st.markdown(
+                f"""
+            <div style="
+                background:#1e1e2f;
+                padding:15px;
+                border-radius:10px;
+                margin-bottom:10px;
+                color:white;
+                border:1px solid #333;
+            ">
+                <b>💊 {p['name']}</b><br>
+                ⭐ Score: {p['score']}<br>
+                💡 Pourquoi: {p['why']}
+            </div>
+            """,
+                unsafe_allow_html=True,
+            )
+
+    else:
+        st.info("ℹ️ Aucun produit recommandé")
+
+else:
+    st.warning("⚠️ Aucun résultat disponible")
+
+    # ========================================
+    # Section 6: RÉSUMÉ GÉNÉRAL
+    # ========================================
+
+if "bo5_result" in st.session_state:
+
+    result = st.session_state.bo5_result
+
+    st.markdown("---")
+    st.markdown("### 📋 Résumé de la Visite")
+
+    if result:
+        st.markdown("### 📊 Analyse")
+
+        analysis = result.get("analysis", "Non disponible")
+        st.write(analysis)
+
+    # 🔥 SAFE DATA
+    detected_language = result.get("detected_language", "Inconnue")
+
+    engagement = result.get("engagement") or {}
+    engagement_obtained = engagement.get("obtained", False)
+    engagement_score = engagement.get("score", 0)
+
+    visit_score = result.get("visit_score") or 0
+    summary_col1, summary_col2, summary_col3 = st.columns(3)
+    # 🎨 STYLE COMMUN (moderne)
+    card_style = """
+            background: linear-gradient(135deg, #1e1e2f, #2a2a40);
+            padding:20px;
+            border-radius:12px;
+            color:white;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+            border: 1px solid rgba(255,255,255,0.05);
+        """
+    with summary_col1:
+        st.markdown(
+            f"""
+                    <div style="{card_style}">
+                <h4 style="margin-bottom:5px;">🗣️ Langage</h4>
+                <p style="font-size:18px; font-weight:600;">{detected_language}</p>
+            </div>
+                    """,
+            unsafe_allow_html=True,
+        )
+
+    with summary_col2:
+        st.markdown(
+            f"""
+                        <div style="{card_style}">
+                <h4 style="margin-bottom:5px;">🎯 Engagement</h4>
+                <p style="font-size:18px;">
+                    {'OUI ✅' if engagement_obtained else 'À confirmer ⚠️'}
+                </p>
+                <small style="opacity:0.7;">Score: {engagement_score:.0%}</small>
+            </div>
+                        """,
+            unsafe_allow_html=True,
+        )
+
+    with summary_col3:
+        st.markdown(
+            f"""
+                        <div style="{card_style}">
+                <h4 style="margin-bottom:5px;">⭐ Performance</h4>
+                <p style="font-size:18px;">
+                    {visit_score:.0f}/100 
+                    {'🌟' if visit_score >= 80 else '✓' if visit_score >= 60 else '⚠️'}
+                </p>
+                <small style="opacity:0.7;">Évaluation globale</small>
+            </div>
+                        """,
+            unsafe_allow_html=True,
+        )
+
+    # ========================================
+    # ANALYSE SIGNIFICATIVE DE LA VISITE
+    # ========================================
+    st.markdown("---")
+    with st.expander("🎯 Analyse Détaillée de la Visite", expanded=False):
+        # Générer des insights significatifs
+        visite_score = None
+        try:
+            from services.rag_service import generate_response
+            import re
+
+            insights_prompt = f"""Analyse cette visite médicale et donne une évaluation STRUCTURÉE avec:
+        1. **Points Forts** (2-3 bullets): Qu'est-ce qui a bien marché?
+        2. **Points d'Amélioration** (2-3 bullets): Qu'est-ce qui aurait pu mieux se passer?
+        3. **Recommandations** (2-3 bullets): Que faire pour la prochaine visite?
+        4. **Stratégies** (si applicable): Stratégies proposées pour cette catégorie de client?
+
+        Conversation:
+        {query_input_display}"""
+
+            insights = generate_response(
+                query=insights_prompt,
+                context_docs=[],
+                system_prompt="Tu es un expert en ventes médicales. Fournis une analyse constructive et actionnable. Sois concis et pratique.",
+            )
+
+            st.markdown(insights)
+
+        except Exception as e:
+            st.warning(f"⚠️ Impossible de générer l'analyse détaillée: {str(e)}")
+
+    # Analyse détaillée en expander
+    with st.expander("📝 Analyse Complète IA", expanded=False):
+        result = st.session_state.get("bo5_result", {})
+
+        analysis = result.get("analysis", "Analyse non disponible")
+
+        st.write(analysis)
+
+    # Points clés en expander avec tableau
+    with st.expander("🎯 Points Clés & Statistiques", expanded=False):
+        if st.session_state.bo5_result.get("key_points"):
+            key_points_data = pd.DataFrame(
+                [
+                    {"Métrique": key, "Valeur": value}
+                    for key, value in st.session_state.bo5_result.get(
+                        "key_points", {}
+                    ).items()
+                ]
+            )
+            st.dataframe(key_points_data, use_container_width=True)
+        else:
+            for key, value in st.session_state.bo5_result.get("key_points", {}).items():
+                st.write(f"**{key}:** {value}")
+
+    # Objections détectées avec analyse
+    if st.session_state.bo5_result.get("objections"):
+        with st.expander(f"🚫 Objections Détectées ({num_objections})", expanded=False):
+            # Tableau des objections avec stratégies mieux visibles
+            objections_data = pd.DataFrame(
+                [
+                    {
+                        "Objection": obj["type"],
+                        "Énoncé": (
+                            obj["text"][:50] + "..."
+                            if len(obj["text"]) > 50
+                            else obj["text"]
+                        ),
+                    }
+                    for obj in st.session_state.bo5_result["objections"]
+                ]
+            )
+            st.dataframe(objections_data, use_container_width=True)
+
+            # Stratégies pour chaque objection
+            st.markdown("**✅ Stratégies de Réponse:**")
+            for i, obj in enumerate(st.session_state.bo5_result["objections"], 1):
+                col1, col2 = st.columns([1, 3])
+                with col1:
+                    st.write(f"**{obj['type']}:**")
+                with col2:
+                    st.write(obj["strategy"])
+
+    # Sources avec contexte
+    with st.expander(f"📚 Sources Utilisées ({num_sources})", expanded=False):
+        if num_sources > 0:
+            st.info(
+                f"Score moyen de pertinence: **{avg_score:.2f}** (plus proche de 1 = plus pertinent)"
+            )
+            for i, source in enumerate(st.session_state.bo5_result["sources"], 1):
+                col1, col2 = st.columns([1, 4])
+                with col1:
+                    st.metric("Score", f"{source['score']:.2f}")
+                with col2:
+                    st.write(source["content"][:300] + "...")
+
+    # Export
+    st.markdown("---")
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
+        try:
+            pdf_bytes = generate_pdf_report(
+                st.session_state.bo5_result, st.session_state.bo5_rapport_type
+            )
+            st.download_button(
+                label="📥 Télécharger en PDF",
+                data=pdf_bytes,
+                file_name=f"rapport_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+                mime="application/pdf",
+            )
+        except Exception as e:
+            st.error(f"❌ Erreur PDF: {str(e)}")
+
+    with col2:
+        if st.button("📊 Exporter en JSON"):
+            st.download_button(
+                label="Télécharger JSON",
+                data=str(st.session_state.bo5_result),
+                file_name=f"rapport_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
+            )
+
+    with col3:
+        if st.button("💾 Sauvegarder"):
+            try:
+                from rag.query.query_bo5_medical import save_rapport
+
+                filepath = save_rapport(st.session_state.bo5_result)
+                st.success(f"✅ Rapport sauvegardé !\n📁 {filepath}")
+            except Exception as e:
+                st.error(f"❌ Erreur sauvegarde: {str(e)}")
+                import traceback
+
+                st.code(traceback.format_exc())
+
+    # 🆕 BOUTON SAUVEGARDER DANS CRM (MONGODB)
+    with col4:
+        if st.button("🗄️ Sauvegarder dans CRM", key="save_crm_btn"):
+            print("[STREAMLIT DEBUG] Bouton cliqué !")
+
+            with st.spinner("📤 Sauvegarde dans MongoDB..."):
+                try:
+                    # Préparer les données
+                    objections_list = [
+                        obj["type"]
+                        for obj in st.session_state.bo5_result.get("objections", [])
+                    ]
+                    strategies_dict = {
+                        obj["type"]: obj["strategy"]
+                        for obj in st.session_state.bo5_result.get("objections", [])
+                    }
+
+                    # Sentiments et intérêt (à extraire ou par défaut)
+                    sentiment_val = st.session_state.bo5_result.get(
+                        "predicted_sentiment", 0
+                    )
+                    interest_val = st.session_state.bo5_result.get(
+                        "predicted_interest", 70
+                    )
+                    visit_score_val = st.session_state.bo5_result.get(
+                        "visit_score", visite_score if visite_score else 70
+                    )
+
+                    print(
+                        f"[STREAMLIT DEBUG] Données préparées: visit_score={visit_score_val}"
+                    )
+
+                    # 🔥 NOUVELLES DONNÉES
+                    detected_language = st.session_state.bo5_result.get(
+                        "detected_language", "FRANÇAIS"
+                    )
+                    medical_specialty = st.session_state.bo5_result.get(
+                        "medical_specialty", "Médecine Générale"
+                    )
+                    engagement_data = st.session_state.bo5_result.get(
+                        "engagement", {"obtained": False, "score": 0}
+                    )
+                    detected_needs = st.session_state.bo5_result.get(
+                        "detected_needs", []
+                    )
+                    client_typology = st.session_state.bo5_result.get(
+                        "client_typology", {}
+                    )
+                    proposed_product = st.session_state.bo5_result.get(
+                        "proposed_product", "Non spécifié"
+                    )
+                    report_date = st.session_state.bo5_result.get(
+                        "report_date", datetime.now().isoformat()
+                    )
+
+                    # Appeler la fonction de sauvegarde
+                    crm_result = save_report_to_crm(
+                        transcript=st.session_state.bo5_query_input[
+                            :2000
+                        ],  # Limiter la taille
+                        doctor_name="Docteur Cardiologue",  # À adapter si data disponible
+                        delegate_name="Délégué Médical",
+                        specialty=(
+                            st.session_state.bo5_rapport_type
+                            if st.session_state.bo5_rapport_type
+                            else "Général"
+                        ),
+                        objections_detected=objections_list,
+                        main_objection_type=(
+                            objections_list[0] if objections_list else None
+                        ),
+                        strategies=strategies_dict,
+                        sentiment=sentiment_val,
+                        interest=interest_val,
+                        visit_score=visit_score_val,
+                        json_data={
+                            "analysis": st.session_state.bo5_result.get("analysis", "")[
+                                :1000
+                            ],
+                            "objections_count": len(objections_list),
+                            "sources_count": len(
+                                st.session_state.bo5_result.get("sources", [])
+                            ),
+                        },
+                        # 🔥 NOUVEAUX PARAMÈTRES
+                        detected_language=detected_language,
+                        medical_specialty=medical_specialty,
+                        engagement=engagement_data,
+                        detected_needs=detected_needs,
+                        client_typology=client_typology,
+                        proposed_product=proposed_product,
+                        report_date=report_date,
+                    )
+
+                    print(f"[STREAMLIT DEBUG] Résultat: {crm_result}")
+
+                    # Afficher le résultat IMMÉDIATEMENT
+                    if crm_result["success"]:
+                        st.success(crm_result["message"])
+                        st.info(
+                            f"📍 **Visit ID:** {crm_result['visit_id']}\n📋 **Report ID:** {crm_result['report_id']}"
+                        )
+                    else:
+                        st.error(crm_result["message"])
+                        st.error(f"Détail: {crm_result.get('message')}")
+
+                except Exception as e:
+                    print(f"[STREAMLIT ERROR] Exception: {str(e)}")
+                    import traceback
+
+                    print(traceback.format_exc())
+                    st.error(f"❌ Erreur exception: {str(e)}")
+                    st.code(traceback.format_exc())
+
+    # Afficher rapports existants
+    st.markdown("---")
+    st.subheader("📂 Rapports Sauvegardés")
+
+    try:
+        from rag.query.query_bo5_medical import list_saved_rapports
+
+        saved = list_saved_rapports()
+
+        if saved:
+            for i, rapport in enumerate(saved[:5], 1):
+                st.write(f"{i}. 📄 {rapport['filename']}")
+        else:
+            st.info("Aucun rapport sauvegardé pour le moment")
+    except ImportError as e:
+        st.warning(f"⚠️ Rechargez la page si les listes ne s'affichent pas: {str(e)}")
+
+    except Exception as e:
+        st.error(f"❌ Erreur: {str(e)}")
+        import traceback
+
+        st.code(traceback.format_exc())
+    else:
+        st.info(
+            """
+            💡 **Comment utiliser:**
+            1. Collez la conversation entre le délégué et le médecin
+            2. Sélectionnez le type de rapport
+            3. Cliquez sur "Générer Rapport"
+            4. L'IA analysera les objections et générera des stratégies
+            
+            **Exemple de format acceptable:**
+            ```
+            DÉLÉGUÉ: Bonjour docteur...
+            MÉDECIN: Réponse...
+            DÉLÉGUÉ: Sujet suivant...
+            MÉDECIN: Réaction...
+            ```
+            """
+        )
+
+
+# ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+# TAB 2: 🎯 FINE-TUNING TESTS
+# ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 
 with tab2:
-    st.header("🎯 Fine-tuning Tests avec Datasets VITAL")
-    st.write("Testez et améliorez les performances de BO5 en utilisant les datasets vital_bo6_dataset.csv et parapharmacie_vital_final_v2.json")
-    
+    st.header("🎯 Fine-tuning ML Classifier")
+    st.write(
+        "Testez et validez les performances du ML classifier avec les données VITAL"
+    )
+
     # ========================================
     # DATASET SELECTION
     # ========================================
     st.subheader("📊 Sélection du Dataset")
-    
+
     dataset_choice = st.selectbox(
         "Choisissez le dataset pour les tests:",
-        ["vital_bo6_dataset.csv (Transcripts visites médicales)", "parapharmacie_vital_final_v2.json (Produits parapharmacie)"]
+        [
+            "vital_bo6_dataset.csv (Transcripts visites médicales)",
+            "parapharmacie_vital_final_v2.json (Produits parapharmacie)",
+        ],
     )
-    
+
     # ========================================
-    # LOAD DATASET
+    # LOAD & TEST DATASET
     # ========================================
     if dataset_choice == "vital_bo6_dataset.csv (Transcripts visites médicales)":
         try:
-            import pandas as pd
-            df = pd.read_csv("ai_backend/data/vital_bo6_dataset.csv")
+            csv_path = os.path.join(BACKEND_DIR, "data", "vital_bo6_dataset.csv")
+            df = pd.read_csv(csv_path)
             st.success(f"✅ Dataset chargé: {len(df)} visites médicales")
-            
-            # Afficher aperçu
+
+            # Preview
             st.subheader("👀 Aperçu du Dataset")
             st.dataframe(df.head(), use_container_width=True)
-            
-            # Statistiques
+
+            # Stats
             col1, col2, col3 = st.columns(3)
             with col1:
                 st.metric("Total Visites", len(df))
             with col2:
-                st.metric("Objections Uniques", df['main_objection_type'].nunique())
+                st.metric(
+                    "Objections Uniques",
+                    (
+                        df["main_objection_type"].nunique()
+                        if "main_objection_type" in df.columns
+                        else 0
+                    ),
+                )
             with col3:
-                st.metric("Score Sentiment Moyen", f"{df['sentiment_score'].mean():.2f}")
-            
+                avg_sentiment = (
+                    df["sentiment_score"].mean()
+                    if "sentiment_score" in df.columns
+                    else 0
+                )
+                st.metric("Sentiment Moyen", f"{avg_sentiment:.2f}")
+
             # ========================================
-            # FINE-TUNING TESTS
+            # TESTING OPTIONS
             # ========================================
-            st.subheader("🧪 Tests de Fine-tuning")
+            st.subheader("🧪 Tests Fine-tuning")
 
-            def map_objection_label(label: str) -> str:
-                mapping = {
-                    "ASK_SAFETY": "Safety Concern",
-                    "ASK_EFFICACY": "Efficacy Question",
-                    "STOCK_AVAILABILITY": "Stock/Availability",
-                    "CNAM_REIMBURSEMENT": "Reimbursement",
-                    "PRICE_OBJECTION": "Price Objection",
-                    "PRICE": "Price Objection",
-                    "COST": "Price Objection"
-                }
-                return mapping.get(str(label).upper(), str(label))
+            # ========================================
+            # SECTION FINE-TUNING
+            # ========================================
+            st.markdown("---")
+            st.markdown("### 🔧 Fine-tuning du SentenceTransformer")
 
-            if "bo5_current_sample" not in st.session_state:
-                st.session_state.bo5_current_sample = None
-            if "bo5_current_result" not in st.session_state:
-                st.session_state.bo5_current_result = None
-            if "bo5_manual_transcript" not in st.session_state:
-                st.session_state.bo5_manual_transcript = ""
-            if "bo5_manual_result" not in st.session_state:
-                st.session_state.bo5_manual_result = None
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                st.write(
+                    "Améliorez le modèle d'embeddings en le fine-tunant sur vos données médicales"
+                )
+            with col2:
+                finetune_epochs = st.number_input(
+                    "Epochs", min_value=1, max_value=5, value=2
+                )
 
-            if st.button("🎲 Tester avec une visite aléatoire", key="random_test"):
-                selected = df.sample(1).iloc[0]
-                st.session_state.bo5_current_sample = selected.to_dict()
-                st.session_state.bo5_current_result = None
-                st.session_state.bo5_manual_transcript = ""
-                st.session_state.bo5_manual_result = None
-
-            # Test du transcript courant ou collé par l'utilisateur
-            last_dialogue = st.session_state.get("bo5_last_dialogue", "")
-            transcript_to_test = st.text_area(
-                "Transcript à tester (copie du dialogue actuel ou texte libre)",
-                value=last_dialogue,
-                height=220,
-                key="same_conversation_text"
-            )
-
-            if st.button("🔎 Tester cette conversation", key="test_manual_transcript"):
-                st.session_state.bo5_manual_transcript = transcript_to_test.strip()
-                st.session_state.bo5_manual_result = None
-                st.session_state.bo5_current_sample = None
-
-            if st.session_state.bo5_manual_transcript:
-                transcript = st.session_state.bo5_manual_transcript
-                st.markdown("### 📝 Transcript Testé")
-                st.text_area("Conversation:", transcript, height=150, disabled=True)
-
-                if st.button("🔁 Retester le même transcript", key="retest_manual"):
-                    st.session_state.bo5_manual_result = None
-
-                with st.spinner("⏳ Analyse en cours..."):
+            if st.button("🚀 Lancer Fine-tuning Complet", use_container_width=True):
+                with st.spinner("⏳ Fine-tuning en cours (peut prendre 2-5 min)..."):
                     try:
-                        if st.session_state.bo5_manual_result is None:
-                            from rag.query.query_bo5_medical import analyze_conversation
-                            st.session_state.bo5_manual_result = analyze_conversation(transcript, "Analyse Objections", top_k=5)
+                        from rag.query.query_bo5_medical import full_finetuning_pipeline
 
-                        result = st.session_state.bo5_manual_result
-                        objections = result.get("objections", [])
+                        result = full_finetuning_pipeline(epochs=int(finetune_epochs))
 
-                        st.markdown("### 🔍 Résultats")
-                        st.markdown("**Prédiction IA**")
-                        if objections:
-                            st.write(f"**Objections détectées:** {len(objections)}")
-                            for obj in objections[:3]:
-                                st.write(f"- {obj['type']}")
-                        else:
-                            st.write("Aucune objection détectée")
+                        st.success("✅ Fine-tuning Terminé avec Succès !")
 
-                        st.markdown("**Prédictions de champs**")
-                        st.write(f"- Sentiment prédit: {result.get('predicted_sentiment', 0):.2f}")
-                        st.write(f"- Intérêt prédit: {result.get('predicted_interest', 0)} / 100")
-                        st.write(f"- Objection principale prédite: {result.get('predicted_main_objection', 'N/A')} ({result.get('predicted_objection_score', 0):.2f})")
+                        col1, col2 = st.columns(2)
+                        with col1:
+                            st.metric(
+                                "Train Accuracy", f"{result['train_accuracy']:.1%}"
+                            )
+                        with col2:
+                            st.metric(
+                                "Validation Accuracy",
+                                f"{result['validation_accuracy']:.1%}",
+                            )
 
-                        if result.get("analysis"):
-                            with st.expander("📋 Analyse Complète"):
-                                st.write(result["analysis"])
+                        st.info(
+                            f"💡 Le modèle fine-tuné est sauvegardé et sera utilisé pour les prochaines analyses."
+                        )
 
                     except Exception as e:
-                        st.error(f"❌ Erreur analyse: {str(e)}")
+                        st.error(f"❌ Erreur fine-tuning: {str(e)}")
+                        import traceback
 
-            elif st.session_state.bo5_current_sample is not None:
-                sample = st.session_state.bo5_current_sample
-                transcript = sample['transcript']
+                        st.code(traceback.format_exc())
 
-                st.markdown("### 📝 Transcript Testé")
-                st.text_area("Conversation:", transcript, height=150, disabled=True)
+            st.markdown("---")
 
-                if st.button("🔁 Retester la même visite", key="retest_same"):
-                    st.session_state.bo5_current_result = None
+            test_mode = st.radio(
+                "Mode de test:",
+                [
+                    "🎲 Visite Aléatoire",
+                    "📋 Batch Test (N visites)",
+                    "🧠 Évaluer Modèle Complet",
+                ],
+                horizontal=True,
+            )
 
-                with st.spinner("⏳ Analyse en cours..."):
-                    try:
-                        if st.session_state.bo5_current_result is None:
-                            from rag.query.query_bo5_medical import analyze_conversation
-                            st.session_state.bo5_current_result = analyze_conversation(transcript, "Analyse Objections", top_k=5)
+            # SESSION STATE
+            if "bo5_test_mode" not in st.session_state:
+                st.session_state.bo5_test_mode = None
+            if "bo5_test_result" not in st.session_state:
+                st.session_state.bo5_test_result = None
 
-                        result = st.session_state.bo5_current_result
-                        objections = result.get("objections", [])
-                        mapped_ground_truth = map_objection_label(sample['main_objection_type'])
+            if test_mode == "🎲 Visite Aléatoire":
+                if st.button("🎲 Tirer une Visite Aléatoire"):
+                    st.session_state.bo5_test_mode = "random"
+                    st.session_state.bo5_test_result = None
 
-                        # Comparaison avec données ground truth
-                        st.markdown("### 🔍 Comparaison Résultats")
+                if st.session_state.bo5_test_mode == "random":
+                    selected = df.sample(1).iloc[0]
+                    transcript = selected.get(
+                        "transcript", selected.get("text", str(selected))
+                    )
+
+                    st.markdown("### 📝 Visite Sélectionnée")
+                    st.text_area("Transcript:", transcript, height=200, disabled=True)
+
+                    if st.button("🔍 Analyser cette Visite"):
+                        with st.spinner("⏳ Analyse en cours..."):
+                            try:
+                                from rag.query.query_bo5_medical import (
+                                    analyze_conversation,
+                                )
+
+                                result = analyze_conversation(
+                                    transcript, "Analyse Objections", top_k=5
+                                )
+                                st.session_state.bo5_test_result = result
+                            except Exception as e:
+                                st.error(f"Erreur: {e}")
+
+                    if st.session_state.bo5_test_result:
+                        result = st.session_state.bo5_test_result
 
                         col1, col2 = st.columns(2)
                         with col1:
                             st.markdown("**Ground Truth (Dataset)**")
-                            st.write(f"**Objection principale:** {sample['main_objection_type']} → {mapped_ground_truth}")
-                            st.write(f"**Score sentiment:** {sample['sentiment_score']:.2f}")
-                            st.write(f"**Niveau intérêt:** {sample['interest_level']}")
+                            st.write(
+                                f"Objection: {selected.get('main_objection_type', 'N/A')}"
+                            )
+                            st.write(
+                                f"Sentiment: {selected.get('sentiment_score', 'N/A')}"
+                            )
+                            st.write(
+                                f"Intérêt: {selected.get('interest_level', 'N/A')}"
+                            )
 
                         with col2:
                             st.markdown("**Prédiction IA**")
-                            if objections:
-                                st.write(f"**Objections détectées:** {len(objections)}")
-                                for obj in objections[:2]:
-                                    st.write(f"- {obj['type']}")
-                            else:
-                                st.write("Aucune objection détectée")
-                            st.write(f"**Sentiment prédit:** {result.get('predicted_sentiment', 0):.2f}")
-                            st.write(f"**Intérêt prédit:** {result.get('predicted_interest', 0)}/100")
-                            st.write(f"**Objection principale prédite:** {result.get('predicted_main_objection', 'N/A')} ({result.get('predicted_objection_score', 0):.2f})")
+                            st.write(
+                                f"Objection: {result.get('predicted_main_objection', 'N/A')}"
+                            )
+                            st.write(
+                                f"Sentiment: {result.get('predicted_sentiment', 0):.2f}"
+                            )
+                            st.write(f"Intérêt: {result.get('predicted_interest', 0)}")
 
-                        # Métriques de performance
-                        st.markdown("### 📊 Métriques de Performance")
-
-                        predicted_main = result.get('predicted_main_objection')
-                        st.write(f"**Objection principale prédite (raw):** {predicted_main}")
-                        if predicted_main == sample['main_objection_type']:
-                            st.success("✅ Objection principale correctement détectée")
+                        if result.get("predicted_main_objection") == selected.get(
+                            "main_objection_type"
+                        ):
+                            st.success("✅ Objection correctement prédite !")
                         else:
-                            st.warning(f"⚠️ Objection principale non détectée. Attendu: {sample['main_objection_type']} / {mapped_ground_truth}")
+                            st.warning("⚠️ Objection ne correspond pas")
 
-                        # Afficher analyse complète
-                        with st.expander("📋 Analyse Complète"):
-                            st.write(result["analysis"])
+            elif test_mode == "📋 Batch Test (N visites)":
+                batch_size = st.slider(
+                    "Nombre de visites à tester", 5, min(30, len(df)), 10
+                )
 
-                    except Exception as e:
-                        st.error(f"❌ Erreur analyse: {str(e)}")
+                if st.button(f"🚀 Lancer Batch Test ({batch_size} visites)"):
+                    from rag.query.query_bo5_medical import analyze_conversation
 
-            if st.button("🧠 Évaluer modèle fine-tuning local"):
-                from rag.query.query_bo5_medical import evaluate_objection_classifier
-                eval_report = evaluate_objection_classifier()
-                st.success(f"✅ Précision de validation : {eval_report['validation_accuracy']:.1%} sur {eval_report['total']} transcripts")
-                st.info(f"Précision d'entraînement : {eval_report['train_accuracy']:.1%}")
+                    sample_df = df.sample(min(batch_size, len(df)))
+                    results_batch = []
 
-                if 'classification_report' in eval_report:
-                    report_df = pd.DataFrame(eval_report['classification_report']).transpose()
-                    st.markdown("**Rapport de classification (validation)**")
-                    st.dataframe(report_df, use_container_width=True)
+                    progress_bar = st.progress(0)
+                    for i, (_, row) in enumerate(sample_df.iterrows()):
+                        try:
+                            transcript = row.get(
+                                "transcript", row.get("text", str(row))
+                            )
+                            result = analyze_conversation(
+                                transcript, "Analyse Objections", top_k=3
+                            )
+                            predicted = result.get("predicted_main_objection")
+                            truth = row.get("main_objection_type")
+                            match = predicted == truth
 
-                st.markdown("**Exemples de prédictions (jeu de validation)**")
-                st.dataframe(pd.DataFrame(eval_report['predictions']), use_container_width=True)
+                            results_batch.append(
+                                {
+                                    "Ground Truth": truth,
+                                    "Prédiction": predicted,
+                                    "Match": "✅" if match else "❌",
+                                    "Confiance": f"{result.get('predicted_objection_score', 0):.2f}",
+                                }
+                            )
+                        except Exception as e:
+                            st.warning(f"⚠️ Erreur visite {i}")
 
-            # Test batch
-            st.subheader("🔄 Test Batch (Échantillon)")
-            batch_size = st.slider("Taille de l'échantillon", 5, 20, 10)
-            
-            if st.button(f"🚀 Tester {batch_size} visites"):
-                from rag.query.query_bo5_medical import analyze_conversation
+                        progress_bar.progress((i + 1) / len(sample_df))
 
-                sample_df = df.sample(min(batch_size, len(df)))
-                
-                results_summary = []
-                
-                progress_bar = st.progress(0)
-                
-                for i, (_, row) in enumerate(sample_df.iterrows()):
-                    try:
-                        result = analyze_conversation(row['transcript'], "Analyse Objections", top_k=3)
-                        predicted_main = result.get('predicted_main_objection')
-                        predicted_score = result.get('predicted_objection_score', 0)
-                        ground_truth = row['main_objection_type']
-                        ground_truth_mapped = map_objection_label(ground_truth)
-                        
-                        match = predicted_main == ground_truth
-                        results_summary.append({
-                            'visit_id': row['visit_id'],
-                            'ground_truth': ground_truth,
-                            'ground_truth_mapped': ground_truth_mapped,
-                            'predicted_main_objection': predicted_main,
-                            'predicted_score': round(predicted_score, 3),
-                            'match': match,
-                            'sentiment': row['sentiment_score']
-                        })
-                        
-                    except Exception as e:
-                        results_summary.append({
-                            'visit_id': row['visit_id'],
-                            'error': str(e)
-                        })
-                    
-                    progress_bar.progress((i + 1) / len(sample_df))
-                
-                # Résultats batch
-                st.subheader("📈 Résultats du Test Batch")
-                
-                successful_tests = [r for r in results_summary if 'error' not in r]
-                accuracy = sum(1 for r in successful_tests if r['match']) / len(successful_tests) if successful_tests else 0
-                
-                col1, col2, col3 = st.columns(3)
-                with col1:
-                    st.metric("Tests Réussis", len(successful_tests))
-                with col2:
-                    st.metric("Précision Détection", f"{accuracy:.1%}")
-                with col3:
-                    st.metric("Erreurs", len(results_summary) - len(successful_tests))
-                
-                # Détails
-                st.dataframe(pd.DataFrame(results_summary), use_container_width=True)
-                
+                    # Résultats
+                    st.subheader("📊 Résultats du Batch")
+                    results_df = pd.DataFrame(results_batch)
+                    st.dataframe(results_df, use_container_width=True)
+
+                    # Metrics
+                    correct = sum(1 for r in results_batch if r["Match"] == "✅")
+                    accuracy = correct / len(results_batch) if results_batch else 0
+
+                    col1, col2, col3 = st.columns(3)
+                    with col1:
+                        st.metric("Tests Réussis", len(results_batch))
+                    with col2:
+                        st.metric("Prédictions Correctes", correct)
+                    with col3:
+                        st.metric("Accuracy", f"{accuracy:.1%}")
+
+            elif test_mode == "🧠 Évaluer Modèle Complet":
+                if st.button("🧠 Évaluer le Classifier ML"):
+                    with st.spinner("⏳ Évaluation du modèle en cours..."):
+                        try:
+                            from rag.query.query_bo5_medical import (
+                                evaluate_objection_classifier,
+                            )
+
+                            eval_report = evaluate_objection_classifier()
+
+                            st.success(f"✅ Évaluation Terminée")
+
+                            # Metrics principales
+                            col1, col2, col3, col4 = st.columns(4)
+                            with col1:
+                                st.metric(
+                                    "Accuracy",
+                                    f"{eval_report['validation_accuracy']:.1%}",
+                                )
+                            with col2:
+                                st.metric(
+                                    "Train Accuracy",
+                                    f"{eval_report['train_accuracy']:.1%}",
+                                )
+                            with col3:
+                                st.metric("Total Samples", eval_report["total"])
+                            with col4:
+                                st.metric("Correct", eval_report["correct"])
+
+                            # Classification Report
+                            st.subheader("📊 Rapport de Classification")
+                            report_df = pd.DataFrame(
+                                eval_report["classification_report"]
+                            ).transpose()
+                            st.dataframe(report_df, use_container_width=True)
+
+                            # Predictions détaillées
+                            st.subheader("🔍 Exemples de Prédictions")
+                            pred_df = pd.DataFrame(eval_report["predictions"][:10])
+                            st.dataframe(pred_df, use_container_width=True)
+
+                        except Exception as e:
+                            st.error(f"❌ Erreur évaluation: {str(e)}")
+
         except Exception as e:
             st.error(f"❌ Erreur chargement dataset CSV: {str(e)}")
-    
+
     elif dataset_choice == "parapharmacie_vital_final_v2.json (Produits parapharmacie)":
         try:
-            import json
-            with open("ai_backend/data/parapharmacie_vital_final_v2.json", "r", encoding="utf-8") as f:
+            json_path = os.path.join(
+                BACKEND_DIR, "data", "parapharmacie_vital_final_v2.json"
+            )
+            with open(json_path, "r", encoding="utf-8") as f:
                 products = json.load(f)
-            
-            st.success(f"✅ Dataset chargé: {len(products)} produits parapharmacie")
-            
-            # Convertir en DataFrame pour affichage
-            import pandas as pd
-            df_products = pd.DataFrame(products)
-            st.dataframe(df_products[['name', 'prix', 'gamme', 'forme', 'categories']].head(), use_container_width=True)
-            
-            # Statistiques
-            col1, col2, col3 = st.columns(3)
+
+            st.success(f"✅ Dataset chargé: {len(products)} produits")
+
+            # Preview
+            st.subheader("👀 Aperçu Produits")
+            df_prod = pd.DataFrame(products)
+            st.dataframe(
+                (
+                    df_prod[["name", "gamme"]].head(10)
+                    if "name" in df_prod.columns
+                    else df_prod.head(10)
+                ),
+                use_container_width=True,
+            )
+
+            # Stats
+            col1, col2 = st.columns(2)
             with col1:
                 st.metric("Total Produits", len(products))
             with col2:
-                st.metric("Gammes Uniques", len(set(p['gamme'] for p in products)))
-            with col3:
-                st.metric("Catégories", len(set(cat for p in products for cat in p.get('categories', []))))
-            
-            # ========================================
-            # TESTS AVEC PRODUITS
-            # ========================================
-            st.subheader("🧪 Tests avec Contexte Produits")
-            
-            # Générer des conversations synthétiques basées sur les produits
-            if st.button("🎭 Générer Conversation Synthétique"):
-                import random
-                product = random.choice(products)
-                
-                # Générer une conversation basée sur le produit
-                indications = ', '.join(product.get('indications', [])[:2])
-                highlights = ', '.join(product.get('highlights', [])[:2])
-                conversation = f"DÉLÉGUÉ: Bonjour docteur, je viens vous présenter {product['name']} de la gamme {product['gamme']}\n"
-                conversation += f"MÉDECIN: Quelles sont les indications de ce produit?\n"
-                conversation += f"DÉLÉGUÉ: {product['name']} est indiqué pour {indications}. Prix: {product['prix']}\n"
-                conversation += f"MÉDECIN: Et les effets secondaires?\n"
-                conversation += f"DÉLÉGUÉ: Profil de sécurité excellent, {highlights}\n"
-                conversation += f"MÉDECIN: Disponibilité?\n"
-                conversation += f"DÉLÉGUÉ: En stock dans notre réseau de distribution"
-                
-                st.markdown("### 📝 Conversation Générée")
-                st.text_area("Test conversation:", conversation, height=150)
-                
-                with st.spinner("⏳ Analyse avec contexte produit..."):
-                    try:
-                        from rag.query.query_bo5_medical import analyze_conversation
-                        result = analyze_conversation(conversation, "Analyse Objections", top_k=5)
-                        
-                        st.markdown("### 🎯 Analyse IA")
-                        st.write(result["analysis"])
-                        
-                        if result.get("objections"):
-                            st.markdown("### 🚫 Objections Détectées")
-                            for obj in result["objections"]:
-                                st.write(f"**{obj['type']}:** {obj['text'][:100]}...")
-                        
-                        # Vérification cohérence avec produit
-                        objections_types = [obj['type'] for obj in result.get("objections", [])]
-                        expected_objections = ["Efficacy Question", "Safety Concern", "Stock/Availability"]
-                        
-                        coherence = len(set(objections_types) & set(expected_objections)) / len(expected_objections)
-                        st.metric("Cohérence avec attentes", f"{coherence:.1%}")
-                        
-                    except Exception as e:
-                        st.error(f"❌ Erreur analyse: {str(e)}")
-            
-            # Test enrichissement contexte
-            st.subheader("🔍 Test Enrichissement Contexte")
-            
-            if st.button("🧠 Tester RAG avec produits"):
-                # Rechercher des produits similaires dans la base
-                from services.rag_service import retrieve_context
-                
-                query = "produits parapharmacie pour l'hygiène et la désinfection"
-                context = retrieve_context(query, top_k=5)
-                
-                st.markdown("### 📚 Contexte Récupéré")
-                for i, ctx in enumerate(context, 1):
-                    st.write(f"**Source {i}** (Score: {ctx['score']:.3f})")
-                    st.write(ctx['content'][:300] + "...")
-                    st.markdown("---")
-                
-                # Test si les produits du dataset sont bien représentés
-                context_text = " ".join([c['content'] for c in context])
-                products_mentioned = sum(1 for p in products if p['name'].lower() in context_text.lower())
-                
-                st.metric("Produits du dataset retrouvés", f"{products_mentioned}/{len(products)}")
-                
+                st.info("Test RAG Retrieval: Chercher dans la base de produits")
+
         except Exception as e:
-            st.error(f"❌ Erreur chargement dataset JSON: {str(e)}")
-    
-    # ========================================
-    # IMPROVEMENT SUGGESTIONS
-    # ========================================
-    st.markdown("---")
-    st.subheader("💡 Suggestions d'Amélioration")
-    
-    with st.expander("🔧 Recommandations pour améliorer BO5"):
-        st.write("**Basé sur les tests avec les datasets:**")
-        st.write("1. **Détection d'objections:** Améliorer la reconnaissance des objections de prix et sécurité")
-        st.write("2. **Enrichissement contexte:** Intégrer les données produits dans la base de connaissances")
-        st.write("3. **Métriques de performance:** Implémenter le calcul automatique de précision/rappel")
-        st.write("4. **Fine-tuning des prompts:** Adapter les prompts selon le type de produit/médicament")
-    
-    # Bouton pour relancer les tests
-    if st.button("🔄 Relancer tous les tests"):
-        st.rerun()
+            st.error(f"❌ Erreur dataset JSON: {str(e)}")

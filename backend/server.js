@@ -19,9 +19,19 @@ mongoose.connect(process.env.MONGO_URI)
     console.log("✅ MongoDB connecté");
 
     app.use("/test", testRoute);
+    app.use("/api/reports", reportRoute);
+
+    console.log("📝 Routes enregistrées:");
+    console.log("  - GET  /test/all");
+    console.log("  - GET  /test/add");
+    console.log("  - POST /api/reports");
+    console.log("  - GET  /api/reports");
+    console.log("  - GET  /api/reports/doctor/:doctor_id");
+    console.log("  - GET  /api/reports/:id");
 
     app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);
+      console.log(`📍 Testez: http://localhost:${PORT}/api/reports`);
     });
 
   })
