@@ -23,6 +23,10 @@ from fpdf import FPDF
 import re
 import json
 
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
+sys.path.insert(0, BASE_DIR)
+from ai_backend.rag.query.query_bo5_medical import analyze_conversation
+
 
 @st.cache_data
 def load_products_safe():
@@ -58,7 +62,6 @@ BACKEND_DIR = os.path.join(BASE_DIR, "ai_backend")
 
 # Ajouter la racine au début du path
 sys.path.insert(0, BASE_DIR)
-sys.path.insert(0, BACKEND_DIR)
 
 
 # ========================================
@@ -432,9 +435,6 @@ if generate_btn or use_existing:
             # Regénérer le rapport
             with st.spinner("⏳ Analyse de la discussion..."):
                 try:
-                    # Importer les services RAG
-                    from rag.query.query_bo5_medical import analyze_conversation
-
                     # Analyser la conversation complète
                     result = analyze_conversation(
                         dialogue=query_input, rapport_type=rapport_type, top_k=top_k
@@ -460,65 +460,125 @@ if generate_btn or use_existing:
             # Display Response
             st.success("✅ Rapport généré!")
 
-            # ========================================
-            # RÉSUMÉ COURT DE LA VISITE
-            # ========================================
-            st.markdown("---")
-            st.markdown("### 📋 Résumé de la Visite")
+# ========================================
+# 📤 UPLOAD CONVERSATION (PDF / JSON)
+# ========================================
+st.markdown("### 📤 Upload Conversation (PDF / JSON)")
 
-            # Générer un résumé court de ce qui s'est passé
-            try:
-                from services.rag_service import generate_response
+uploaded_file = st.file_uploader("Choisir un fichier", type=["pdf", "json"])
 
-                # Créer un prompt pour résumer la visite
-                resume_prompt = f"""
-        Fais un résumé DIRECT sans introduction.
+# ---------- PDF ----------
+import PyPDF2
 
-        ❌ Ne dis PAS:
-        - "Voici un résumé"
-        - "Résumé de la conversation"
 
-        ✅ Donne directement le contenu.
+def extract_text_from_pdf(file):
+    reader = PyPDF2.PdfReader(file)
+    text = ""
 
-        Résumé en 3-4 lignes maximum.
+    for page in reader.pages:
+        text += page.extract_text() + "\n"
 
-        Conversation:
-        {query_input_display}
-        """
+    return text
 
-                resume = generate_response(
-                    query=resume_prompt,
-                    context_docs=[],
-                    system_prompt="Tu es un résumeur d'entretiens médicaux. Soit très concis.",
-                )
 
-                st.markdown(f"**{resume}**")
+# ---------- JSON ----------
+import json
 
-            except Exception as e:
-                # Si la génération échoue, créer un résumé basé sur l'analyse
-                first_lines = "\n".join(result["analysis"].split("\n")[:3])
-                st.markdown(f"**{first_lines}**")
 
-            # ========================================
-            # DÉTAILS DÉPLIABLES
-            # ========================================
-            st.markdown("---")
-            st.markdown("### 📖 Détails Complets")
+def extract_text_from_json(file):
+    data = json.load(file)
 
-            # Stats du rapport
-            num_objections = len(result.get("objections", []))
-            num_sources = len(result.get("sources", []))
-            avg_score = (
-                sum(s["score"] for s in result.get("sources", [])) / num_sources
-                if num_sources > 0
-                else 0
+    if isinstance(data, dict):
+        return data.get("dialogue", str(data))
+
+    elif isinstance(data, list):
+        return "\n".join(str(item) for item in data)
+
+    return ""
+
+
+# ---------- PROCESS ----------
+if uploaded_file:
+
+    if uploaded_file.type == "application/pdf":
+        dialogue = extract_text_from_pdf(uploaded_file)
+
+    elif uploaded_file.type == "application/json":
+        dialogue = extract_text_from_json(uploaded_file)
+
+    else:
+        dialogue = ""
+
+    st.text_area("📄 Conversation extraite", dialogue, height=200)
+
+    if st.button("🚀 Analyser le fichier uploadé"):
+
+        result = analyze_conversation(dialogue)
+
+        st.session_state["bo5_result"] = result
+
+        st.success("✅ Analyse terminée !")
+
+        # ========================================
+        # RÉSUMÉ COURT DE LA VISITE
+        # ========================================
+        st.markdown("---")
+        st.markdown("### 📋 Résumé de la Visite")
+
+        # Générer un résumé court de ce qui s'est passé
+        try:
+            from services.rag_service import generate_response
+
+            # Créer un prompt pour résumer la visite
+            resume_prompt = f"""
+Fais un résumé DIRECT sans introduction.
+
+Résumé en 3-4 lignes maximum.
+
+Conversation:
+{dialogue}
+"""
+
+            resume = generate_response(
+                query=resume_prompt,
+                context_docs=[],
+                system_prompt="Tu es un résumeur d'entretiens médicaux. Soit très concis.",
             )
 
-            # 🔥 NEW: Afficher les informations générales du rapport
-            st.markdown("---")
-            # ========================================
-            # 🎯 AMÉLIORATIONS - NOUVELLE INTERFACE
-            # ========================================
+            if resume and resume.strip():
+                st.markdown(f"**{resume}**")
+            else:
+                raise Exception("Empty LLM response")
+
+        except Exception as e:
+            analysis_text = result.get("analysis", "")
+
+            if analysis_text.strip():
+                first_lines = "\n".join(analysis_text.split("\n")[:3])
+                st.markdown(f"**{first_lines}**")
+            else:
+                st.error("❌ Impossible de générer le résumé")
+
+        # ========================================
+        # DÉTAILS DÉPLIABLES
+        # ========================================
+        st.markdown("---")
+        st.markdown("### 📖 Détails Complets")
+
+        # Stats du rapport
+        num_objections = len(result.get("objections", []))
+        num_sources = len(result.get("sources", []))
+        avg_score = (
+            sum(s["score"] for s in result.get("sources", [])) / num_sources
+            if num_sources > 0
+            else 0
+        )
+
+        # 🔥 NEW: Afficher les informations générales du rapport
+        st.markdown("---")
+        # ========================================
+        # 🎯 AMÉLIORATIONS - NOUVELLE INTERFACE
+        # ========================================
 if "bo5_result" in st.session_state:
 
     result = st.session_state.bo5_result
@@ -883,12 +943,6 @@ if "bo5_result" in st.session_state:
     st.markdown("---")
     st.markdown("### 📋 Résumé de la Visite")
 
-    if result:
-        st.markdown("### 📊 Analyse")
-
-        analysis = result.get("analysis", "Non disponible")
-        st.write(analysis)
-
     # 🔥 SAFE DATA
     detected_language = result.get("detected_language", "Inconnue")
 
@@ -979,12 +1033,12 @@ if "bo5_result" in st.session_state:
             st.warning(f"⚠️ Impossible de générer l'analyse détaillée: {str(e)}")
 
     # Analyse détaillée en expander
-    with st.expander("📝 Analyse Complète IA", expanded=False):
-        result = st.session_state.get("bo5_result", {})
+    st.markdown("## 📊 Analyse de la Visite")
 
-        analysis = result.get("analysis", "Analyse non disponible")
+    analysis = result.get("analysis", "Non disponible")
 
-        st.write(analysis)
+    with st.expander("Voir l'analyse complète", expanded=True):
+        st.markdown(analysis)
 
     # Points clés en expander avec tableau
     with st.expander("🎯 Points Clés & Statistiques", expanded=False):
@@ -1431,8 +1485,6 @@ with tab2:
                 )
 
                 if st.button(f"🚀 Lancer Batch Test ({batch_size} visites)"):
-                    from rag.query.query_bo5_medical import analyze_conversation
-
                     sample_df = df.sample(min(batch_size, len(df)))
                     results_batch = []
 
