@@ -112,3 +112,7 @@ build/
 
 frontendreact/node_modules/
 frontendreact/build/
+
+
+ai_backend/models/
+*.safetensors
