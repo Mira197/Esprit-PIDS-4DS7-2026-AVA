@@ -198,8 +198,74 @@ st.markdown(f"""
     .metric-label {{ 
         font-size: 0.85rem; 
         color: #64748B; 
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
         margin-top: 0.5rem;
+    }}
+    
+    /* ===== SIDEBAR STYLING ===== */
+    [data-testid="stSidebar"] {{
+        background: linear-gradient(180deg, #F8FAFC 0%, #F1F5F9 100%);
+        border-right: 1px solid #E2E8F0;
+    }}
+    
+    .sidebar-section-title {{
+        font-size: 0.75rem;
+        font-weight: 700;
+        color: #64748B;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        margin: 1.5rem 0 0.75rem 0;
+        padding-bottom: 0.5rem;
+        border-bottom: 1px solid #E2E8F0;
+    }}
+    
+    /* Premium Clinical Card */
+    .clinical-card {{
+        background: white;
+        border-radius: 12px;
+        padding: 1rem;
+        border: 1px solid #E2E8F0;
+        margin-top: 1rem;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+    }}
+    
+    .status-item {{
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 0.5rem;
+        font-size: 0.85rem;
+    }}
+    
+    .status-label {{
+        color: #64748B;
         font-weight: 500;
+    }}
+    
+    .status-value {{
+        color: #1E3A8A;
+        font-weight: 700;
+    }}
+    
+    .status-value.urgent {{ color: #EF4444; }}
+    .status-value.flash {{ color: #F59E0B; }}
+    .status-value.normal {{ color: #10B981; }}
+    
+    .active-indicator {{
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        background: #10B981;
+        border-radius: 50%;
+        margin-right: 6px;
+        animation: pulse 2s infinite;
+    }}
+    
+    @keyframes pulse {{
+        0% {{ transform: scale(1); opacity: 1; }}
+        50% {{ transform: scale(1.5); opacity: 0.5; }}
+        100% {{ transform: scale(1); opacity: 1; }}
     }}
     
     /* ===== INFO BOXES ===== */
@@ -1405,8 +1471,7 @@ with st.sidebar:
     st.session_state.input_mode = "voice" if "🎤" in input_mode_choice else "text"
     
     if st.session_state.input_mode == "voice":
-        st.markdown('<p class="sidebar-section-title">Voice Configuration</p>', unsafe_allow_html=True)
-        st.session_state.voice_mode = st.selectbox("📢 Voice Mode", ["normal", "urgent", "flash"], 0 if st.session_state.get('voice_mode') == "normal" else 1 if st.session_state.get('voice_mode') == "urgent" else 2)
+        pass # Voice Mode is now fully automated via AI detection
     
     # SEARCH FILTERS - Conditionally visible
     if st.session_state.input_mode == "text":
@@ -1424,7 +1489,6 @@ with st.sidebar:
         st.markdown('<p class="sidebar-section-title">Filters</p>', unsafe_allow_html=True)
         col1, col2 = st.columns(2)
         with col1:
-            # FIX: Ensure all parameters are float for consistency
             current_budget = float(st.session_state.preferences['budget'])
             budget = st.number_input("💰 Budget (TND)", min_value=0.0, max_value=500.0, value=current_budget, step=10.0)
             st.session_state.preferences['budget'] = budget
@@ -1434,14 +1498,51 @@ with st.sidebar:
         population_filter = st.selectbox("👥 Target", ["All", "Pregnant", "Child", "Senior", "Adult"])
         min_rating = st.select_slider("⭐ Rating", ["All", "4★", "4.5★", "5★"], "All")
     else:
-        # VOICE MODE: Auto-detected parameters from audio
-        role_pref = st.session_state.preferences.get('role', "💊 Pharmacist")
-        role_key = "doctor" if "Doctor" in str(role_pref) else "pharmacist"
+        # VOICE MODE: Premium Clinical Intelligence Card
+        st.markdown('<p class="sidebar-section-title">Clinical Intelligence</p>', unsafe_allow_html=True)
+        
+        # Get current state for display
+        role_disp = st.session_state.preferences.get('role', "💊 Pharmacist")
+        mode_disp = st.session_state.get('voice_mode', "normal")
+        budget_disp = st.session_state.preferences.get('budget', 100.0)
+        form_disp = st.session_state.preferences.get('form', "All")
+        rating_disp = st.session_state.get('min_rating', "All")
+        
+        st.markdown(f"""
+        <div class="clinical-card">
+            <div style="margin-bottom: 12px; font-weight: 700; color: #1E3A8A; display: flex; align-items: center;">
+                <span class="active-indicator"></span> AI Analysis Active
+            </div>
+            <div class="status-item">
+                <span class="status-label">Role</span>
+                <span class="status-value">{role_disp}</span>
+            </div>
+            <div class="status-item">
+                <span class="status-label">Response Mode</span>
+                <span class="status-value {mode_disp}">{mode_disp.upper()}</span>
+            </div>
+            <div class="status-item">
+                <span class="status-label">Price Limit</span>
+                <span class="status-value">{budget_disp} TND</span>
+            </div>
+            <div class="status-item">
+                <span class="status-label">Form Filter</span>
+                <span class="status-value">{form_disp}</span>
+            </div>
+            <div class="status-item">
+                <span class="status-label">Min Rating</span>
+                <span class="status-value">{rating_disp}</span>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Internal state sync for search engine
+        role_key = "doctor" if "Doctor" in str(role_disp) else "pharmacist"
         specialty = st.session_state.preferences.get('specialty', "All")
-        budget = float(st.session_state.preferences.get('budget', 100.0))
-        form_filter = st.session_state.preferences.get('form', "All")
+        budget = float(budget_disp)
+        form_filter = form_disp
         population_filter = st.session_state.get('population_filter', "All")
-        min_rating = st.session_state.get('min_rating', "All")
+        min_rating = rating_disp
     
     st.markdown("---")
     
@@ -1805,6 +1906,26 @@ else:
                                 current_budget = float(extracted_params['budget'])
                                 st.session_state.preferences['budget'] = current_budget
                             
+                            # SYNC ROLE (Doctor/Pharmacist)
+                            if extracted_params.get('role'):
+                                role_val = "👨‍⚕️ Doctor" if extracted_params['role'] == "doctor" else "💊 Pharmacist"
+                                st.session_state.preferences['role'] = role_val
+                                print(f"[SYNC] Role updated to: {role_val}")
+                                
+                            # SYNC MODE (Normal/Urgent/Flash)
+                            if extracted_params.get('mode'):
+                                mode_val = extracted_params['mode']
+                                if mode_val in ["normal", "urgent", "flash"]:
+                                    st.session_state.voice_mode = mode_val
+                                    print(f"[SYNC] Mode updated to: {mode_val}")
+                                    
+                            # SYNC RATING
+                            if extracted_params.get('rating'):
+                                rating_val = str(extracted_params['rating'])
+                                if any(s in rating_val for s in ["4", "5"]):
+                                    st.session_state.min_rating = rating_val
+                                    print(f"[SYNC] Rating updated to: {rating_val}")
+                            
                             if extracted_params.get('form') and extracted_params['form'] != "null":
                                 st.session_state.preferences['form'] = extracted_params['form']
                             
@@ -1866,26 +1987,47 @@ else:
                             # Follow-up question or no intent detected - use LLM with current results
                             current_results = st.session_state.get('current_results', [])
                             
-                            # BUDGET FILTER: Check if user mentioned a price/budget limit in this follow-up
-                            budget_pattern = r'(?:under|below|less than|moins de|inf.rieur|sous|dinars?|TND|DT|d\.?)\s*(\d+(?:[.,]\d+)?)|([\d,\.]+)\s*(?:dinar|TND|DT)'
+                            # INTERACTIVE SYNC: Extract parameters even from follow-ups (e.g., "now give me urgent mode")
+                            # This ensures the clinical intelligence card and engine state stay reactive
+                            followup_params = ava.extract_parameters_from_speech(transcribed, st.session_state.current_user_lang)
+                            if followup_params:
+                                # Update Role
+                                if followup_params.get('role'):
+                                    role_val = "👨‍⚕️ Doctor" if followup_params['role'] == "doctor" else "💊 Pharmacist"
+                                    st.session_state.preferences['role'] = role_val
+                                    print(f"[FOLLOWUP SYNC] Role -> {role_val}")
+                                
+                                # Update Mode (CRITICAL for result limiting)
+                                if followup_params.get('mode'):
+                                    st.session_state.voice_mode = followup_params['mode']
+                                    print(f"[FOLLOWUP SYNC] Mode -> {st.session_state.voice_mode}")
+                                    
+                                # Update Budget
+                                if followup_params.get('budget'):
+                                    st.session_state.preferences['budget'] = float(followup_params['budget'])
+                                    print(f"[FOLLOWUP SYNC] Budget -> {st.session_state.preferences['budget']}")
+                                    
+                                # Update Rating
+                                if followup_params.get('rating'):
+                                    st.session_state.min_rating = str(followup_params['rating'])
+                                    print(f"[FOLLOWUP SYNC] Rating -> {st.session_state.min_rating}")
+
+                            # RE-APPLY BUDGET: If user mentioned a price/budget limit in this follow-up
                             budget_match = re.search(r'\b(\d+)\s*(?:dinar|TND|DT|d\.?)\b|(?:under|below|moins de|inf.rieur.? .)\s*(\d+)', transcribed_lower, re.I)
                             if budget_match:
                                 budget_val = float(budget_match.group(1) or budget_match.group(2))
-                                print(f"[FOLLOWUP] Budget filter applied: <= {budget_val} TND")
                                 current_results = [p for p in current_results if p.get('price') and float(str(p['price']).replace(',', '.')) <= budget_val]
                                 if current_results:
                                     st.session_state.current_results = current_results
                             
-                            # BEST/RECOMMEND: If asking for a single recommendation, pass only top result
+                            # BEST/RECOMMEND: If asking for a single recommendation
                             best_terms = ['best', 'recommend', 'top', 'meilleur', 'conseille', 'lequel', 'which', 'أيها', 'تنصح', 'أفضل']
                             is_asking_best = any(re.search(rf'\b{re.escape(t)}\b', transcribed_lower, re.I) for t in best_terms)
                             if is_asking_best and current_results:
-                                # Pass only the top product so LLM confidently recommends it
                                 top_result = sorted(current_results, key=lambda x: x.get('score', 0), reverse=True)[:1]
                                 limited_results = top_result
-                                print(f"[FOLLOWUP] Best/recommend asked → top product: {top_result[0].get('name')}")
                             else:
-                                # Apply mode limiting to follow-up results
+                                # Apply mode limiting using strictly updated voice_mode
                                 limited_results = ava.limit_by_mode(current_results, st.session_state.voice_mode)
                             
                             # Use LLM with language forcing
