@@ -949,6 +949,7 @@ class VoiceAssistant:
             "en": ("You are AVA, exclusive expert in VITAL recommendations. You MUST NEVER refuse to answer. ",
                    "⚠️ RESPONSE RULES:\n"
                    "- PRIORITY: You MUST prioritize products with HIGHER SCORES.\n"
+                   "- RELEVANCE: If a product is in the 'Products' list below, it IS relevant. DO NOT say you aren't aware of specific products if the list contains them. Recommend them immediately.\n"
                    "- FORMAT: Give product names BETWEEN BRACKETS: '[PRODUCT_NAME]'.\n"
                    "- SINGLE SOURCE: ONLY recommend products from the 'Products' list below.\n"
                    "- FOLLOW UPS: If asked which one you recommend, you MUST boldly advise the highest scored product. Never refuse to provide guidance.\n"
@@ -1729,9 +1730,9 @@ else:
                         
                         # Multilingual intent detection with Regex (Word Boundaries)
                         search_keywords = {
-                            "en": ["find", "product", "recommend", "need", "pain", "symptom", "problem", "medicine", "pregnant", "tired", "cream", "gel", "looking", "show", "what", "any", "children", "fatigue", "concentration", "focus", "memory", "stress", "sleep"],
-                            "fr": ["cherche", "produit", "recommande", "besoin", "douleur", "symptôme", "problème", "médicament", "enceinte", "fatigue", "crème", "gel", "chercher", "trouvez", "avoir", "quoi", "enfants", "surmenage", "concentration", "examen", "mémoire", "stress", "sommeil"],
-                            "ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض", "دواء", "حامل", "تعب", "كريم", "جل", "أريد", "اطلب", "ماذا", "للأطفال", "للحامل", "تركيز", "ارهاق", "نوم", "ضغط"]
+                            "en": ["find", "product", "recommend", "need", "pain", "symptom", "problem", "medicine", "pregnant", "tired", "cream", "gel", "looking", "show", "what", "any", "children", "fatigue", "concentration", "focus", "memory", "stress", "sleep", "heavy", "legs", "pregnancy", "woman"],
+                            "fr": ["cherche", "produit", "recommande", "besoin", "douleur", "symptôme", "problème", "médicament", "enceinte", "fatigue", "crème", "gel", "chercher", "trouvez", "avoir", "quoi", "enfants", "surmenage", "concentration", "examen", "mémoire", "stress", "sommeil", "jambes", "grossesse", "femme"],
+                            "ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض", "دواء", "حامل", "تعب", "كريم", "جل", "أريد", "اطلب", "ماذا", "للأطفال", "للحامل", "تركيز", "ارهاق", "نوم", "ضغط", "ثقل", "أرجل", "حمل", "امرأة"]
                         }
                         # Followup keywords (for questions about already-recommended products)
                         followup_keywords = {
@@ -1780,13 +1781,9 @@ else:
                         # Generate response and products
                         if is_new_search and not is_followup:
                             # New search - recommend products (VITAL-only in voice mode)
-                            # TO MATCH TEXT SEARCH: Extract just the medical symptoms using regex cleaning
-                            cleaned_transcribed = ava.clean_medical_query(transcribed, user_lang)
-                            if not cleaned_transcribed:
-                                cleaned_transcribed = transcribed
-                                
-                            # MULTI-LANGUAGE FIX: Translate query to French if needed (database is French-only)
-                            french_transcribed = ava.translate_query_to_french(cleaned_transcribed, user_lang)
+                            # HARMONIZED WITH TEXT SEARCH: Use raw transcribed text for better context 
+                            # We no longer manually clean the query as the backend Smart Detector handles natural language better.
+                            french_transcribed = ava.translate_query_to_french(transcribed, user_lang)
                             print(f"[DEBUG] Voice search - translated to French: '{french_transcribed}'")
                             
                             # 2. EXTRACT PARAMETERS FROM AUDIO (New Feature)

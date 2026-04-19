@@ -698,6 +698,12 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
                 target_text = ' '.join(str(t).lower() for t in target)
                 target_emb = self.model.encode([target_text])[0]
                 target_score = float(cosine_similarity([query_embedding], [target_emb])[0][0])
+                
+                # HARD BOOST: Explicit population match (Matching user's request for "normal code" accuracy)
+                detected_pop = clinical_concepts.get('population', 'general')
+                if detected_pop != 'general' and detected_pop.lower() in target_text:
+                    target_score = 1.0  # Force maximum target match if keyword present
+                
                 target_score = max(0, min(1, target_score))
             except Exception:
                 target_score = 0.0
