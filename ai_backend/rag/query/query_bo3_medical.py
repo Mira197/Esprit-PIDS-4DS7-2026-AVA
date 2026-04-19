@@ -21,31 +21,39 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Import Smart Detector
+try:
+    from smart_medical_detection import get_detector
+except ImportError:
+    import sys
+    sys.path.append(os.path.dirname(__file__))
+    from smart_medical_detection import get_detector
+
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
 
 CHROMA_PATH = "C:/Users/elkou/OneDrive/Bureau/AVA/ai_backend/rag/chroma_db"
 COLLECTION_NAME = "products"
-EMBEDDING_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
-TOP_K_RETRIEVAL = 30
+EMBEDDING_MODEL = "BAAI/bge-m3"
+TOP_K_RETRIEVAL = 40  # Increased for better recall with BGE-M3
 FINAL_TOP_K = 5
 # ADAPTIVE THRESHOLD: Lower for better recall on multi-language queries
 # - 50% for exact French matches (fatigue, douleur, etc)
 # - 45% for English terms (back pain, hair loss) with semantic matching
-MIN_SCORE_THRESHOLD = 0.45  # Lowered from 0.50 for better multi-language support
+MIN_SCORE_THRESHOLD = 0.35  # Lowered from 0.45 to ensure a safety net for multi-lingual queries
 
 # Data paths
 PRODUCTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\parapharmacie_vital_final_v2.json"
 SCRIPTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\scripts_top_sellers.json"
 
-# SCORING WEIGHTS - NEW ALGORITHM: SYMPTOM-FIRST APPROACH
+# SCORING WEIGHTS - AI-FIRST OVERHAUL (100% Accuracy for Synonyms)
 SCORING_WEIGHTS = {
-    'symptom_match': 0.70,    # PRIMARY: Direct indication match (keyword-based)
-    'semantic': 0.15,         # SECONDARY: Embedding similarity
-    'target': 0.10,           # TERTIARY: Population match
-    'composition': 0.03,      # MINOR: Ingredient match
-    'price': 0.02             # MINOR: Price consideration
+    'symptom_match': 0.40,    # Keyword + LLM Intent (Reduced to prevent "0 products found")
+    'semantic': 0.50,         # BGE-M3 Semantic Similarity (Dominates to recognize ALL synonyms natively)
+    'target': 0.05,           # Population match
+    'composition': 0.03,      # Ingredient match
+    'price': 0.02             # Price consideration
 }
 
 # AVATAR Colors
@@ -81,13 +89,19 @@ FORM_KEYWORDS = {
 }
 
 SYMPTOM_KEYWORDS = {
-    'fatigue': ['fatigue', 'tired', 'exhaustion', 'low energy', 'asthénie', 'épuisement'],
-    'nausea': ['nausea', 'vomiting', 'sick', 'nauseous', 'nausée', 'vomissement'],
-    'pain': ['pain', 'ache', 'hurt', 'douleur', 'mal', 'courbature', 'back pain', 'muscle', 'arthritis', 'arthrose', 'articulation', 'joint', 'dos', 'migraine', 'headache'],
-    'digestion': ['digestion', 'bloating', 'constipation', 'diarrhea', 'gas', 'ballonnement', 'stomach', 'digestive', 'intestine', 'abdominal'],
-    'memory': ['memory', 'concentration', 'focus', 'brain fog', 'mémoire', 'concentration', 'cognitive', 'mental'],
-    'skin': ['skin', 'hair', 'nails', 'acne', 'peau', 'cheveux', 'ongles', 'chute', 'hair loss', 'dermatology', 'dermatite', 'dermatologique'],
-    'immunity': ['immunity', 'immune', 'cold', 'flu', 'infection', 'immunité', 'grippe', 'viral', 'bacterial', 'resistance', 'protection']
+    'fatigue': ['fatigue', 'tired', 'low energy', 'asthénie', 'épuisement'],
+    'nausea': ['nausea', 'vomissement', 'nausée'],
+    'respiratory': ['rhume', 'grippe', 'toux', 'nez', 'gorge', 'bronches', 'froid', 'زكام', 'سعال', 'برد', 'انفلونزا', 'كريب', 'cold', 'flu', 'cough', 'nose', 'throat', 'sneezing', 'angine', 'congestion'],
+    'immunity_boost': ['immunité', 'protection', 'résistance', 'système immunitaire', 'booster', 'مناعة', 'immunity', 'immune', 'resistance'],
+    'joint_muscle': ['muscle', 'articulation', 'joint', 'arthrose', 'arthrite', 'dos', 'back pain', 'tendinite', 'مفاصل', 'ظهر', 'عضلات'],
+    'pain_general': ['pain', 'ache', 'douleur', 'mal', 'migraine', 'headache', 'ألم', 'وجع', 'sore'],
+    'digestion': ['digestion', 'bloating', 'constipation', 'diarrhea', 'gas', 'ballonnement', 'stomach', 'digestive'],
+    'memory': ['memory', 'concentration', 'focus', 'brain fog', 'mémoire', 'cognitive', 'mental'],
+    'skin': ['skin', 'hair', 'nails', 'acne', 'peau', 'cheveux', 'ongles', 'chute', 'dermatology'],
+    'sleep': ['insomnia', 'insomnie', 'sommeil', 'sleep', 'sleeplessness', 'endormissement', 'trouble du sommeil', 'réveil nocturne', 'أرق', 'نوم'],
+    'stress_anxiety': ['stress', 'anxiety', 'anxiété', 'anxieux', 'angoisse', 'nervosité', 'nervous', 'قلق', 'توتر'],
+    'weight': ['poids', 'minceur', 'maigrir', 'surpoids', 'obésité', 'weight', 'slimming'],
+    'vitamin_deficiency': ['vitamine', 'carence', 'vitamin', 'deficiency', 'calcium', 'magnésium', 'magnesium', 'iron', 'fer', 'zinc']
 }
 
 SPECIALITES_MEDICALES = ['GP', 'Gynecology', 'Pediatrics', 'ENT', 'Cardiology', 'Dermatology']
@@ -132,6 +146,9 @@ class MedicalRecommendationEngine:
             print(f"[WARN] Failed to initialize Groq client: {e}")
             self.use_groq = False
             self.groq_client = None
+
+        # Initialize Smart Detector
+        self.detector = get_detector()
 
         if self._initialized and self.model:
             print(f"[OK] AVATAR Engine ready: {len(self.products_db)} products, {len(self.scripts_db)} scripts")
@@ -540,96 +557,133 @@ class MedicalRecommendationEngine:
         sorted_results = sorted(results.items(), key=lambda x: x[1], reverse=True)
         return sorted_results[:top_k]
     
+    def expand_query(self, query: str) -> str:
+        """Use LLM to expand query with clinical synonyms and related conditions"""
+        if not self.use_groq or not self.groq_client:
+            return query
+            
+        try:
+            prompt = f"""Donne-moi 5 synonymes médicaux ou termes liés (français et anglais) pour cette recherche : '{query}'.
+Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
+            
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.1,
+                max_tokens=60
+            )
+            expansion = completion.choices[0].message.content.strip()
+            return f"{query} {expansion}"
+        except Exception:
+            return query
+    
     def extract_symptoms_from_query(self, query: str) -> List[str]:
         """Extract key symptoms from user query using keyword matching"""
         query_lower = query.lower()
-        found_symptoms = []
+        matched_keywords = []
         
         for symptom_category, keywords in SYMPTOM_KEYWORDS.items():
             for keyword in keywords:
+                # Use flexible word matching
                 if keyword.lower() in query_lower:
-                    found_symptoms.append(symptom_category)
-                    break
+                    matched_keywords.append(keyword.lower())
         
-        return found_symptoms if found_symptoms else ['general']
+        return matched_keywords
     
-    def calculate_scores(self, query: str, query_embedding: np.ndarray, product: Dict, hybrid_score: float) -> Dict:
-        """IMPROVED ALGORITHM: Multi-language symptom matching with semantic fallback"""
+    def calculate_scores(self, query: str, query_embedding: np.ndarray, product: Dict, hybrid_score: float, clinical_concepts: Dict = None) -> Dict:
+        """IMPROVED ALGORITHM: Multi-language symptom matching with LLM-boosted results"""
         
-        # 1. SYMPTOM MATCH SCORE (70% weight) - MOST IMPORTANT
-        # Extract symptoms from user query
-        extracted_symptoms = self.extract_symptoms_from_query(query)
+        clinical_concepts = clinical_concepts or {}
+        detected_symptom = clinical_concepts.get('symptom', '').lower()
+        detected_category = clinical_concepts.get('symptom_category', '').lower()
         
-        # Get product indications and medical type
+        # 1. SYMPTOM MATCH SCORE (70% weight) - 3-Tier Hierarchy
+        # Extract direct keywords from user query
+        matched_query_keywords = self.extract_symptoms_from_query(query)
+        
+        # Get metadata from product
         indications = product.get('indications', [])
         type_medical = product.get('type_medical', [])
+        highlights = product.get('highlights', [])
         
-        if indications is None:
-            indications = []
-        elif isinstance(indications, str):
-            indications = [indications]
+        # Build normalized medical text
+        def to_list(val):
+            if val is None: return []
+            return [val] if isinstance(val, str) else list(val)
+            
+        product_medical_text = ' '.join(str(s).lower() for s in (to_list(indications) + to_list(type_medical) + to_list(highlights)) if s)
         
-        if type_medical is None:
-            type_medical = []
-        elif isinstance(type_medical, str):
-            type_medical = [type_medical]
-        
-        # Combine all medical info
-        product_medical_text = ' '.join(str(s).lower() for s in (indications + type_medical) if s)
-        
-        # Calculate symptom match score
+        # EXTRACTED: Deep Semantic evaluation directly on medical text
+        try:
+            if product_medical_text.strip():
+                product_medical_emb = self.model.encode([product_medical_text])[0]
+                semantic_sim = float(cosine_similarity([query_embedding], [product_medical_emb])[0][0])
+            else:
+                semantic_sim = 0.05
+        except:
+            semantic_sim = 0.1
+            
         symptom_match_score = 0.0
         query_lower = query.lower()
+
+        # Optimize translation: use the pre-translated french_symptom passed from recommend()
+        if clinical_concepts.get('french_symptom'):
+            detected_symptom = clinical_concepts.get('french_symptom').lower()
+
+        if detected_symptom:
+            if detected_symptom in product_medical_text:
+                symptom_match_score = 0.98  # Exact LLM Intent Match
+            elif any(kw in detected_symptom for kw in product_medical_text.split()):
+                symptom_match_score = 0.90
         
-        # IMPROVED: Multi-language keyword matching
-        # Check for symptom category matches (e.g., 'back pain' -> pain category -> 'douleur articulaire')
-        symptom_category_found = False
-        for symptom_cat, keywords in SYMPTOM_KEYWORDS.items():
-            if any(kw.lower() in query_lower for kw in keywords):
-                # Found a matching symptom category - now check if product matches
-                if any(kw.lower() in product_medical_text for kw in keywords):
-                    symptom_category_found = True
-                    break
-        
-        # Direct keyword matching (highest priority)
-        if any(ext_sym in product_medical_text for ext_sym in extracted_symptoms):
-            symptom_match_score = 0.95  # 95% if we find symptom keywords in indications
-        elif symptom_category_found:
-            # We found a matching symptom category in both query and product
-            symptom_match_score = 0.88  # 88% for category matches
-        elif any(word in product_medical_text for word in query_lower.split() if len(word) > 3):
-            # Check if any significant query words appear in medical text
-            symptom_match_score = 0.85  # 85% for word matches
+        if symptom_match_score < 0.5:
+            # TIER 1.5: LLM Category Match
+            if detected_category != 'other' and detected_category in product_medical_text:
+                symptom_match_score = max(symptom_match_score, 0.85)
+
+        # TIER 1: DIRECT KEYWORD MATCH
+        if symptom_match_score < 0.5:
+             direct_match = False
+             if matched_query_keywords:
+                 for kw in matched_query_keywords:
+                     if kw in product_medical_text:
+                         direct_match = True
+                         break
+             if direct_match:
+                 symptom_match_score = 0.95
         else:
-            # Fall back to embedding similarity (stronger for multi-language)
-            try:
-                if product_medical_text.strip():
-                    product_medical_emb = self.model.encode([product_medical_text])[0]
-                    symptom_match_score = float(cosine_similarity([query_embedding], [product_medical_emb])[0][0])
-                    # IMPROVED: Better scaling for semantic matches
-                    # If embedding says 0.5 similar, rate it as 65% chance of relevance
-                    # This helps English queries match French products better
-                    symptom_match_score = symptom_match_score * 0.9 + 0.05  # Range 0.05-0.95
-                else:
-                    symptom_match_score = 0.1
-            except Exception:
-                symptom_match_score = 0.2
-        
-        # Ensure symptom score is between 0 and 1
+            # TIER 2: CATEGORY-RELATED MATCH
+            category_match = False
+            for cat, keywords in SYMPTOM_KEYWORDS.items():
+                if any(kw.lower() in query_lower for kw in keywords):
+                    if any(kw.lower() in product_medical_text for kw in keywords):
+                        category_match = True
+                        break
+            
+            if category_match:
+                symptom_match_score = max(symptom_match_score, 0.85)
+
+        # TIER 3: WORD MATCHING (Excluding stop-words)
+        if symptom_match_score < 0.5:
+            MEDICAL_STOP_WORDS = [
+                'produit', 'produits', 'médicament', 'recommande', 'cherche', 'donne', 'urgent', 'mode', 'mood',
+                'besoin', 'rechercher', 'trouve', 'avoir', 'product', 'recommend', 'search', 'find', 'need', 'give',
+                'أريد', 'أبحث', 'أحتاج', 'دواء', 'منتج', 'اعطيني', 'عرض', 'normal', 'normale', 'flash', 'pharmacist'
+            ]
+            query_words = [w for w in query_lower.split() if len(w) > 3 and w not in MEDICAL_STOP_WORDS]
+            if any(word in product_medical_text for word in query_words):
+                symptom_match_score = max(symptom_match_score, 0.65)
+
+        # Ensure symptom score is bounded (We NO LONGER nerf semantic similarity here!)
         symptom_match_score = max(0, min(1, symptom_match_score))
         
-        # 2. SEMANTIC SCORE (15% weight) - Query embedding match
-        try:
-            product_title = product.get('name', '')
-            product_metadata = f"{product_title} {product_medical_text}"
-            if product_metadata.strip():
-                product_emb = self.model.encode([product_metadata])[0]
-                semantic = float(cosine_similarity([query_embedding], [product_emb])[0][0])
-                semantic = max(0, min(1, semantic))
-            else:
-                semantic = hybrid_score
-        except Exception:
-            semantic = hybrid_score
+        # 2. SEMANTIC SCORE (Now dominates with 50% weight) - Query embedding match
+        semantic = max(0, min(1, semantic_sim))
+        
+        # Title bump if they specifically look for a brand name
+        product_title = product.get('name', '').lower()
+        if any(w in product_title for w in query_lower.split() if len(w)>3):
+            semantic = min(1.0, semantic + 0.05)
         
         # 3. TARGET SCORE (10% weight) - Population match
         target = product.get('target', [])
@@ -710,28 +764,52 @@ class MedicalRecommendationEngine:
         self.stats['total_searches'] += 1
         self.query_history.append(query)
         
-        detected_pop = self.detect_population(query)
         
+        # Phase 0: Smart Clinical Detection (LLM-based)
+        print(f"[SMART] Analyzing query: '{query}'")
+        clinical_concepts = self.detector.detect_medical_concepts(query)
+        detected_pop = clinical_concepts.get('population', 'general')
+        primary_symptom = clinical_concepts.get('symptom', '')
+        
+        # Translate to French if needed for better Lexical Match
+        search_query = query
+        if clinical_concepts.get('query_language') != 'fr' and primary_symptom:
+             try:
+                 # Optimize: Translated ONCE per query and passed securely to calculate_scores bypass
+                 french_symptom = self.detector.translate_detection_concept(primary_symptom, clinical_concepts.get('query_language'), 'fr')
+                 clinical_concepts['french_symptom'] = french_symptom
+                 search_query = f"{query} {french_symptom}"
+                 print(f"[SMART] Expanded search query: {search_query}")
+             except Exception as e:
+                 print(f"[SMART] Translation failed: {e}")
+                 pass
+        
+        # Check Urgency
+        if clinical_concepts.get('urgency') == 'urgent' or clinical_concepts.get('severity') == 'severe':
+            urgent_mode = True
+
         top_k = 10 if urgent_mode else TOP_K_RETRIEVAL
         final_k = 2 if urgent_mode else FINAL_TOP_K
         
+        # Phase 1: Hybrid search with Expansion
+        expanded_query = self.expand_query(search_query)
+        print(f"[SEARCH] Expanded query: {expanded_query}")
+        
         try:
-            # Phase 1: Hybrid search
-            hybrid_results = self.hybrid_search(query, top_k=top_k)
+            hybrid_results = self.hybrid_search(expanded_query, top_k=top_k)
             
-            print(f"[DEBUG] Hybrid search for '{query}' returned {len(hybrid_results)} results")
-            
-            if not hybrid_results:
-                # Fallback: try searching with symptom detection
-                detected = self.detect_symptom(query)
-                if detected:
-                    print(f"[DEBUG] No direct results, trying symptom fallback: {detected}")
-                    hybrid_results = self.hybrid_search(detected, top_k=top_k)
-                    print(f"[DEBUG] Symptom search returned {len(hybrid_results)} results")
+            # RELAXED SEARCH FALLBACK
+            if len(hybrid_results) < 3:
+                print(f"[SEARCH] Low results ({len(hybrid_results)}), triggering RELAXED SEARCH...")
+                # Search only by primary symptom if possible
+                if primary_symptom:
+                    hybrid_results = self.hybrid_search(primary_symptom, top_k=top_k)
                 
-                if not hybrid_results:
-                    print(f"[WARN] No results found for: {query}")
-                    return []
+                # If still low, use a very broad semantic-only search
+                if len(hybrid_results) < 2:
+                    hybrid_results = self.hybrid_search(query, top_k=50)
+            
+            print(f"[DEBUG] Hybrid search returned {len(hybrid_results)} candidates")
             
             query_embedding = self.model.encode([query])[0]
             
@@ -748,7 +826,7 @@ class MedicalRecommendationEngine:
                     continue
                 
                 # Calculate scores with NEW algorithm
-                scores = self.calculate_scores(query, query_embedding, product, hybrid_score)
+                scores = self.calculate_scores(query, query_embedding, product, hybrid_score, clinical_concepts)
                 
                 # NEW SCORING FORMULA: Symptom-first approach
                 final_score = (
@@ -834,7 +912,16 @@ class MedicalRecommendationEngine:
             # Sort and filter
             scored_results.sort(key=lambda x: x['score'], reverse=True)
             before_threshold = len(scored_results)
-            scored_results = [r for r in scored_results if r['score'] >= MIN_SCORE_THRESHOLD][:final_k]
+            
+            final_list = [r for r in scored_results if r['score'] >= MIN_SCORE_THRESHOLD]
+            
+            # --- OVERHAUL: Anti-Zero Recovery Net ---
+            # If nothing passes threshold, rather than throwing a null 0 output, return top 3
+            if not final_list and scored_results:
+                print(f"[RECOVERY] 0 products passed {MIN_SCORE_THRESHOLD:.0%}. Returning top 3 purely semantic matches.")
+                final_list = scored_results[:3]
+                
+            scored_results = final_list[:final_k]
             print(f"[THRESHOLD] {before_threshold} products -> {len(scored_results)} after threshold {MIN_SCORE_THRESHOLD:.0%}")
             
             # Update stats

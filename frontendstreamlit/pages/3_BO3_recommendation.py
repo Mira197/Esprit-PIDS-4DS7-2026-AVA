@@ -30,7 +30,7 @@ from io import BytesIO
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '..', '..', '.env'))
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'ai_backend', 'rag', 'query'))
-from query_bo3_medical import get_engine, export_to_csv, export_to_json, AVATAR_COLORS, SPECIALITES_MEDICALES
+from query_bo3_medical import get_engine, export_to_csv, export_to_json, AVATAR_COLORS, SPECIALITES_MEDICALES, SYMPTOM_KEYWORDS
 
 st.set_page_config(
     page_title="AVATAR - Clinical Assistant",
@@ -314,13 +314,35 @@ st.markdown(f"""
         height: 2px;
         background: linear-gradient(90deg, transparent, #E2E8F0, transparent);
     }}
-    
-    /* ===== SIDEBAR ===== */
-    .css-1d391kg {{
-        background: white;
-        border-right: 1px solid #E2E8F0;
+      /* ===== SIDEBAR STYLING - Premium Realistic ===== */
+    [data-testid="stSidebar"] {{
+        background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+        border-right: 1px solid rgba(226, 232, 240, 0.8);
+        box-shadow: 10px 0 30px rgba(0, 0, 0, 0.02);
     }}
     
+    [data-testid="stSidebar"] .stSelectbox [data-baseweb="select"],
+    [data-testid="stSidebar"] .stNumberInput input,
+    [data-testid="stSidebar"] .stTextInput input {{
+        border-radius: 12px;
+        border: 1px solid #E2E8F0;
+        background: white;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+        transition: all 0.2s ease;
+    }}
+    
+    [data-testid="stSidebar Nav"] {{
+        background-color: transparent !important;
+    }}
+
+    .sidebar-section-title {{
+        font-size: 0.75rem;
+        font-weight: 700;
+        color: #94A3B8;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        margin: 1.5rem 0 0.75rem 0.5rem;
+    }}
     /* ===== HEADINGS ===== */
     h1 {{ 
         color: #1E3A8A;
@@ -400,6 +422,7 @@ st.markdown(f"""
         background: #1E3A8A;
     }}
 </style>
+
 """, unsafe_allow_html=True)
 
 @st.cache_resource
@@ -515,6 +538,80 @@ class VoiceAssistant:
         # Default to English
         return "en"
     
+    def clean_medical_query(self, text, lang="en"):
+        """Remove conversation/intent filler words using regex for punctuation safety"""
+        if not text:
+            return ""
+            
+        # Words to remove (multilingual) - Expanded
+        ignore_list = [
+            'i', 'want', 'need', 'give', 'me', 'a', 'product', 'recommendation', 'for', 'mode', 'urgent', 'flash', 'normal', 'doctor', 'pharmacist', 'mood',
+            'je', 'veux', 'un', 'produit', 'recommandation', 'pour', 'le', 'la', 'en', 'mode', 'urgent', 'flash', 'normal', 'normale', 'pharmacien', 'médecin', 'cherche',
+            'أريد', 'أبحث', 'أحتاج', 'دواء', 'منتج', 'أدوية', 'إلى', 'الوضع', 'سريع', 'عادي', 'طبيب', 'صيدلي', 'search', 'find'
+        ]
+        
+        # Create regex pattern: \b(word1|word2|...)\b
+        # re is already imported globally
+        ignore_pattern = '|'.join(map(re.escape, ignore_list))
+        pattern = r'\b(' + ignore_pattern + r')\b'
+        
+        # Strip words
+        cleaned = re.sub(pattern, "", text, flags=re.IGNORECASE)
+        
+        # Clean up double spaces and leading/trailing whitespace
+        cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+        
+        # If we cleaned everything, return original for safety
+        if not cleaned:
+            return text
+            
+        return cleaned
+
+    def extract_parameters_from_speech(self, text, user_lang="en"):
+        """Extract medical and filter parameters from user speech using Groq LLM"""
+        if not self.groq_client or not text:
+            return {}
+            
+        try:
+            # High-speed specialized prompt for parameter extraction
+            extraction_prompt = f"""
+            Extract medical search parameters from the user's text in {user_lang}.
+            Categories and valid values:
+            - budget: a number (max price). Ex: "20" or "price of 20"
+            - form: ["All", "capsule", "syrup", "cream", "gel"]. Ex: "a capsule" -> "capsule"
+            - population: ["All", "Pregnant", "Child", "Senior", "Adult"]. Ex: "for children" -> "Child"
+            - rating: a number or string like "4★", "4.5★" (1 to 5). Ex: "4.5 rating" -> "4.5★"
+            - mode: ["normal", "urgent", "flash"]
+            - role: ["doctor", "pharmacist"]
+            - specialty: Any medical specialty or "All"
+            
+            EXTREMLY IMPORTANT MAPPING RULES:
+            1. If user says 'mood', contextually map it to 'mode' (if flash/urgent/normal) OR 'role' (if doctor/pharmacist).
+            2. If user mentions "urgent", "flash", or "normal", set the 'mode' accordingly.
+            3. If user mentions "doctor" or "pharmacist", set the 'role' accordingly.
+            
+            USER TEXT: "{text}"
+            
+            Return ONLY a valid JSON object with these keys. If a value is not mentioned, use null.
+            Example: {{"budget": 20, "form": "capsule", "mode": "urgent", "role": "pharmacist", "population": null, "rating": "4.5★", "specialty": null}}
+            """
+            
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[{"role": "system", "content": "You are a precise medical parameter extractor. Return ONLY JSON."},
+                          {"role": "user", "content": extraction_prompt}],
+                temperature=0.0,
+                max_tokens=150,
+                response_format={"type": "json_object"}
+            )
+            
+            params = json.loads(completion.choices[0].message.content)
+            print(f"[EXTRACT] Parameters found: {params}")
+            return params
+        except Exception as e:
+            print(f"[ERROR] Parameter extraction failed: {e}")
+            return {}
+
     def translate_query_to_french(self, query, source_lang):
         """Translate query to French if needed (database is French-only)
         
@@ -592,6 +689,14 @@ class VoiceAssistant:
                             max_tokens=100
                         )
                         translated_text = indications_translation.choices[0].message.content.strip()
+                        
+                        # CLEANUP COMMON LLM ARTIFACTS
+                        translated_text = translated_text.strip('"\'').strip()
+                        if translated_text.lower().startswith("translation:"):
+                            translated_text = translated_text[len("translation:"):].strip()
+                        if translated_text.lower().startswith("traduction:"):
+                            translated_text = translated_text[len("traduction:"):].strip()
+                            
                         translated_product['indications'] = [translated_text] if isinstance(product['indications'], list) else translated_text
                     except:
                         pass  # Keep original if translation fails
@@ -780,9 +885,9 @@ class VoiceAssistant:
             })
         
         # Format as complete product list string with bullet points
-        context_text = f"Available products ({len(lines)} items):\n"
-        for item in lines:
-            context_text += f"• {item['name']} : {item['description']}, {item['price']}, Score: {item['score']}\n"
+        context_text = f"Available products ({len(lines)} items) - RANKED BY MEDICAL ACCURACY (Highest Score First):\n"
+        for i, item in enumerate(lines):
+            context_text += f"{i+1}. {item['name']} (Score: {item['score']}): {item['description']}, {item['price']}\n"
         
         return context_text
     
@@ -815,36 +920,39 @@ class VoiceAssistant:
         
         # Adapt prompt by MODE and ROLE - minimal but smart
         mode_instruction = {
-            "flash": "RESPOND WITH EXCLUSIVELY 1 PRODUCT FROM THE PROVIDED 'Products' LIST. Be ultra-brief. IF NO RELEVANT PRODUCT IS IN THE LIST, JUST SAY YOU CANNOT HELP.",
-            "urgent": "RESPOND WITH UP TO 2 PRODUCTS FROM THE PROVIDED 'Products' LIST. Format: '1) [PRODUCT_NAME] (indication) | 2) [PRODUCT_NAME] (indication)'. IF NO RELEVANT PRODUCT IS IN THE LIST, JUST SAY YOU CANNOT HELP.",
-            "normal": "Format your response using ONLY the products provided in the 'Products' section below. NEVER APPEND 'Cependant, voici quelques produits...' OR INVENT ANY PRODUCT. STRICT BAN on inventing names like VITALIS, SLEEPY, FOCUS, etc.. IT IS STRICTLY FORBIDDEN to mention external medication (e.g., paracetamol, aspirin, xanax). If there are no strictly matching products in the list below, apologize and STOP. End with preference question ONLY if you provided valid products from the list."
+            "flash": "RESPOND WITH EXCLUSIVELY THE #1 HIGHEST SCORING PRODUCT FROM THE LIST. Be ultra-brief. ONE PRODUCT ONLY.",
+            "urgent": "RESPOND WITH A LIST OF UP TO 2 HIGHEST SCORING PRODUCTS. Format as: '1) [PRODUCT_NAME] (benefit) | 2) [PRODUCT_NAME] (benefit)'.",
+            "normal": "PRESENT A COMPREHENSIVE LIST OF UP TO 5 RELEVANT PRODUCTS. If several products match the symptom, list them all clearly. DO NOT limit yourself to one product if more are available in the 'Products' list below."
         }
         
         role_instruction = {
-            "doctor": "You are speaking to a MEDICAL PROFESSIONAL. Focus on: clinical efficacy, posology, contraindications, target populations, composition chemistry. Use professional medical tone.",
-            "pharmacist": "You are speaking to a PHARMACIST. Focus on: commercial value, availability, pricing, shelf placement, customer benefits, regulatory compliance. Use commercial tone.",
+            "doctor": "You are speaking to a MEDICAL PROFESSIONAL. Focus on: clinical efficacy, posology, contraindications, composition chemistry. Use professional medical tone.",
+            "pharmacist": "You are speaking to a PHARMACIST. Focus on: commercial value, pricing, shelf placement, customer benefits. Use commercial tone.",
             None: "You are speaking to a HEALTH PROFESSIONAL. Balance clinical accuracy with practical information."
         }
         
         lang_rules = {
-            "fr": ("Tu es AVA, experte exclusive des produits VITAL. ", 
+            "fr": ("Tu es AVA, experte exclusive des produits VITAL. Tu NE DOIS JAMAIS refuser de répondre. ", 
                    "⚠️ RÈGLES DE RÉPONSE:\n"
+                   "- PRIORITÉ: Tu DOIS privilégier les produits avec les SCORES les plus élevés.\n"
                    "- FORMAT: Pour chaque produit, donne le nom ENTRE CROCHETS: '[NOM_DU_PRODUIT]'.\n"
-                   "- SOURCE UNIQUE: Ne recommande QUE les produits listés dans 'Products' ci-dessous. Interdiction d'inventer des noms ou de citer d'autres médicaments (Paracétamol, Xanax, etc.).\n"
-                   "- PERTINENCE: Si un produit de la liste correspond, même partiellement, à la demande, présente-le avec enthousiasme.\n"
-                   "- ÉCHEC: Si AUCUN produit de la liste n'est pertinent, excuse-toi poliment sans rien inventer."),
-            "ar": ("أنتِ AVA، خبيرة توصيات VITAL الحصرية. ",
+                   "- SOURCE UNIQUE: Ne recommande QUE les produits listés dans 'Products' ci-dessous.\n"
+                   "- QUESTIONS DE SUIVI: Si on te demande de choisir, recommande SANS HÉSITER le produit avec le score le plus élevé.\n"
+                   "- LISTE: En mode normal, donne une liste de 5 produits si possible."),
+            "ar": ("أنتِ AVA، خبيرة توصيات VITAL الحصرية. يمنع منعاً باتاً رفض الإجابة. ",
                    "⚠️ قواعد الرد:\n"
+                   "- الأولوية: يجب عليكِ إعطاء الأولوية للمنتجات ذات النقاط (Scores) الأعلى.\n"
                    "- الصيغة: ضع اسم المنتج بين قوسين: '[اسم_المنتج]'.\n"
-                   "- مصدر وحيد: التوصية فقط بالمنتجات الموجودة في قسم 'Products'. يُمنع اختراع أسماء أو ذكر أدوية خارجية.\n"
-                   "- الملاءمة: إذا كان أي منتج في القائمة يناسب الطلب، فقومي بترشيحه.\n"
-                   "- الفشل: إذا لم يوجد شيء مناسب، اعتذري بلباقة."),
-            "en": ("You are AVA, exclusive expert in VITAL recommendations. ",
+                   "- مصدر وحيد: التوصية فقط بالمنتجات الموجودة في قسم 'Products'.\n"
+                   "- أسئلة المتابعة: إذا طُلب منك الاختيار، يجب أن توصي فوراً بالمنتج صاحب التقييم الأعلى دون تردد.\n"
+                   "- القائمة: في الوضع العادي، قدمي قائمة تصل إلى 5 منتجات."),
+            "en": ("You are AVA, exclusive expert in VITAL recommendations. You MUST NEVER refuse to answer. ",
                    "⚠️ RESPONSE RULES:\n"
+                   "- PRIORITY: You MUST prioritize products with HIGHER SCORES.\n"
                    "- FORMAT: Give product names BETWEEN BRACKETS: '[PRODUCT_NAME]'.\n"
-                   "- SINGLE SOURCE: ONLY recommend products from the 'Products' list below. Do not invent names or mention outside medicines.\n"
-                   "- RELEVANCE: If any product in the list aligns with the request, present it clearly.\n"
-                   "- FAILURE: Only apologize if the list is truly empty or completely irrelevant.")
+                   "- SINGLE SOURCE: ONLY recommend products from the 'Products' list below.\n"
+                   "- FOLLOW UPS: If asked which one you recommend, you MUST boldly advise the highest scored product. Never refuse to provide guidance.\n"
+                   "- LIST: In normal mode, provide a list of up to 5 products.")
         }
         
         intro, rules = lang_rules.get(lang, lang_rules["en"])
@@ -925,16 +1033,20 @@ class VoiceAssistant:
                 print(f"[BLOCK] LLM used brackets while results were EMPTY")
                 return self._fallback_response(user_message, results, lang, mode)
             
-            # VALIDATION 2: Language purity check - STRICT enforcement
+            # VALIDATION 2: Language check - RELAXED (product names are French regardless of user language)
+            # Only block if the response is almost entirely the wrong language (>40% foreign chars)
             response_lang = self.detect_language(response)
-            if response_lang != lang:
-                # LLM mixed languages - use fallback to ensure purity
-                print(f"[WARN] LLM language violation: Expected {lang}, got {response_lang}")
+            # Count non-product words to determine actual language of prose
+            prose_words = [w for w in response.split() if not any(c.isupper() for c in w[1:])]
+            prose_text = ' '.join(prose_words)
+            prose_lang = self.detect_language(prose_text) if prose_text else lang
+            if prose_lang not in [lang, force_lang or lang, 'en']:
+                print(f"[WARN] LLM language violation in prose: Expected {lang}, got {prose_lang}")
                 return self._fallback_response(user_message, results, lang, mode)
             
-            # VALIDATION 3: Additional strict language check for forced language
-            if force_lang and response_lang != force_lang:
-                print(f"[ERROR] LLM violated forced language constraint: {force_lang} → {response_lang}")
+            # VALIDATION 3: Forced language check only on Arabic (distinct script)
+            if force_lang == 'ar' and response_lang != 'ar':
+                print(f"[ERROR] LLM violated forced Arabic constraint")
                 return self._fallback_response(user_message, results, force_lang, mode)
             
             print(f"[OK] LLM response approved (lang check passed)")
@@ -953,6 +1065,25 @@ class VoiceAssistant:
             else:
                 return "Sorry, I couldn't find any products. Please clarify your question.", lang
         
+        def _clean_indication(raw):
+            """Strip label artifacts like 'Fatigue: Exhaustion', 'Translation: X', 'Stress: Stress'"""
+            if not raw:
+                return ''
+            # Remove 'Word: Word' pattern where it's a label (keep only the second part)
+            cleaned = re.sub(r'^[A-Za-zÀ-ÿ]+:\s*', '', str(raw).strip())
+            # Remove 'Translation:' prefix
+            cleaned = re.sub(r'^(?:translation|traduction|ترجمة):\s*', '', cleaned, flags=re.I)
+            return cleaned.strip()
+
+        def _format_desc(indications, fallback):
+            """Format indications cleanly, stripping artifacts"""
+            if not indications:
+                return fallback
+            if isinstance(indications, list):
+                parts = [_clean_indication(i) for i in indications[:2] if i]
+                return ', '.join(p for p in parts if p) or fallback
+            return _clean_indication(str(indications)) or fallback
+
         # Format products consistently with bullet points: • Name : Description, Price, Score
         if lang == "fr":
             intro = "Voici quelques options :\n"
@@ -960,14 +1091,10 @@ class VoiceAssistant:
             product_lines = []
             for r in results[:5]:
                 name = r.get('name', 'Produit')
-                desc = r.get('indications', ['usage général'])
-                if isinstance(desc, list):
-                    desc = ', '.join(desc[:1]) if desc else 'usage général'
+                desc = _format_desc(r.get('indications'), 'usage général')
                 price = r.get('price', 'N/A')
-                score = r.get('score', '0/10')
-                if isinstance(score, str) and '/' not in str(score):
-                    score = f"{score}/10"
-                product_lines.append(f"• {name} : {desc}, {price}, Score : {score}")
+                score = r.get('score', 0)
+                product_lines.append(f"• {name} : {desc}, {price}, Score: {score}")
             return intro + "\n".join(product_lines) + "\n" + question, lang
         
         elif lang == "ar":
@@ -976,14 +1103,10 @@ class VoiceAssistant:
             product_lines = []
             for r in results[:5]:
                 name = r.get('name', 'منتج')
-                desc = r.get('indications', ['عام'])
-                if isinstance(desc, list):
-                    desc = ', '.join(desc[:1]) if desc else 'عام'
+                desc = _format_desc(r.get('indications'), 'عام')
                 price = r.get('price', 'N/A')
-                score = r.get('score', '0/10')
-                if isinstance(score, str) and '/' not in str(score):
-                    score = f"{score}/10"
-                product_lines.append(f"• {name} : {desc}, {price}, التقييم : {score}")
+                score = r.get('score', 0)
+                product_lines.append(f"• {name} : {desc}, {price}, التقييم: {score}")
             return intro + "\n".join(product_lines) + "\n" + question, lang
         
         else:  # English
@@ -992,13 +1115,9 @@ class VoiceAssistant:
             product_lines = []
             for r in results[:5]:
                 name = r.get('name', 'Product')
-                desc = r.get('indications', ['general use'])
-                if isinstance(desc, list):
-                    desc = ', '.join(desc[:1]) if desc else 'general use'
+                desc = _format_desc(r.get('indications'), 'general use')
                 price = r.get('price', 'N/A')
-                score = r.get('score', '0/10')
-                if isinstance(score, str) and '/' not in str(score):
-                    score = f"{score}/10"
+                score = r.get('score', 0)
                 product_lines.append(f"• {name} : {desc}, {price}, Score: {score}")
             return intro + "\n".join(product_lines) + "\n" + question, lang
     
@@ -1040,8 +1159,7 @@ class VoiceAssistant:
             return f"{first_product['name']}: {explanation}", lang
         
         # Default: call LLM
-        return self.generate_
-        _response(user_message, [], current_results, "normal")
+        return self.generate_llm_response(user_message, [], results=current_results, mode="normal")
 
 
 ava = VoiceAssistant()
@@ -1286,37 +1404,49 @@ st.markdown(f"""
 # ============================================================================
 
 with st.sidebar:
-    # ROLE & SPECIALTY
-    role = st.radio("👤 Your Role", ["👨‍⚕️ Doctor", "💊 Pharmacist"], index=1)
-    role_key = "doctor" if "Doctor" in role else "pharmacist"
-    st.session_state.preferences['role'] = role
-    
-    if "Doctor" in role:
-        specialty = st.selectbox("🎯 Specialty", ["All"] + SPECIALITES_MEDICALES)
-        st.session_state.preferences['specialty'] = specialty
-    else:
-        specialty = "All"
-    
-    st.divider()
-    
-    # SEARCH FILTERS - Compact
-    col1, col2 = st.columns(2)
-    with col1:
-        budget = st.number_input("💰 Budget (TND)", 0, 500, st.session_state.preferences['budget'], 10)
-        st.session_state.preferences['budget'] = budget
-    with col2:
-        form_filter = st.selectbox("📦 Form", ["All", "capsule", "syrup", "cream", "gel"])
-    
-    population_filter = st.selectbox("👥 Target", ["All", "Pregnant", "Child", "Senior", "Adult"])
-    min_rating = st.select_slider("⭐ Rating", ["All", "4★", "4.5★", "5★"], "All")
-    
-    st.divider()
-    
-    # VOICE MODE
-    input_mode_choice = st.selectbox("🔄 Input Mode", ["📝 Text Search", "🎤 Voice Assistant"])
+    # INPUT MODE SELECTION - Premium minimal UI
+    st.markdown('<p class="sidebar-section-title">Navigation</p>', unsafe_allow_html=True)
+    input_mode_choice = st.selectbox("🔄 Input Mode", ["📝 Text Search", "🎤 Voice Assistant"], label_visibility="collapsed")
     st.session_state.input_mode = "voice" if "🎤" in input_mode_choice else "text"
     
-    st.session_state.voice_mode = st.selectbox("📢 Voice Mode", ["normal", "urgent", "flash"], 0 if st.session_state.get('voice_mode') == "normal" else 1 if st.session_state.get('voice_mode') == "urgent" else 2)
+    if st.session_state.input_mode == "voice":
+        st.markdown('<p class="sidebar-section-title">Voice Configuration</p>', unsafe_allow_html=True)
+        st.session_state.voice_mode = st.selectbox("📢 Voice Mode", ["normal", "urgent", "flash"], 0 if st.session_state.get('voice_mode') == "normal" else 1 if st.session_state.get('voice_mode') == "urgent" else 2)
+    
+    # SEARCH FILTERS - Conditionally visible
+    if st.session_state.input_mode == "text":
+        st.markdown('<p class="sidebar-section-title">User Preferences</p>', unsafe_allow_html=True)
+        role = st.radio("👤 Your Role", ["👨‍⚕️ Doctor", "💊 Pharmacist"], index=1)
+        role_key = "doctor" if "Doctor" in role else "pharmacist"
+        st.session_state.preferences['role'] = role
+        
+        if "Doctor" in role:
+            specialty = st.selectbox("🎯 Specialty", ["All"] + SPECIALITES_MEDICALES)
+            st.session_state.preferences['specialty'] = specialty
+        else:
+            specialty = "All"
+            
+        st.markdown('<p class="sidebar-section-title">Filters</p>', unsafe_allow_html=True)
+        col1, col2 = st.columns(2)
+        with col1:
+            # FIX: Ensure all parameters are float for consistency
+            current_budget = float(st.session_state.preferences['budget'])
+            budget = st.number_input("💰 Budget (TND)", min_value=0.0, max_value=500.0, value=current_budget, step=10.0)
+            st.session_state.preferences['budget'] = budget
+        with col2:
+            form_filter = st.selectbox("📦 Form", ["All", "capsule", "syrup", "cream", "gel"])
+        
+        population_filter = st.selectbox("👥 Target", ["All", "Pregnant", "Child", "Senior", "Adult"])
+        min_rating = st.select_slider("⭐ Rating", ["All", "4★", "4.5★", "5★"], "All")
+    else:
+        # VOICE MODE: Auto-detected parameters from audio
+        role_pref = st.session_state.preferences.get('role', "💊 Pharmacist")
+        role_key = "doctor" if "Doctor" in str(role_pref) else "pharmacist"
+        specialty = st.session_state.preferences.get('specialty', "All")
+        budget = float(st.session_state.preferences.get('budget', 100.0))
+        form_filter = st.session_state.preferences.get('form', "All")
+        population_filter = st.session_state.get('population_filter', "All")
+        min_rating = st.session_state.get('min_rating', "All")
     
     st.markdown("---")
     
@@ -1605,9 +1735,9 @@ else:
                         }
                         # Followup keywords (for questions about already-recommended products)
                         followup_keywords = {
-                            "en": ["effect", "side", "dose", "how", "price", "cost", "more", "another", "details", "explain", "tell", "about", "dosage", "side effect"],
-                            "fr": ["effet", "côté", "dose", "comment", "prix", "coût", "plus", "autre", "détails", "explique", "raconte", "sur", "posologie", "interaction"],
-                            "ar": ["تأثير", "جانب", "جرعة", "كيف", "السعر", "التكلفة", "المزيد", "آخر", "التفاصيل", "اشرح", "عن", "الجرعة", "التفاعل"]
+                            "en": ["effect", "side", "dose", "how", "price", "cost", "more", "another", "details", "explain", "tell", "about", "dosage", "side effect", "which", "recommend"],
+                            "fr": ["effet", "côté", "dose", "comment", "prix", "coût", "plus", "autre", "détails", "explique", "raconte", "sur", "posologie", "interaction", "lequel", "recommande", "conseille"],
+                            "ar": ["تأثير", "جانب", "جرعة", "كيف", "السعر", "التكلفة", "المزيد", "آخر", "التفاصيل", "اشرح", "عن", "الجرعة", "التفاعل", "أيها", "تنصح"]
                         }
                         
                         keywords_by_lang = search_keywords.get(user_lang, search_keywords["en"])
@@ -1617,35 +1747,74 @@ else:
                         is_new_search = any(re.search(rf"\b{re.escape(kw)}\b", transcribed_lower, re.I) for kw in keywords_by_lang)
                         is_followup = any(re.search(rf"\b{re.escape(kw)}\b", transcribed_lower, re.I) for kw in followup_by_lang)
                         
-                        # Disambiguate: if both detected, check message length or presence of strong search indicators
-                        if is_new_search and is_followup:
-                            # 1. STRONG FOLLOWUP INDICATORS (Price, Detail, Usage)
-                            # If these are present, it's almost certainly a follow-up even if 'product' is mentioned
-                            strong_followup_terms = ["price", "cost", "prix", "coût", "détails", "details", "dose", "posologie", "comment", "how", "side", "effet", "interaction"]
-                            if any(re.search(rf"\b{re.escape(term)}\b", transcribed_lower, re.I) for term in strong_followup_terms):
-                                is_new_search = False
-                                is_followup = True
-                            # 2. STRONG SEARCH INDICATORS
-                            elif any(re.search(rf"\b{kw}\b", transcribed_lower) for kw in ["produit", "product", "recommande", "recommend", "besoin", "need"]):
-                                is_followup = False
-                            else:
-                                is_new_search = len(transcribed.split()) > 5
+                        # Get all known symptoms from the backend to ensure flawless semantic separation
+                        all_symptoms = []
+                        for sym_kws in SYMPTOM_KEYWORDS.values():
+                            all_symptoms.extend([kw.lower() for kw in sym_kws])
+                        has_symptom = any(re.search(rf"\b{re.escape(kw)}\b", transcribed_lower, re.I) for kw in all_symptoms)
+                        
+                        if has_symptom:
+                            # If they explicitly mention a symptom, ALWAYS treat as a new search regardless of other words
+                            is_new_search = True
+                            is_followup = False
+                        else:
+                            # Disambiguate: if both detected, check message length or presence of strong search indicators
+                            if is_new_search and is_followup:
+                                # 1. STRONG FOLLOWUP INDICATORS (Price, Detail, Usage)
+                                # If these are present, it's almost certainly a follow-up even if 'product' is mentioned
+                                strong_followup_terms = ["which", "lequel", "أيها", "price", "cost", "prix", "coût", "détails", "details", "dose", "posologie", "comment", "how", "side", "effet", "interaction"]
+                                if any(re.search(rf"\b{re.escape(term)}\b", transcribed_lower, re.I) for term in strong_followup_terms):
+                                    is_new_search = False
+                                    is_followup = True
+                                # 2. STRONG SEARCH INDICATORS
+                                elif any(re.search(rf"\b{kw}\b", transcribed_lower) for kw in ["produit", "product", "besoin", "need"]):
+                                    is_followup = False
+                                else:
+                                    is_new_search = len(transcribed.split()) > 5
                         
                         # FALLBACK: If nothing detected but a lone medical word is used, force search
                         if not is_new_search and not is_followup:
-                            medical_nouns = ["surmenage", "concentration", "examen", "fatigue", "stress", "mémoire", "fever", "grippe", "douleur"]
-                            if any(kw in transcribed_lower for kw in medical_nouns):
+                            if has_symptom or any(kw in transcribed_lower for kw in ["surmenage", "concentration", "examen", "fatigue", "stress", "mémoire", "fever", "grippe", "douleur"]):
                                 is_new_search = True
 
                         # Generate response and products
                         if is_new_search and not is_followup:
                             # New search - recommend products (VITAL-only in voice mode)
+                            # TO MATCH TEXT SEARCH: Extract just the medical symptoms using regex cleaning
+                            cleaned_transcribed = ava.clean_medical_query(transcribed, user_lang)
+                            if not cleaned_transcribed:
+                                cleaned_transcribed = transcribed
+                                
                             # MULTI-LANGUAGE FIX: Translate query to French if needed (database is French-only)
-                            print(f"[DEBUG] Voice search - user_lang: {user_lang}, transcribed: '{transcribed[:50]}...'")
-                            french_transcribed = ava.translate_query_to_french(transcribed, user_lang)
+                            french_transcribed = ava.translate_query_to_french(cleaned_transcribed, user_lang)
                             print(f"[DEBUG] Voice search - translated to French: '{french_transcribed}'")
                             
-                            # 1. BUILD SYNCED FILTERS
+                            # 1. EXTRACT PARAMETERS FROM AUDIO (New Feature)
+                            extracted_params = ava.extract_parameters_from_speech(transcribed, user_lang)
+                            
+                            # 2. UPDATE SESSION STATE / SYNC FILTERS
+                            # Override sidebar values with voice-extracted ones if present
+                            if extracted_params.get('budget'):
+                                budget = float(extracted_params['budget'])
+                                st.session_state.preferences['budget'] = budget
+                            if extracted_params.get('form') and extracted_params['form'] != "null":
+                                form_filter = extracted_params['form']
+                                st.session_state.preferences['form'] = form_filter
+                            if extracted_params.get('population') and extracted_params['population'] != "null":
+                                population_filter = extracted_params['population']
+                            if extracted_params.get('rating') and extracted_params['rating'] != "null":
+                                min_rating = extracted_params['rating']
+                            if extracted_params.get('mode') and extracted_params['mode'] in ["normal", "urgent", "flash"]:
+                                st.session_state.voice_mode = extracted_params['mode']
+                            if extracted_params.get('role') and extracted_params['role'] in ["doctor", "pharmacist"]:
+                                role_key = extracted_params['role']
+                                role = "👨‍⚕️ Doctor" if role_key == "doctor" else "💊 Pharmacist"
+                            if extracted_params.get('specialty') and extracted_params['specialty'] != "null":
+                                specialty = extracted_params['specialty']
+                                if role_key == "doctor":
+                                    st.session_state.preferences['specialty'] = specialty
+
+                            # 3. BUILD SYNCED FILTERS
                             synced_filters = {
                                 'budget_max': budget if budget > 0 else None,
                                 'form': form_filter if form_filter != "All" else None,
@@ -1653,12 +1822,13 @@ else:
                                 'min_rating': min_rating if min_rating != "All" else None
                             }
                             
+                            # 4. RUN SYNCED RECOMMENDATION
                             voice_results = engine.recommend(
                                 french_transcribed, 
                                 role=role_key,
                                 filters=synced_filters,
                                 specialty=specialty if specialty != "All" else None,
-                                urgent_mode=st.session_state.urgent_mode
+                                urgent_mode=st.session_state.urgent_mode or st.session_state.voice_mode == "urgent"
                             )
                             # VITAL-only filter for voice mode: validate all returned products are from VITAL database
                             vital_filtered = [p for p in voice_results if p.get('name') and isinstance(p.get('name'), str)]
@@ -1685,8 +1855,27 @@ else:
                             # Follow-up question or no intent detected - use LLM with current results
                             current_results = st.session_state.get('current_results', [])
                             
-                            # Apply mode limiting to follow-up results too
-                            limited_results = ava.limit_by_mode(current_results, st.session_state.voice_mode)
+                            # BUDGET FILTER: Check if user mentioned a price/budget limit in this follow-up
+                            budget_pattern = r'(?:under|below|less than|moins de|inf.rieur|sous|dinars?|TND|DT|d\.?)\s*(\d+(?:[.,]\d+)?)|([\d,\.]+)\s*(?:dinar|TND|DT)'
+                            budget_match = re.search(r'\b(\d+)\s*(?:dinar|TND|DT|d\.?)\b|(?:under|below|moins de|inf.rieur.? .)\s*(\d+)', transcribed_lower, re.I)
+                            if budget_match:
+                                budget_val = float(budget_match.group(1) or budget_match.group(2))
+                                print(f"[FOLLOWUP] Budget filter applied: <= {budget_val} TND")
+                                current_results = [p for p in current_results if p.get('price') and float(str(p['price']).replace(',', '.')) <= budget_val]
+                                if current_results:
+                                    st.session_state.current_results = current_results
+                            
+                            # BEST/RECOMMEND: If asking for a single recommendation, pass only top result
+                            best_terms = ['best', 'recommend', 'top', 'meilleur', 'conseille', 'lequel', 'which', 'أيها', 'تنصح', 'أفضل']
+                            is_asking_best = any(re.search(rf'\b{re.escape(t)}\b', transcribed_lower, re.I) for t in best_terms)
+                            if is_asking_best and current_results:
+                                # Pass only the top product so LLM confidently recommends it
+                                top_result = sorted(current_results, key=lambda x: x.get('score', 0), reverse=True)[:1]
+                                limited_results = top_result
+                                print(f"[FOLLOWUP] Best/recommend asked → top product: {top_result[0].get('name')}")
+                            else:
+                                # Apply mode limiting to follow-up results
+                                limited_results = ava.limit_by_mode(current_results, st.session_state.voice_mode)
                             
                             # Use LLM with language forcing
                             response_text, resp_lang = ava.generate_llm_response(
@@ -1847,7 +2036,7 @@ if st.session_state.input_mode == "text":
     
     if results:
         st.markdown(f"### {mode_label}")
-        st.success(f" {len(products_to_show)} product(s) ready (from {len(results)} found)", icon="✅")
+        st.success(f" {len(products_to_show)} product(s) ready", icon="✅")
         
         # Seasonal info
         try:
