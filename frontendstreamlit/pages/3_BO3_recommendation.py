@@ -1789,10 +1789,23 @@ else:
                             french_transcribed = ava.translate_query_to_french(cleaned_transcribed, user_lang)
                             print(f"[DEBUG] Voice search - translated to French: '{french_transcribed}'")
                             
-                            # 1. EXTRACT PARAMETERS FROM AUDIO (New Feature)
+                            # 2. EXTRACT PARAMETERS FROM AUDIO (New Feature)
                             extracted_params = ava.extract_parameters_from_speech(transcribed, user_lang)
                             
-                            # 2. UPDATE SESSION STATE / SYNC FILTERS
+                            # REGEX BUDGET EXTRACTION — reliable fallback for "under X dinars / moins de X"
+                            # This runs regardless of LLM extraction to catch what it misses
+                            _budget_match = re.search(
+                                r'(?:under|below|less than|sous|moins de|inf[eé]rieur[s]?(?: à|à)?)\s*(\d+(?:[.,]\d+)?)'
+                                r'|(\d+(?:[.,]\d+)?)\s*(?:dinar|tnd|dt)\b',
+                                transcribed_lower, re.I
+                            )
+                            if _budget_match:
+                                _budget_val = float((_budget_match.group(1) or _budget_match.group(2)).replace(',', '.'))
+                                print(f"[REGEX BUDGET] Extracted budget cap: {_budget_val} TND from: '{transcribed}'")
+                                # Override LLM if regex finds a value
+                                extracted_params['budget'] = _budget_val
+                            
+                            # 3. UPDATE SESSION STATE / SYNC FILTERS
                             # Override sidebar values with voice-extracted ones if present
                             if extracted_params.get('budget'):
                                 budget = float(extracted_params['budget'])
@@ -1814,7 +1827,7 @@ else:
                                 if role_key == "doctor":
                                     st.session_state.preferences['specialty'] = specialty
 
-                            # 3. BUILD SYNCED FILTERS
+                            # 4. BUILD SYNCED FILTERS
                             synced_filters = {
                                 'budget_max': budget if budget > 0 else None,
                                 'form': form_filter if form_filter != "All" else None,
@@ -1822,7 +1835,7 @@ else:
                                 'min_rating': min_rating if min_rating != "All" else None
                             }
                             
-                            # 4. RUN SYNCED RECOMMENDATION
+                            # 5. RUN SYNCED RECOMMENDATION
                             voice_results = engine.recommend(
                                 french_transcribed, 
                                 role=role_key,
@@ -1830,10 +1843,26 @@ else:
                                 specialty=specialty if specialty != "All" else None,
                                 urgent_mode=st.session_state.urgent_mode or st.session_state.voice_mode == "urgent"
                             )
+                            
+                            # 6. HARD POST-FILTER: Enforce budget cap on results regardless
+                            #    The engine may return products slightly over budget due to scoring — we strip them here
+                            if budget > 0:
+                                def _parse_price(p):
+                                    try:
+                                        return float(str(p.get('price', '9999')).split()[0].replace(',', '.'))
+                                    except:
+                                        return 9999.0
+                                budget_enforced = [p for p in voice_results if _parse_price(p) <= budget]
+                                if budget_enforced:
+                                    print(f"[BUDGET ENFORCE] {len(voice_results)} → {len(budget_enforced)} products after {budget} TND cap")
+                                    voice_results = budget_enforced
+                                else:
+                                    print(f"[BUDGET ENFORCE] No products under {budget} TND — showing all {len(voice_results)} results")
+                            
                             # VITAL-only filter for voice mode: validate all returned products are from VITAL database
                             vital_filtered = [p for p in voice_results if p.get('name') and isinstance(p.get('name'), str)]
                             st.session_state.current_results = vital_filtered or voice_results
-                            st.session_state.text_search_results = st.session_state.current_results # Keep both synced
+                            st.session_state.text_search_results = st.session_state.current_results  # Keep both synced
                             
                             # Track current symptom for persistence (FIX_2)
                             st.session_state.current_symptom = transcribed
