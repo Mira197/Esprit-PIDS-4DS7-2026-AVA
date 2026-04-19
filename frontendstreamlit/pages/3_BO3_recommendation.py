@@ -1734,9 +1734,10 @@ else:
                     if msg.get("audio_file"):
                         try:
                             autoplay_on = msg.get("audio_autoplay", False)
-                            # FIX: Removed unsupported 'key' argument to fix MediaMixin error.
-                            # Using bytes directly from session state for maximum reliability.
-                            st.audio(msg["audio_file"], format="audio/mp3", autoplay=autoplay_on)
+                            # FIX: Data Salting. Append unique null bytes to force unique auto-generated IDs in Streamlit
+                            # because this Streamlit version does not support the 'key' argument in st.audio.
+                            salted_audio = msg["audio_file"] + (b"\x00" * (msg_idx + 1))
+                            st.audio(salted_audio, format="audio/mp3", autoplay=autoplay_on)
                         except Exception as e:
                             # Log error but don't crash
                             st.error(f"Playback error: {e}")
@@ -2012,13 +2013,38 @@ else:
                                     st.session_state.min_rating = str(followup_params['rating'])
                                     print(f"[FOLLOWUP SYNC] Rating -> {st.session_state.min_rating}")
 
-                            # RE-APPLY BUDGET: If user mentioned a price/budget limit in this follow-up
+                            # RE-APPLY FILTERS: Check if user mentioned price, form, or rating in this follow-up
                             budget_match = re.search(r'\b(\d+)\s*(?:dinar|TND|DT|d\.?)\b|(?:under|below|moins de|inf.rieur.? .)\s*(\d+)', transcribed_lower, re.I)
+                            
+                            # 1. Budget Filter
                             if budget_match:
                                 budget_val = float(budget_match.group(1) or budget_match.group(2))
-                                current_results = [p for p in current_results if p.get('price') and float(str(p['price']).replace(',', '.')) <= budget_val]
-                                if current_results:
-                                    st.session_state.current_results = current_results
+                                def _safe_parse(p):
+                                    try: return float(str(p.get('price', '9999')).split()[0].replace(',', '.'))
+                                    except: return 9999.0
+                                current_results = [p for p in current_results if _safe_parse(p) <= budget_val]
+                                
+                            # 2. Form Filter (NEW)
+                            if followup_params and followup_params.get('form') and followup_params['form'] != "null":
+                                target_form = str(followup_params['form']).lower()
+                                filtered_form = [p for p in current_results if target_form in str(p.get('name', '')).lower() or target_form in str(p.get('form', '')).lower()]
+                                if filtered_form:
+                                    current_results = filtered_form
+                                    print(f"[FOLLOWUP] Form filter '{target_form}' applied -> {len(current_results)} items")
+
+                            # 3. Rating Filter (NEW)
+                            if followup_params and followup_params.get('rating'):
+                                try:
+                                    min_val = float(str(followup_params['rating']).replace('★', ''))
+                                    filtered_rating = [p for p in current_results if float(str(p.get('rating', 0)).replace('★', '')) >= min_val]
+                                    if filtered_rating:
+                                        current_results = filtered_rating
+                                        print(f"[FOLLOWUP] Rating filter >= {min_val} applied -> {len(current_results)} items")
+                                except: pass
+
+                            # Update session state with filtered results
+                            if current_results:
+                                st.session_state.current_results = current_results
                             
                             # BEST/RECOMMEND: If asking for a single recommendation
                             best_terms = ['best', 'recommend', 'top', 'meilleur', 'conseille', 'lequel', 'which', 'أيها', 'تنصح', 'أفضل']
