@@ -27,6 +27,9 @@ BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
 sys.path.insert(0, BASE_DIR)
 from ai_backend.rag.query.query_bo5_medical import analyze_conversation
 
+print(os.path.exists("../../fonts/DejaVuSans.ttf"))
+print(os.path.exists("../../fonts/DejaVuSans-Bold.ttf"))
+
 
 @st.cache_data
 def load_products_safe():
@@ -48,6 +51,12 @@ def load_products_safe():
 # ========================================
 if "products_data" not in st.session_state:
     st.session_state["products_data"] = load_products_safe()
+
+if "bo5_rapport_type" not in st.session_state:
+    st.session_state["bo5_rapport_type"] = "manuel"
+
+if "bo5_result" not in st.session_state:
+    st.session_state["bo5_result"] = {}
 
 # ========================================
 # 🔐 SAFE ACCESS (IMPORTANT)
@@ -175,19 +184,31 @@ def generate_pdf_report(result: dict, rapport_type: str) -> bytes:
         pdf.set_margins(15, 15, 15)
         pdf.add_page()
 
+        # 🔥 AJOUT UNICODE FONT
+        font_dir = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "../../fonts")
+        )
+
+        pdf.add_font("DejaVu", "", os.path.join(font_dir, "DejaVuSans.ttf"), uni=True)
+        pdf.add_font(
+            "DejaVu", "B", os.path.join(font_dir, "DejaVuSans-Bold.ttf"), uni=True
+        )
+
+        pdf.set_font("DejaVu", "B", 12)
+
         # Titre
-        pdf.set_font("Helvetica", "B", 12)
+        pdf.set_font("DejaVu", "B", 12)
         pdf.write(8, "RAPPORT BO5 - ANALYSE DE VISITE\n\n")
 
         # Date
-        pdf.set_font("Helvetica", "I", 9)
+        pdf.set_font("DejaVu", "", 9)
         pdf.write(5, f"Date: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n")
         pdf.ln(3)
 
         # 🔥 NEW: Afficher les informations de base du rapport
-        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_font("DejaVu", "B", 10)
         pdf.write(6, "Informations de la Visite\n")
-        pdf.set_font("Helvetica", "", 9)
+        pdf.set_font("DejaVu", "", 9)
 
         detected_language = result.get("detected_language", "FR")
         medical_specialty = result.get("medical_specialty", "Médecine Générale")
@@ -207,9 +228,9 @@ def generate_pdf_report(result: dict, rapport_type: str) -> bytes:
         pdf.ln(3)
 
         # Résumé
-        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_font("DejaVu", "B", 10)
         pdf.write(6, "Resume de la Visite\n")
-        pdf.set_font("Helvetica", "", 9)
+        pdf.set_font("DejaVu", "", 9)
 
         analysis_text = result.get("analysis", "Pas d'analyse")
         first_lines = "\n".join(analysis_text.split("\n")[:2])[:300]
@@ -220,15 +241,15 @@ def generate_pdf_report(result: dict, rapport_type: str) -> bytes:
         score = (
             int(score_match.group(1)) if score_match else result.get("visit_score", 50)
         )
-        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_font("DejaVu", "B", 10)
         pdf.write(6, f"Score Performance: {score}/100\n")
         pdf.ln(3)
 
         # Objections
         if result.get("objections"):
-            pdf.set_font("Helvetica", "B", 10)
+            pdf.set_font("DejaVu", "B", 10)
             pdf.write(6, f"Objections ({len(result['objections'])})\n")
-            pdf.set_font("Helvetica", "", 8)
+            pdf.set_font("DejaVu", "", 8)
 
             for i, obj in enumerate(result["objections"][:3], 1):
                 text = f"{i}. {obj['type']}: {obj['text'][:60]}\n"
@@ -237,20 +258,20 @@ def generate_pdf_report(result: dict, rapport_type: str) -> bytes:
 
         # Points clés
         if result.get("key_points"):
-            pdf.set_font("Helvetica", "B", 10)
+            pdf.set_font("DejaVu", "B", 10)
             pdf.write(6, "Points Cles\n")
-            pdf.set_font("Helvetica", "", 8)
+            pdf.set_font("DejaVu", "", 8)
 
             for key, value in list(result.get("key_points", {}).items())[:3]:
                 text = f"- {key}: {str(value)[:40]}\n"
                 pdf.write(4, text)
 
         pdf.ln(5)
-        pdf.set_font("Helvetica", "I", 7)
+        pdf.set_font("DejaVu", "", 7)
         pdf.write(4, "Rapport genere par systeme BO5 - Confidential")
 
-        pdf_output = pdf.output(dest="S")
-        return bytes(pdf_output)
+        pdf_output = pdf.output(dest="S").encode("utf-8")
+        return pdf_output
     except Exception as e:
         print(f"[PDF ERROR] {str(e)}")
         raise
@@ -417,7 +438,7 @@ with col1:
     st.write("**Format attendu:** Alternez DÉLÉGUÉ: et MÉDECIN:")
 
 with col2:
-    generate_btn = st.button("🚀 Générer Rapport avec IA", use_container_width=True)
+    generate_btn = st.button("🚀 Générer Rapport ", use_container_width=True)
 
 # Vérifier si un rapport existe déjà en session_state
 # Si oui, l'afficher directement sans avoir besoin de regénérer
@@ -520,44 +541,53 @@ if uploaded_file:
         st.success("✅ Analyse terminée !")
 
         # ========================================
-        # RÉSUMÉ COURT DE LA VISITE
-        # ========================================
-        st.markdown("---")
-        st.markdown("### 📋 Résumé de la Visite")
+# 📋 Résumé de la Visite (MANUEL + UPLOAD)
+# ========================================
+# ========================================
+# 📋 Résumé de la Visite (AFFICHAGE CONDITIONNEL)
+# ========================================
 
-        # Générer un résumé court de ce qui s'est passé
-        try:
-            from services.rag_service import generate_response
+if "bo5_result" in st.session_state:
 
-            # Créer un prompt pour résumer la visite
-            resume_prompt = f"""
+    result = st.session_state.get("bo5_result", {})
+
+    st.markdown("---")
+    st.markdown("### 📋 Résumé de la Visite")
+
+    try:
+        from services.rag_service import generate_response
+
+        # 🔥 IMPORTANT : prendre bon texte
+        dialogue_text = st.session_state.get("bo5_query_input", "")
+
+        resume_prompt = f"""
 Fais un résumé DIRECT sans introduction.
-
-Résumé en 3-4 lignes maximum.
+3-4 lignes maximum.
 
 Conversation:
-{dialogue}
+{dialogue_text}
 """
 
-            resume = generate_response(
-                query=resume_prompt,
-                context_docs=[],
-                system_prompt="Tu es un résumeur d'entretiens médicaux. Soit très concis.",
-            )
+        resume = generate_response(
+            query=resume_prompt,
+            context_docs=[],
+            system_prompt="Tu es un expert en visites médicales. Sois très concis.",
+        )
 
-            if resume and resume.strip():
-                st.markdown(f"**{resume}**")
-            else:
-                raise Exception("Empty LLM response")
+        if resume and resume.strip():
+            st.markdown(f"**{resume}**")
+        else:
+            raise Exception("Empty response")
 
-        except Exception as e:
-            analysis_text = result.get("analysis", "")
+    except:
+        # fallback
+        analysis_text = result.get("analysis", "")
 
-            if analysis_text.strip():
-                first_lines = "\n".join(analysis_text.split("\n")[:3])
-                st.markdown(f"**{first_lines}**")
-            else:
-                st.error("❌ Impossible de générer le résumé")
+        if analysis_text:
+            fallback = "\n".join(analysis_text.split("\n")[:3])
+            st.markdown(f"**{fallback}**")
+        else:
+            st.info("ℹ️ Aucun résumé disponible")
 
         # ========================================
         # DÉTAILS DÉPLIABLES
@@ -631,7 +661,7 @@ if "bo5_result" in st.session_state:
         st.markdown(
             f"""
     <div style="{card_style}">
-        <div style="font-size:14px;color:#aaa;">⭐ Score</div>
+        <div style="font-size:14px;color:#aaa;">⭐ Performance</div>
         <div style="font-size:32px;font-weight:bold;color:{color};">
             {score}/100
         </div>
@@ -855,9 +885,6 @@ text = ""
 if "bo5_query_input" in st.session_state:
     text = st.session_state.bo5_query_input.lower()
 
-    # ========================================
-    # 💊 AFFICHAGE PRODUIT PRINCIPAL
-    # ========================================
 # ========================================
 # 💊 PRODUIT PROPOSÉ
 # ========================================
@@ -929,173 +956,124 @@ if "bo5_result" in st.session_state:
     else:
         st.info("ℹ️ Aucun produit recommandé")
 
-else:
-    st.warning("⚠️ Aucun résultat disponible")
-
     # ========================================
-    # Section 6: RÉSUMÉ GÉNÉRAL
-    # ========================================
-
+# 📊 ANALYSE DE LA VISITE (MANUEL + UPLOAD)
+# ========================================
+# ========================================
+# 📊 ANALYSE DE LA VISITE (UNIQUE)
+# ========================================
 if "bo5_result" in st.session_state:
 
-    result = st.session_state.bo5_result
+    result = st.session_state.get("bo5_result", {})
+    analysis = result.get("analysis", "Non disponible")
+
+    dialogue_text = st.session_state.get("bo5_query_input", "")
+    if not dialogue_text:
+        dialogue_text = st.session_state.get("uploaded_dialogue", "")
+
+    objections = result.get("objections", []) or []
+    num_objections = len(objections)
+
+    sources = result.get("sources", []) or []
+    num_sources = len(sources)
+
+    avg_score = (
+        sum(s.get("score", 0) for s in sources) / num_sources if num_sources > 0 else 0
+    )
 
     st.markdown("---")
-    st.markdown("### 📋 Résumé de la Visite")
+    st.markdown("## 📊 Analyse de la Visite")
 
-    # 🔥 SAFE DATA
-    detected_language = result.get("detected_language", "Inconnue")
+    # 1. Analyse complète
+    with st.expander("Voir l'analyse complète", expanded=False):
+        st.markdown(analysis)
 
-    engagement = result.get("engagement") or {}
-    engagement_obtained = engagement.get("obtained", False)
-    engagement_score = engagement.get("score", 0)
-
-    visit_score = result.get("visit_score") or 0
-    summary_col1, summary_col2, summary_col3 = st.columns(3)
-    # 🎨 STYLE COMMUN (moderne)
-    card_style = """
-            background: linear-gradient(135deg, #1e1e2f, #2a2a40);
-            padding:20px;
-            border-radius:12px;
-            color:white;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
-            border: 1px solid rgba(255,255,255,0.05);
-        """
-    with summary_col1:
-        st.markdown(
-            f"""
-                    <div style="{card_style}">
-                <h4 style="margin-bottom:5px;">🗣️ Langage</h4>
-                <p style="font-size:18px; font-weight:600;">{detected_language}</p>
-            </div>
-                    """,
-            unsafe_allow_html=True,
-        )
-
-    with summary_col2:
-        st.markdown(
-            f"""
-                        <div style="{card_style}">
-                <h4 style="margin-bottom:5px;">🎯 Engagement</h4>
-                <p style="font-size:18px;">
-                    {'OUI ✅' if engagement_obtained else 'À confirmer ⚠️'}
-                </p>
-                <small style="opacity:0.7;">Score: {engagement_score:.0%}</small>
-            </div>
-                        """,
-            unsafe_allow_html=True,
-        )
-
-    with summary_col3:
-        st.markdown(
-            f"""
-                        <div style="{card_style}">
-                <h4 style="margin-bottom:5px;">⭐ Performance</h4>
-                <p style="font-size:18px;">
-                    {visit_score:.0f}/100 
-                    {'🌟' if visit_score >= 80 else '✓' if visit_score >= 60 else '⚠️'}
-                </p>
-                <small style="opacity:0.7;">Évaluation globale</small>
-            </div>
-                        """,
-            unsafe_allow_html=True,
-        )
-
-    # ========================================
-    # ANALYSE SIGNIFICATIVE DE LA VISITE
-    # ========================================
-    st.markdown("---")
-    with st.expander("🎯 Analyse Détaillée de la Visite", expanded=False):
-        # Générer des insights significatifs
-        visite_score = None
+    # 2. Analyse détaillée
+    with st.expander("🎯 Analyse détaillée de la visite", expanded=False):
         try:
             from services.rag_service import generate_response
-            import re
 
-            insights_prompt = f"""Analyse cette visite médicale et donne une évaluation STRUCTURÉE avec:
-        1. **Points Forts** (2-3 bullets): Qu'est-ce qui a bien marché?
-        2. **Points d'Amélioration** (2-3 bullets): Qu'est-ce qui aurait pu mieux se passer?
-        3. **Recommandations** (2-3 bullets): Que faire pour la prochaine visite?
-        4. **Stratégies** (si applicable): Stratégies proposées pour cette catégorie de client?
+            insights_prompt = f"""
+Analyse cette visite médicale et donne une évaluation structurée avec :
 
-        Conversation:
-        {query_input_display}"""
+1. Points forts (2-3 bullets)
+2. Points d'amélioration (2-3 bullets)
+3. Recommandations (2-3 bullets)
+4. Stratégies adaptées au profil du client si possible
+
+Conversation :
+{dialogue_text}
+"""
 
             insights = generate_response(
                 query=insights_prompt,
                 context_docs=[],
-                system_prompt="Tu es un expert en ventes médicales. Fournis une analyse constructive et actionnable. Sois concis et pratique.",
+                system_prompt="Tu es un expert en ventes médicales. Fournis une analyse constructive, actionnable et concise.",
             )
 
-            st.markdown(insights)
+            if insights and insights.strip():
+                st.markdown(insights)
+            else:
+                st.info("ℹ️ Analyse détaillée non disponible")
 
         except Exception as e:
-            st.warning(f"⚠️ Impossible de générer l'analyse détaillée: {str(e)}")
+            st.warning(f"⚠️ Impossible de générer l'analyse détaillée : {str(e)}")
 
-    # Analyse détaillée en expander
-    st.markdown("## 📊 Analyse de la Visite")
-
-    analysis = result.get("analysis", "Non disponible")
-
-    with st.expander("Voir l'analyse complète", expanded=True):
-        st.markdown(analysis)
-
-    # Points clés en expander avec tableau
+    # 3. Points clés
     with st.expander("🎯 Points Clés & Statistiques", expanded=False):
-        if st.session_state.bo5_result.get("key_points"):
+        key_points = result.get("key_points", {}) or {}
+
+        if key_points:
             key_points_data = pd.DataFrame(
                 [
                     {"Métrique": key, "Valeur": value}
-                    for key, value in st.session_state.bo5_result.get(
-                        "key_points", {}
-                    ).items()
+                    for key, value in key_points.items()
                 ]
             )
             st.dataframe(key_points_data, use_container_width=True)
         else:
-            for key, value in st.session_state.bo5_result.get("key_points", {}).items():
-                st.write(f"**{key}:** {value}")
+            st.info("ℹ️ Aucun point clé disponible")
 
-    # Objections détectées avec analyse
-    if st.session_state.bo5_result.get("objections"):
-        with st.expander(f"🚫 Objections Détectées ({num_objections})", expanded=False):
-            # Tableau des objections avec stratégies mieux visibles
+    # 4. Objections
+    with st.expander(f"🚫 Objections Détectées ({num_objections})", expanded=False):
+        if objections:
             objections_data = pd.DataFrame(
                 [
                     {
-                        "Objection": obj["type"],
+                        "Objection": obj.get("type", "N/A"),
                         "Énoncé": (
-                            obj["text"][:50] + "..."
-                            if len(obj["text"]) > 50
-                            else obj["text"]
+                            obj.get("text", "")[:50] + "..."
+                            if len(obj.get("text", "")) > 50
+                            else obj.get("text", "")
                         ),
                     }
-                    for obj in st.session_state.bo5_result["objections"]
+                    for obj in objections
                 ]
             )
             st.dataframe(objections_data, use_container_width=True)
 
-            # Stratégies pour chaque objection
-            st.markdown("**✅ Stratégies de Réponse:**")
-            for i, obj in enumerate(st.session_state.bo5_result["objections"], 1):
+            st.markdown("**✅ Stratégies de Réponse :**")
+            for obj in objections:
                 col1, col2 = st.columns([1, 3])
                 with col1:
-                    st.write(f"**{obj['type']}:**")
+                    st.write(f"**{obj.get('type', 'N/A')}**")
                 with col2:
-                    st.write(obj["strategy"])
+                    st.write(obj.get("strategy", "Non disponible"))
+        else:
+            st.info("ℹ️ Aucune objection détectée")
 
-    # Sources avec contexte
+    # 5. Sources
     with st.expander(f"📚 Sources Utilisées ({num_sources})", expanded=False):
         if num_sources > 0:
-            st.info(
-                f"Score moyen de pertinence: **{avg_score:.2f}** (plus proche de 1 = plus pertinent)"
-            )
-            for i, source in enumerate(st.session_state.bo5_result["sources"], 1):
+            st.info(f"Score moyen de pertinence : **{avg_score:.2f}**")
+            for source in sources:
                 col1, col2 = st.columns([1, 4])
                 with col1:
-                    st.metric("Score", f"{source['score']:.2f}")
+                    st.metric("Score", f"{source.get('score', 0):.2f}")
                 with col2:
-                    st.write(source["content"][:300] + "...")
+                    st.write(source.get("content", "")[:300] + "...")
+        else:
+            st.info("ℹ️ Aucune source utilisée")
 
     # Export
     st.markdown("---")
@@ -1160,9 +1138,7 @@ if "bo5_result" in st.session_state:
                     interest_val = st.session_state.bo5_result.get(
                         "predicted_interest", 70
                     )
-                    visit_score_val = st.session_state.bo5_result.get(
-                        "visit_score", visite_score if visite_score else 70
-                    )
+                    visit_score_val = st.session_state.bo5_result.get("visit_score", 70)
 
                     print(
                         f"[STREAMLIT DEBUG] Données préparées: visit_score={visit_score_val}"
@@ -1273,23 +1249,7 @@ if "bo5_result" in st.session_state:
 
         st.code(traceback.format_exc())
     else:
-        st.info(
-            """
-            💡 **Comment utiliser:**
-            1. Collez la conversation entre le délégué et le médecin
-            2. Sélectionnez le type de rapport
-            3. Cliquez sur "Générer Rapport"
-            4. L'IA analysera les objections et générera des stratégies
-            
-            **Exemple de format acceptable:**
-            ```
-            DÉLÉGUÉ: Bonjour docteur...
-            MÉDECIN: Réponse...
-            DÉLÉGUÉ: Sujet suivant...
-            MÉDECIN: Réaction...
-            ```
-            """
-        )
+        st.info("""...""")
 
 
 # ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀

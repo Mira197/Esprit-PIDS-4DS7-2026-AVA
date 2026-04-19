@@ -116,3 +116,6 @@ frontendreact/build/
 
 ai_backend/models/
 *.safetensors
+
+fonts/
+*.ttf
