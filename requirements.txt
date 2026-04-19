@@ -7,3 +7,6 @@ pypdf>=4.2.0
 pandas>=2.2.0
 python-dotenv>=1.0.0
 reportlab
+#torch
+#torchvision
+#edge-tts>=6.1.0

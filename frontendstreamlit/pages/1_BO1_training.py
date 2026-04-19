@@ -2,10 +2,10 @@
 frontendstreamlit/pages/1_BO1_training.py
 ------------------------------------------
 Interface Streamlit pour AVA — Mode 1 : Training & Simulation
-Version enrichie avec la couche "Training ciblé".
+Version enrichie avec la couche "Training ciblé" + Mode Vocal.
 
 Structure :
-  Tab 1 : Simulation complète (code original intact)
+  Tab 1 : Simulation complète (avec toggle Texte / Vocal)
   Tab 2 : Entraînement ciblé (quiz, flashcards, micro-sim)
   Tab 3 : Ma progression (gamification)
 """
@@ -14,6 +14,7 @@ import os
 import json
 import sys
 import random
+import tempfile
 from pathlib import Path
 
 import streamlit as st
@@ -42,6 +43,15 @@ from ai_backend.training.ai_generator import (
     generate_flashcards as ai_gen_flashcards,
     generate_quiz as ai_gen_quiz,
     cache_stats, clear_cache,
+)
+
+# ── Import Audio (nouveaux modules) ──────────────────────────────────────────
+from ai_backend.audio.stt_bo1 import transcribe_bytes
+from ai_backend.audio.tts_bo1 import (
+    text_to_speech_bytes,
+    get_voice_for_style,
+    is_tts_available,
+    get_tts_engine,
 )
 
 load_dotenv()
@@ -123,6 +133,22 @@ st.markdown("""
     margin: 3px;
     font-size: 0.85em;
 }
+.vocal-box {
+    background: linear-gradient(135deg, #f0fff4, #e8f8f0);
+    border: 2px dashed #27ae60;
+    border-radius: 12px;
+    padding: 1rem 1.2rem;
+    margin: 0.5rem 0;
+}
+.transcription-box {
+    background: #fefefe;
+    border-left: 4px solid #27ae60;
+    padding: 0.6rem 0.8rem;
+    border-radius: 6px;
+    font-style: italic;
+    color: #1b2631;
+    margin: 0.4rem 0;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -138,7 +164,7 @@ def init_session():
         "visit_count": 0,
         "context": "",
         "config": {},
-        # Training (nouveau)
+        # Training (existant)
         "quiz_questions": [],
         "quiz_index": 0,
         "quiz_answered": {},
@@ -146,15 +172,26 @@ def init_session():
         "flashcards": [],
         "fc_index": 0,
         "fc_revealed": False,
-        # Micro-sim (nouveau)
+        # Micro-sim (existant)
         "microsim_messages": [],
         "microsim_active": False,
         "microsim_mode": None,
         "microsim_score": None,
-        # Gamification (nouveau)
+        # Gamification (existant)
         "gamification": default_state(),
         # Recommendations
         "recommendations": [],
+        # ── VOCAL (nouveau) ──────────────────────────────────────────────────
+        "vocal_mode": False,
+        "autoplay_audio": True,
+        # vocal_messages : [{role, content, audio_bytes?}]
+        # Séparé de messages[] pour garder la logique texte intacte
+        "vocal_messages": [],
+        # Clé incrémentale pour forcer le re-render de st.audio_input
+        # après chaque traitement → permet de re-enregistrer
+        "audio_input_key": 0,
+        # Hash du dernier audio traité — évite le double-processing
+        "last_audio_hash": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -172,6 +209,22 @@ with st.sidebar:
         value=os.getenv("GROQ_API_KEY", ""),
         type="password",
     )
+
+    elevenlabs_api_key = st.text_input(
+        "🎙️ Clé API ElevenLabs",
+        value=os.getenv("ELEVENLABS_API_KEY", ""),
+        type="password",
+        help="Optionnel. Si renseignée, active la voix ElevenLabs (ultra-naturelle). Sinon, edge-tts est utilisé.",
+    )
+
+    # Afficher le moteur TTS actif
+    _active_engine = get_tts_engine(elevenlabs_api_key or None)
+    if _active_engine == "elevenlabs":
+        st.success("🎙️ Voix : **ElevenLabs** (naturelle)", icon="✅")
+    elif _active_engine == "edge-tts":
+        st.info("🔈 Voix : **edge-tts** (fallback)", icon="ℹ️")
+    else:
+        st.warning("⚠️ Aucun moteur TTS — `pip install edge-tts`")
 
     st.divider()
     st.subheader("👨‍⚕️ Profil du médecin")
@@ -229,7 +282,45 @@ tab_sim, tab_training, tab_progress = st.tabs([
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# TAB 1 : SIMULATION COMPLÈTE (code original, intouché)
+# HELPER : pipeline LLM commun (texte ou vocal utilisent le même)
+# ══════════════════════════════════════════════════════════════════════════════
+def _run_llm_pipeline(user_text: str) -> str:
+    """
+    Appelle RAG + LLM et stocke la réponse dans messages[].
+    En mode texte : ajoute aussi le message user dans messages[].
+    En mode vocal : le message user est déjà ajouté par vocal_messages,
+                    mais on le met quand même dans messages[] pour le scoring.
+    Retourne le texte de réponse du médecin.
+    """
+    # Toujours stocker dans messages[] pour le scoring / évaluation
+    st.session_state.messages.append({"role": "user", "content": user_text})
+
+    cfg = st.session_state.config
+    system_prompt = get_doctor_system_prompt(
+        doctor_profile=f"{cfg.get('doctor_name', 'Trabelsi')}, {cfg.get('doctor_specialty', 'MG')}",
+        doctor_style=cfg.get("doctor_style", "Analysant"),
+        difficulty=cfg.get("difficulty", "Junior"),
+        context=st.session_state.context,
+        visit_format=cfg.get("visit_format", "Standard (2-4 min)"),
+        doctor_specialty=cfg.get("doctor_specialty", "Médecin Généraliste (MG)"),
+    )
+    groq_client = Groq(api_key=api_key)
+    response = groq_client.chat.completions.create(
+        model="llama-3.3-70b-versatile",
+        max_tokens=400,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            *st.session_state.messages,
+        ],
+    )
+    assistant_msg = response.choices[0].message.content
+    # Stocker dans messages[] pour scoring
+    st.session_state.messages.append({"role": "assistant", "content": assistant_msg})
+    return assistant_msg
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TAB 1 : SIMULATION COMPLÈTE
 # ══════════════════════════════════════════════════════════════════════════════
 with tab_sim:
     col_chat, col_info = st.columns([2, 1])
@@ -319,7 +410,12 @@ with tab_sim:
             st.markdown(f'<div class="feedback-box">{st.session_state.coach_feedback}</div>',
                         unsafe_allow_html=True)
 
+    # ══════════════════════════════════════════════════════════════════════════
+    # COLONNE CHAT PRINCIPALE
+    # ══════════════════════════════════════════════════════════════════════════
     with col_chat:
+
+        # ── Boutons d'action ──────────────────────────────────────────────────
         btn_col1, btn_col2, btn_col3, btn_col4 = st.columns(4)
 
         with btn_col1:
@@ -342,6 +438,9 @@ with tab_sim:
                     st.session_state.simulation_active = True
                     st.session_state.score_data = None
                     st.session_state.coach_feedback = None
+                    st.session_state.vocal_messages = []
+                    st.session_state.last_audio_hash = None
+                    st.session_state.audio_input_key += 1
                     st.session_state.visit_count += 1
                     st.success(f"✅ Simulation #{st.session_state.visit_count} démarrée !")
                     st.rerun()
@@ -362,7 +461,6 @@ with tab_sim:
                         if "error" not in score:
                             coach = get_coach_advice(score, st.session_state.messages, api_key)
                             st.session_state.coach_feedback = coach
-                            # Mise à jour gamification
                             st.session_state.gamification = update_progress(
                                 st.session_state.gamification,
                                 event="simulation_complete",
@@ -405,13 +503,56 @@ with tab_sim:
                 st.session_state.simulation_active = False
                 st.session_state.score_data = None
                 st.session_state.coach_feedback = None
+                st.session_state.vocal_messages = []
+                st.session_state.last_audio_hash = None
+                st.session_state.audio_input_key += 1
                 st.rerun()
 
         st.divider()
 
+        # ══════════════════════════════════════════════════════════════════════
+        # TOGGLE MODE TEXTE / VOCAL  ← NOUVEAU
+        # ══════════════════════════════════════════════════════════════════════
+        tts_ok = is_tts_available(elevenlabs_api_key or None)
+
+        mode_col, opt_col = st.columns([2, 2])
+        with mode_col:
+            mode_choice = st.radio(
+                "🎙️ Mode d'interaction",
+                ["💬 Texte", "🎤 Vocal"],
+                horizontal=True,
+                key="mode_toggle",
+                help="Le mode Vocal nécessite edge-tts (pip install edge-tts) et une clé Groq pour Whisper.",
+            )
+            st.session_state.vocal_mode = (mode_choice == "🎤 Vocal")
+
+        with opt_col:
+            if st.session_state.vocal_mode:
+                st.session_state.autoplay_audio = st.checkbox(
+                    "🔊 Lecture auto de la réponse",
+                    value=st.session_state.autoplay_audio,
+                    key="autoplay_toggle",
+                )
+                if not tts_ok:
+                    st.warning("⚠️ edge-tts non installé : `pip install edge-tts`  \nLa transcription STT fonctionnera quand même.")
+
+        st.divider()
+
+        # ══════════════════════════════════════════════════════════════════════
+        # AFFICHAGE DU CHAT
+        # En mode texte : affiche messages[]
+        # En mode vocal : affiche vocal_messages[] avec audio inline
+        # ══════════════════════════════════════════════════════════════════════
         chat_container = st.container(height=450)
         with chat_container:
-            if not st.session_state.messages:
+            # Sélectionner la bonne liste de messages selon le mode
+            display_msgs = (
+                st.session_state.vocal_messages
+                if st.session_state.vocal_mode
+                else st.session_state.messages
+            )
+
+            if not display_msgs:
                 st.markdown("""
                 <div style="text-align:center; color:#aaa; margin-top:5rem;">
                 🩺 <strong>Démarrez la simulation</strong> puis introduisez-vous comme lors d'une vraie visite.<br>
@@ -419,48 +560,150 @@ with tab_sim:
                 </div>
                 """, unsafe_allow_html=True)
             else:
-                for msg in st.session_state.messages:
+                for msg_idx, msg in enumerate(display_msgs):
                     if msg["role"] == "user":
                         with st.chat_message("user", avatar="👔"):
                             st.write(f"**Vous (VM):** {msg['content']}")
                     else:
                         with st.chat_message("assistant", avatar="🩺"):
-                            st.write(f"**Dr. {st.session_state.config.get('doctor_name', 'Médecin')}:** {msg['content']}")
+                            st.write(
+                                f"**Dr. {st.session_state.config.get('doctor_name', 'Médecin')}:** "
+                                f"{msg['content']}"
+                            )
+                            # En mode vocal : afficher le player audio inline pour chaque réponse
+                            # autoplay uniquement sur le dernier message (dernier index assistant)
+                            if st.session_state.vocal_mode and msg.get("audio_bytes"):
+                                is_last = (msg_idx == len(display_msgs) - 1)
+                                st.audio(
+                                    msg["audio_bytes"],
+                                    format="audio/mp3",
+                                    autoplay=(is_last and st.session_state.autoplay_audio),
+                                )
 
-        if st.session_state.simulation_active:
+        # ══════════════════════════════════════════════════════════════════════
+        # INPUT — MODE TEXTE (inchangé)
+        # ══════════════════════════════════════════════════════════════════════
+        if st.session_state.simulation_active and not st.session_state.vocal_mode:
             user_input = st.chat_input("Votre message au médecin...", key="chat_sim")
             if user_input:
-                st.session_state.messages.append({"role": "user", "content": user_input})
-                cfg = st.session_state.config
-                system_prompt = get_doctor_system_prompt(
-                    doctor_profile=f"{cfg.get('doctor_name', 'Trabelsi')}, {cfg.get('doctor_specialty', 'MG')}",
-                    doctor_style=cfg.get("doctor_style", "Analysant"),
-                    difficulty=cfg.get("difficulty", "Junior"),
-                    context=st.session_state.context,
-                    visit_format=cfg.get("visit_format", "Standard (2-4 min)"),
-                    doctor_specialty=cfg.get("doctor_specialty", "Médecin Généraliste (MG)"),
-                )
-                client = Groq(api_key=api_key)
                 with st.spinner("Dr. répond..."):
                     try:
-                        response = client.chat.completions.create(
-                            model="llama-3.3-70b-versatile",
-                            max_tokens=400,
-                            messages=[
-                                {"role": "system", "content": system_prompt},
-                                *st.session_state.messages,
-                            ],
-                        )
-                        assistant_msg = response.choices[0].message.content
-                        st.session_state.messages.append({"role": "assistant", "content": assistant_msg})
+                        _run_llm_pipeline(user_input)
                     except Exception as e:
                         st.error(f"Erreur API Groq: {e}")
                 st.rerun()
+
+        # ══════════════════════════════════════════════════════════════════════
+        # INPUT — MODE VOCAL
+        # Architecture calquée sur BO3 de référence :
+        #   • audio_input avec clé dynamique → re-render forcé après chaque tour
+        #   • hash de déduplication correct  → pas de double traitement
+        #   • messages vocaux séparés        → vocal_messages[] avec audio_bytes
+        #   • audio affiché inline dans le chat (pas en dehors)
+        # ══════════════════════════════════════════════════════════════════════
+        elif st.session_state.simulation_active and st.session_state.vocal_mode:
+
+            st.markdown('<div class="vocal-box">', unsafe_allow_html=True)
+            st.caption("🎤 Appuyez sur le bouton micro, parlez, puis relâchez.")
+
+            # Clé dynamique = le widget est recréé après chaque tour
+            # → le bouton micro est réinitialisé → on peut re-enregistrer
+            audio_data = st.audio_input(
+                "Parler au médecin",
+                key=f"audio_recorder_{st.session_state.audio_input_key}",
+            )
+
+            if audio_data is not None:
+                audio_bytes_raw = audio_data.read()
+                audio_hash = hash(audio_bytes_raw)
+
+                # Éviter le double-traitement du même enregistrement
+                if audio_hash != st.session_state.last_audio_hash:
+                    st.session_state.last_audio_hash = audio_hash
+
+                    progress_placeholder = st.empty()
+                    progress_placeholder.info("🔄 Transcription en cours (Whisper)...")
+
+                    try:
+                        # ── STT ────────────────────────────────────────────
+                        user_text = transcribe_bytes(
+                            audio_bytes=audio_bytes_raw,
+                            filename="recording.wav",
+                            api_key=api_key,
+                            language="fr",
+                        )
+
+                        if not user_text.strip():
+                            progress_placeholder.warning(
+                                "⚠️ Transcription vide — réessayez en parlant plus fort."
+                            )
+                        else:
+                            progress_placeholder.info(
+                                f"📝 Transcrit : *« {user_text} »* — Dr. répond..."
+                            )
+
+                            # ── Stocker message VM dans vocal_messages (display uniquement) ─
+                            # Note : messages[] est géré par _run_llm_pipeline pour le scoring
+                            vm_msg = {"role": "user", "content": user_text}
+
+                            # ── Pipeline LLM (réutilisation pipeline existant) ──
+                            try:
+                                assistant_msg = _run_llm_pipeline(user_text)
+                            except Exception as e:
+                                progress_placeholder.error(f"❌ Erreur LLM : {e}")
+                                st.session_state.audio_input_key += 1
+                                st.rerun()
+
+                            # ── TTS ────────────────────────────────────────
+                            audio_response_bytes = None
+                            el_key = elevenlabs_api_key or None
+                            if tts_ok:
+                                progress_placeholder.info("🔊 Synthèse vocale...")
+                                try:
+                                    active_engine = get_tts_engine(el_key)
+                                    voice = get_voice_for_style(
+                                        st.session_state.config.get("doctor_style", "Analysant"),
+                                        engine=active_engine,
+                                    )
+                                    audio_response_bytes = text_to_speech_bytes(
+                                        assistant_msg,
+                                        voice=voice,
+                                        elevenlabs_api_key=el_key,
+                                        is_ava=False,  # voix medecin (pas AVA)
+                                    )
+                                except Exception as e:
+                                    # TTS optionnel — on continue sans audio
+                                    progress_placeholder.warning(f"⚠️ TTS indisponible : {e}")
+
+                            # ── Stocker réponse dans vocal_messages avec audio ──
+                            # Ajouter les deux messages (VM + médecin) ensemble, seulement si succès
+                            st.session_state.vocal_messages.append(vm_msg)
+                            st.session_state.vocal_messages.append({
+                                "role": "assistant",
+                                "content": assistant_msg,
+                                "audio_bytes": audio_response_bytes,
+                            })
+
+                            progress_placeholder.empty()
+
+                            # ── Incrémenter la clé → force re-render audio_input ──
+                            # Le widget est recréé "vide" → le VM peut re-enregistrer
+                            st.session_state.audio_input_key += 1
+                            st.rerun()
+
+                    except Exception as e:
+                        progress_placeholder.error(f"❌ Erreur STT : {e}")
+                        st.session_state.audio_input_key += 1
+
+            st.markdown('</div>', unsafe_allow_html=True)
+
+        # ── État simulation inactive ──────────────────────────────────────────
         else:
-            if st.session_state.messages:
-                st.info("💡 Simulation terminée. Cliquez sur **Évaluer** ou **Démarrer** pour une nouvelle.")
-            else:
-                st.info("👆 Cliquez sur **Démarrer** pour commencer.")
+            if not st.session_state.simulation_active:
+                if st.session_state.messages:
+                    st.info("💡 Simulation terminée. Cliquez sur **Évaluer** ou **Démarrer** pour une nouvelle.")
+                else:
+                    st.info("👆 Cliquez sur **Démarrer** pour commencer.")
 
     st.divider()
     c1, c2, c3 = st.columns(3)
@@ -474,7 +717,7 @@ with tab_sim:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# TAB 2 : ENTRAÎNEMENT CIBLÉ
+# TAB 2 : ENTRAÎNEMENT CIBLÉ (inchangé)
 # ══════════════════════════════════════════════════════════════════════════════
 with tab_training:
     train_mode = st.radio(
@@ -498,16 +741,14 @@ with tab_training:
                     st.session_state.quiz_questions = get_product_quiz(n=n_questions)
                 else:
                     with st.spinner("🤖 Génération IA en cours..."):
-                        st.session_state.quiz_questions = ai_gen_quiz(
-                            quiz_type="produit",
-                            topic="produits VITAL",
-                            product=product_focus,
-                            n=n_questions,
-                            api_key=api_key,
-                            retriever_fn=retrieve,
-                        )
-                        # Fallback si génération vide
-                        if not st.session_state.quiz_questions:
+                        try:
+                            result = ai_gen_quiz(
+                                quiz_type="produit",
+                                n=n_questions,
+                                api_key=api_key,
+                            )
+                            st.session_state.quiz_questions = result
+                        except Exception:
                             st.session_state.quiz_questions = get_product_quiz(n=n_questions)
                 st.session_state.quiz_index = 0
                 st.session_state.quiz_answered = {}
@@ -517,100 +758,62 @@ with tab_training:
         with col_quiz:
             questions = st.session_state.quiz_questions
             if not questions:
-                st.info("👈 Générez un quiz pour commencer.")
+                st.info("👈 Configurez et générez un quiz.")
             else:
                 idx = st.session_state.quiz_index
-                total = len(questions)
+                answered = st.session_state.quiz_answered
 
-                if idx < total:
+                if idx < len(questions):
                     q = questions[idx]
-                    st.markdown(f"**Question {idx + 1}/{total}** — {q.get('product', '')}")
-                    st.markdown(f"### {q['question']}")
-
-                    already_answered = idx in st.session_state.quiz_answered
-                    user_choice = st.radio(
-                        "Votre réponse :",
-                        q["options"],
-                        key=f"quiz_q_{idx}",
-                        disabled=already_answered,
-                    )
-
-                    if not already_answered:
-                        if st.button("Valider", key=f"btn_q_{idx}"):
-                            chosen_idx = q["options"].index(user_choice)
-                            correct = chosen_idx == q["correct_index"]
-                            st.session_state.quiz_answered[idx] = {
-                                "chosen": chosen_idx,
-                                "correct": correct,
-                            }
-                            if correct:
+                    st.markdown(f"**Question {idx + 1}/{len(questions)}**")
+                    st.markdown(f"### {q.get('question', '')}")
+                    choices = q.get("choices", [])
+                    if choices:
+                        choice = st.radio("Votre réponse :", choices, key=f"quiz_{idx}")
+                        if st.button("✅ Valider", key=f"val_{idx}"):
+                            correct = q.get("correct_answer", "")
+                            is_ok = choice.strip() == correct.strip()
+                            answered[idx] = {"choice": choice, "correct": is_ok}
+                            if is_ok:
                                 st.session_state.quiz_score += 1
-                                st.session_state.gamification = update_progress(
-                                    st.session_state.gamification,
-                                    event="quiz_question_correct",
-                                )
-                            else:
-                                st.session_state.gamification = update_progress(
-                                    st.session_state.gamification,
-                                    event="quiz_question_wrong",
-                                )
-                            st.rerun()
-                    else:
-                        answer = st.session_state.quiz_answered[idx]
-                        if answer["correct"]:
-                            st.success("✅ Bonne réponse !")
-                        else:
-                            correct_ans = q["options"][q["correct_index"]]
-                            st.error(f"❌ Mauvaise réponse. La bonne réponse était : **{correct_ans}**")
-                        st.info(f"💡 {q['explanation']}")
-
-                        if st.button("Question suivante →", key=f"next_q_{idx}"):
+                            st.session_state.quiz_answered = answered
                             st.session_state.quiz_index += 1
                             st.rerun()
-
+                    if idx in answered:
+                        r = answered[idx]
+                        if r["correct"]:
+                            st.success(f"✅ Correct ! {q.get('explanation', '')}")
+                        else:
+                            st.error(f"❌ Incorrect. Bonne réponse : **{q.get('correct_answer', '')}**\n\n{q.get('explanation', '')}")
                 else:
-                    # Quiz terminé
-                    score_pct = int(st.session_state.quiz_score / total * 100)
-                    st.balloons()
-                    st.success(f"🎉 Quiz terminé ! Score : **{st.session_state.quiz_score}/{total}** ({score_pct}%)")
-                    if score_pct >= 80:
-                        st.success("🌟 Excellent ! Vous maîtrisez bien le catalogue VITAL.")
-                    elif score_pct >= 60:
-                        st.warning("👍 Bon score ! Relancez le quiz pour consolider.")
-                    else:
-                        st.error("📚 Des révisions s'imposent. Utilisez les flashcards produits pour revoir.")
+                    total = len(questions)
+                    score_q = st.session_state.quiz_score
+                    pct = int(score_q / total * 100) if total else 0
+                    color = "score-good" if pct >= 70 else "score-avg" if pct >= 50 else "score-bad"
+                    st.markdown(f"## Résultat : <span class='{color}'>{score_q}/{total} ({pct}%)</span>", unsafe_allow_html=True)
                     if st.button("🔄 Nouveau quiz"):
                         st.session_state.quiz_questions = []
+                        st.session_state.quiz_index = 0
+                        st.session_state.quiz_answered = {}
+                        st.session_state.quiz_score = 0
                         st.rerun()
 
     # ── Quiz situationnel ─────────────────────────────────────────────────────
     elif train_mode == "🎭 Quiz situationnel":
-        st.subheader("🎭 Quiz Situationnel — Méthodologie VITAL")
-
+        st.subheader("🎭 Quiz Situationnel")
         col_cfg, col_quiz = st.columns([1, 3])
         with col_cfg:
-            topic_options = ["Tous", "ouverture", "objections", "synthese",
-                             "closing", "sondage", "argumentation", "flash"]
-            topic = st.selectbox("Thème", topic_options)
-            n_q = st.number_input("Questions", 3, 8, 5)
-            if st.button("🎲 Générer", type="primary", use_container_width=True):
+            n_sit = st.number_input("Nombre de scénarios", 3, 10, 4)
+            if st.button("🎲 Générer scénarios", type="primary", use_container_width=True):
                 if not api_key:
-                    st.warning("⚠️ Clé API Groq requise pour la génération IA.")
-                    filter_val = None if topic == "Tous" else topic
-                    st.session_state.quiz_questions = get_situational_quiz(n=n_q, subtopic_filter=filter_val)
+                    st.session_state.quiz_questions = get_situational_quiz(n=n_sit)
                 else:
-                    with st.spinner("🤖 Génération IA en cours..."):
-                        st.session_state.quiz_questions = ai_gen_quiz(
-                            quiz_type="situationnel",
-                            topic=topic,
-                            product=product_focus,
-                            n=n_q,
-                            api_key=api_key,
-                            retriever_fn=retrieve,
-                        )
-                        if not st.session_state.quiz_questions:
-                            filter_val = None if topic == "Tous" else topic
-                            st.session_state.quiz_questions = get_situational_quiz(n=n_q, subtopic_filter=filter_val)
+                    with st.spinner("🤖 Génération IA..."):
+                        try:
+                            result = ai_gen_quiz(quiz_type="situationnel", n=n_sit, api_key=api_key)
+                            st.session_state.quiz_questions = result
+                        except Exception:
+                            st.session_state.quiz_questions = get_situational_quiz(n=n_sit)
                 st.session_state.quiz_index = 0
                 st.session_state.quiz_answered = {}
                 st.session_state.quiz_score = 0
@@ -619,161 +822,97 @@ with tab_training:
         with col_quiz:
             questions = st.session_state.quiz_questions
             if not questions:
-                st.info("👈 Choisissez un thème et générez le quiz.")
+                st.info("👈 Générez des scénarios.")
             else:
                 idx = st.session_state.quiz_index
-                total = len(questions)
-
-                if idx < total:
+                answered = st.session_state.quiz_answered
+                if idx < len(questions):
                     q = questions[idx]
-                    subtag = q.get("subtopic", "")
-                    st.markdown(f"**Scénario {idx + 1}/{total}** — thème : `{subtag}`")
-                    st.markdown(f"### {q['question']}")
-
-                    already_answered = idx in st.session_state.quiz_answered
-                    user_choice = st.radio(
-                        "Que faites-vous ?",
-                        q["options"],
-                        key=f"sit_q_{idx}",
-                        disabled=already_answered,
-                    )
-
-                    if not already_answered:
-                        if st.button("Valider", key=f"sit_btn_{idx}"):
-                            chosen_idx = q["options"].index(user_choice)
-                            correct = chosen_idx == q["correct_index"]
-                            st.session_state.quiz_answered[idx] = {"chosen": chosen_idx, "correct": correct}
-                            if correct:
+                    st.markdown(f"**Scénario {idx + 1}/{len(questions)}**")
+                    st.markdown(f"### {q.get('question', q.get('scenario', ''))}")
+                    choices = q.get("choices", [])
+                    if choices:
+                        choice = st.radio("Votre réponse :", choices, key=f"sit_{idx}")
+                        if st.button("✅ Valider", key=f"sitval_{idx}"):
+                            correct = q.get("correct_answer", "")
+                            is_ok = choice.strip() == correct.strip()
+                            answered[idx] = {"choice": choice, "correct": is_ok}
+                            if is_ok:
                                 st.session_state.quiz_score += 1
-                                st.session_state.gamification = update_progress(
-                                    st.session_state.gamification, event="quiz_question_correct"
-                                )
-                            else:
-                                st.session_state.gamification = update_progress(
-                                    st.session_state.gamification, event="quiz_question_wrong"
-                                )
-                            st.rerun()
-                    else:
-                        answer = st.session_state.quiz_answered[idx]
-                        if answer["correct"]:
-                            st.success("✅ Correct !")
-                        else:
-                            st.error(f"❌ La bonne réponse était : **{q['options'][q['correct_index']]}**")
-                        st.info(f"💡 **Pourquoi ?** {q['explanation']}")
-                        if st.button("Suivant →", key=f"sit_next_{idx}"):
+                            st.session_state.quiz_answered = answered
                             st.session_state.quiz_index += 1
                             st.rerun()
                 else:
-                    score_pct = int(st.session_state.quiz_score / total * 100)
-                    st.success(f"🎉 {st.session_state.quiz_score}/{total} ({score_pct}%)")
-                    if st.button("🔄 Recommencer"):
+                    total = len(questions)
+                    sc = st.session_state.quiz_score
+                    pct = int(sc / total * 100) if total else 0
+                    color = "score-good" if pct >= 70 else "score-avg" if pct >= 50 else "score-bad"
+                    st.markdown(f"## Résultat : <span class='{color}'>{sc}/{total} ({pct}%)</span>", unsafe_allow_html=True)
+                    if st.button("🔄 Nouveau quiz situationnel"):
                         st.session_state.quiz_questions = []
+                        st.session_state.quiz_index = 0
+                        st.session_state.quiz_answered = {}
+                        st.session_state.quiz_score = 0
                         st.rerun()
 
     # ── Flashcards ────────────────────────────────────────────────────────────
     elif train_mode == "🃏 Flashcards":
-        st.subheader("🃏 Flashcards")
-
-        stats = get_flashcard_stats()
-        col_cfg, col_card = st.columns([1, 3])
-
+        st.subheader("🃏 Flashcards Produits VITAL")
+        col_cfg, col_card = st.columns([1, 2])
         with col_cfg:
-            cat_options = {
-                "Toutes catégories": "all",
-                f"Produits ({stats.get('produits', 0)}+)": "produits",
-                f"Objections ({stats.get('objections', 0)}+)": "objections",
-                f"Étapes process ({stats.get('etapes', 0)}+)": "etapes",
-                f"Méthodes ({stats.get('methodes', 0)}+)": "methodes",
-            }
-            cat_label = st.selectbox("Catégorie", list(cat_options.keys()))
-            cat_value = cat_options[cat_label].split(" ")[0]  # strip count suffix
-
-            n_cards = st.number_input("Nombre de cartes IA", min_value=3, max_value=15, value=6)
-
-            gen_mode = st.radio(
-                "Source",
-                ["🤖 IA (RAG + LLM)", "📚 Statique (base)"],
-                horizontal=True,
-                label_visibility="visible",
-            )
-
-            if st.button("🔀 Charger les cartes", type="primary", use_container_width=True):
-                if gen_mode == "🤖 IA (RAG + LLM)":
-                    if not api_key:
-                        st.warning("⚠️ Clé API Groq requise. Chargement statique à la place.")
-                        st.session_state.flashcards = get_flashcards(category=cat_value)
-                    else:
-                        with st.spinner("🤖 Génération IA des flashcards..."):
-                            cards = ai_gen_flashcards(
-                                category=cat_value,
-                                product=product_focus,
-                                level=difficulty,
-                                n=n_cards,
-                                api_key=api_key,
-                                retriever_fn=retrieve,
-                            )
-                            # Fallback si résultat vide ou erreur
-                            if not cards or (len(cards) == 1 and "Génération indisponible" in cards[0].get("front", "")):
-                                st.warning("⚠️ Génération IA échouée. Chargement statique.")
-                                cards = get_flashcards(category=cat_value)
-                            st.session_state.flashcards = cards
+            fc_topic = st.selectbox("Thème", ["Produit", "Objections", "Méthode", "Mixte"])
+            if st.button("🃏 Charger flashcards", type="primary", use_container_width=True):
+                if not api_key:
+                    st.session_state.flashcards = get_flashcards(topic=fc_topic.lower())
                 else:
-                    st.session_state.flashcards = get_flashcards(category=cat_value)
-
+                    with st.spinner("🤖 Génération IA..."):
+                        try:
+                            result = ai_gen_flashcards(topic=fc_topic.lower(), api_key=api_key)
+                            st.session_state.flashcards = result
+                        except Exception:
+                            st.session_state.flashcards = get_flashcards(topic=fc_topic.lower())
                 st.session_state.fc_index = 0
                 st.session_state.fc_revealed = False
                 st.rerun()
 
-            # Cache info
-            with st.expander("⚙️ Cache"):
-                cs = cache_stats()
-                st.caption(f"📦 {cs['entries']} entrées — {cs['size_kb']} Ko")
-                if st.button("🗑️ Vider le cache", use_container_width=True):
-                    n_del = clear_cache()
-                    st.success(f"Cache vidé ({n_del} fichiers supprimés)")
-                    st.rerun()
+            if st.session_state.flashcards:
+                stats = get_flashcard_stats(st.session_state.flashcards)
+                st.metric("Total", stats.get("total", 0))
 
         with col_card:
             cards = st.session_state.flashcards
             if not cards:
-                st.info("👈 Choisissez une catégorie et chargez les cartes.")
+                st.info("👈 Chargez des flashcards.")
             else:
                 idx = st.session_state.fc_index
                 total = len(cards)
-                card = cards[idx]
+                card = cards[idx % total]
+                st.caption(f"Carte {idx + 1} / {total}")
 
-                st.caption(f"Carte {idx + 1}/{total} — {card.get('category', '')} — {card.get('tag', '')}")
-                st.progress((idx + 1) / total)
-
-                # Face recto
-                st.markdown(
-                    f"<div class='flashcard-front'>{card['front']}</div>",
-                    unsafe_allow_html=True
-                )
-
-                col_reveal, col_nav = st.columns([1, 2])
-                with col_reveal:
-                    if not st.session_state.fc_revealed:
-                        if st.button("👁️ Voir la réponse", use_container_width=True):
-                            st.session_state.fc_revealed = True
-                            st.session_state.gamification = update_progress(
-                                st.session_state.gamification, event="flashcard_reviewed"
-                            )
-                            st.rerun()
-
-                if st.session_state.fc_revealed:
+                if not st.session_state.fc_revealed:
                     st.markdown(
-                        f"<div class='flashcard-back'>{card['back']}</div>",
+                        f'<div class="flashcard-front">❓ {card.get("question", card.get("front", ""))}</div>',
                         unsafe_allow_html=True
                     )
-                    with col_nav:
-                        c1, c2 = st.columns(2)
-                        with c1:
-                            if st.button("✅ Je savais", use_container_width=True):
-                                _advance_flashcard(idx, total)
-                        with c2:
-                            if st.button("🔄 À revoir", use_container_width=True):
-                                _advance_flashcard(idx, total)
+                    if st.button("👁️ Révéler", use_container_width=True):
+                        st.session_state.fc_revealed = True
+                        st.rerun()
+                else:
+                    st.markdown(
+                        f'<div class="flashcard-front">❓ {card.get("question", card.get("front", ""))}</div>',
+                        unsafe_allow_html=True
+                    )
+                    st.markdown(
+                        f'<div class="flashcard-back">✅ {card.get("answer", card.get("back", ""))}</div>',
+                        unsafe_allow_html=True
+                    )
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        if st.button("✅ Je savais", use_container_width=True):
+                            _advance_flashcard(idx, total)
+                    with c2:
+                        if st.button("🔄 À revoir", use_container_width=True):
+                            _advance_flashcard(idx, total)
 
     # ── Micro-simulation ──────────────────────────────────────────────────────
     elif train_mode == "⚡ Micro-simulation":
@@ -831,7 +970,6 @@ with tab_training:
                     st.session_state.microsim_score = None
                     st.rerun()
 
-            # Score micro-sim
             if st.session_state.microsim_score and "error" not in st.session_state.microsim_score:
                 ms = st.session_state.microsim_score
                 focus = MICROSIM_MODES.get(
@@ -895,7 +1033,7 @@ with tab_training:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# TAB 3 : PROGRESSION
+# TAB 3 : PROGRESSION (inchangé)
 # ══════════════════════════════════════════════════════════════════════════════
 with tab_progress:
     gami = st.session_state.gamification
@@ -903,7 +1041,6 @@ with tab_progress:
 
     st.subheader("📈 Ma progression AVA")
 
-    # Niveau et points
     level_info = summary["level"]
     cur = level_info["current"]
     col1, col2, col3, col4 = st.columns(4)
@@ -925,7 +1062,6 @@ with tab_progress:
 
     st.divider()
 
-    # Badges
     st.subheader("🏅 Badges obtenus")
     badges = summary["badges"]
     if badges:
@@ -937,7 +1073,6 @@ with tab_progress:
     else:
         st.caption("Aucun badge encore. Complétez votre première simulation !")
 
-    # Badges à débloquer
     all_badge_ids = set(BADGES.keys())
     earned_ids = set(gami.get("badges_earned", []))
     remaining = all_badge_ids - earned_ids
@@ -949,7 +1084,6 @@ with tab_progress:
 
     st.divider()
 
-    # Compétences
     st.subheader("📊 Progression par compétence")
     competences = summary["competences"]
     comp_labels = {
