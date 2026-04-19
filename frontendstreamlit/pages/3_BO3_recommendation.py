@@ -818,7 +818,6 @@ class VoiceAssistant:
             return "", "en"
     
     async def _async_text_to_speech(self, text, lang="en"):
-        """Convert text to speech using Edge TTS with multilingual support"""
         try:
             # Map language codes to Edge TTS voices
             voices = {
@@ -829,12 +828,16 @@ class VoiceAssistant:
             voice = voices.get(lang, "en-GB-SoniaNeural")
             
             communicate = edge_tts.Communicate(text, voice)
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".mp3") as fp:
-                temp_file = fp.name
-            await communicate.save(temp_file)
-            return temp_file
+            
+            # Efficiently collect bytes in memory instead of hitting disk
+            audio_data = b""
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    audio_data += chunk["data"]
+            
+            return audio_data if audio_data else None
         except Exception as e:
-            print(f"[ERROR] Text to speech failed: {e}")
+            print(f"[ERROR] TTS streaming failed: {e}")
             return None
     
     def text_to_speech(self, text, lang="fr"):
@@ -1629,9 +1632,14 @@ else:
                     # Play audio if available
                     if msg.get("audio_file"):
                         try:
-                            st.audio(msg["audio_file"], format="audio/mp3", autoplay=should_autoplay, key=f"audio_{msg_idx}_{hash(msg['content'])}")
+                            autoplay_on = msg.get("audio_autoplay", False)
+                            # FIX: Removed unsupported 'key' argument to fix MediaMixin error.
+                            # Using bytes directly from session state for maximum reliability.
+                            st.audio(msg["audio_file"], format="audio/mp3", autoplay=autoplay_on)
                         except Exception as e:
-                            print(f"[WARN] Audio playback error: {e}")
+                            # Log error but don't crash
+                            st.error(f"Playback error: {e}")
+                            print(f"[ERROR] Audio widget failure: {e}")
                 else:
                     # Gray bubble on right (User)
                     st.markdown(f"""
