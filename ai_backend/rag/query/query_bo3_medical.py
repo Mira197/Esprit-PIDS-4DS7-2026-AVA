@@ -91,7 +91,7 @@ FORM_KEYWORDS = {
 SYMPTOM_KEYWORDS = {
     'fatigue': ['fatigue', 'tired', 'low energy', 'asthénie', 'épuisement'],
     'nausea': ['nausea', 'vomissement', 'nausée'],
-    'respiratory': ['rhume', 'grippe', 'toux', 'nez', 'gorge', 'bronches', 'froid', 'زكام', 'سعال', 'برد', 'انفلونزا', 'كريب', 'cold', 'flu', 'cough', 'nose', 'throat', 'sneezing', 'angine', 'congestion'],
+    'respiratory': ['rhume', 'grippe', 'toux', 'nez', 'gorge', 'bronches', 'refroidissement', 'زكام', 'سعال', 'انفلونزا', 'كريب', 'cold', 'flu', 'cough', 'nose', 'throat', 'sneezing', 'angine', 'congestion', 'maux de gorge', 'infection respiratoire'],
     'immunity_boost': ['immunité', 'protection', 'résistance', 'système immunitaire', 'booster', 'مناعة', 'immunity', 'immune', 'resistance'],
     'joint_muscle': ['muscle', 'articulation', 'joint', 'arthrose', 'arthrite', 'dos', 'back pain', 'tendinite', 'مفاصل', 'ظهر', 'عضلات'],
     'pain_general': ['pain', 'ache', 'douleur', 'mal', 'migraine', 'headache', 'ألم', 'وجع', 'sore'],
@@ -376,13 +376,12 @@ class MedicalRecommendationEngine:
             "Tu es AVA, un assistant médical expert, concis et professionnel. "
             "Génère une explication TRÈS courte (1 à 2 phrases) et naturelle pour expliquer "
             "pourquoi ce produit correspond exactement à la demande du médecin/pharmacien. "
-            "RÈGLES STRICTES: "
-            "1) JAMAIS de listes à puces, numéros, tirets ou symboles spéciaux. "
-            "2) Phrases fluides et conversationnelles. "
-            "3) Intègre les données de manière personnalisée. "
-            "4) Direct et clair, sans remplissage. "
-            "5) Explique le lien entre la demande et le produit. "
-            "Sois bref, impactant et pertinent."
+            "RÈGLES D'OR : "
+            "1) Si le produit ne correspond pas DIRECTEMENT et CLINiquement à la demande (ex : produit ménopause pour un rhume), tu DOIS impérativement rejeter le produit en commençant ton explication par '[INCOMPATIBLE]'. "
+            "2) NE PAS INVENTER de lien. Si le produit est pour les rides ou le soleil et que la demande est pour un rhume, dis '[INCOMPATIBLE]'. "
+            "3) JAMAIS de listes à puces, numéros ou symboles spéciaux. "
+            "4) Phrases fluides et conversationnelles pour les produits valides. "
+            "5) Sois bref et rigoureux."
         )
         
         user_prompt = (
@@ -611,7 +610,64 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
             if val is None: return []
             return [val] if isinstance(val, str) else list(val)
             
-        product_medical_text = ' '.join(str(s).lower() for s in (to_list(indications) + to_list(type_medical) + to_list(highlights)) if s)
+        # 0. METADATA SANITIZATION: Clean text to avoid noise from storage/conservation instructions
+        patterns_to_strip = [
+            "conserver à l'abri", "à l'abri de la chaleur", "à l'abri du froid", "à l'abri de la lumière",
+            "keep away from", "store in a cool", "lumière et de l'humidité", "chaleur et de l'humidité"
+        ]
+        
+        def sanitize_med_text(text_list):
+            cleaned = []
+            for item in text_list:
+                if not item: continue
+                s = str(item).lower()
+                for p in patterns_to_strip:
+                    s = s.replace(p, " ")
+                cleaned.append(s)
+            return ' '.join(cleaned)
+
+        product_medical_text = sanitize_med_text(to_list(indications) + to_list(type_medical) + to_list(highlights))
+        
+        # 0. METADATA SANITIZATION: Clean text to avoid noise from storage/conservation instructions
+        patterns_to_strip = [
+            "conserver à l'abri", "à l'abri de la chaleur", "à l'abri du froid", "à l'abri de la lumière",
+            "keep away from", "store in a cool", "lumière et de l'humidité", "chaleur et de l'humidité",
+            "conserver au froid", "conserver à température"
+        ]
+        
+        def sanitize_med_text(text_list):
+            cleaned = []
+            for item in text_list:
+                if not item: continue
+                s = str(item).lower()
+                for p in patterns_to_strip:
+                    s = s.replace(p, " ")
+                cleaned.append(s)
+            return ' '.join(cleaned)
+
+        product_medical_text = sanitize_med_text(to_list(indications) + to_list(type_medical) + to_list(highlights))
+        
+        # 0.5 LOCAL FALLBACK: If LLM failed, check for obvious respiratory keywords
+        # This ensures the guardrail works even if Groq is rate-limited
+        if detected_category == 'other' or not detected_category:
+            respiratory_triggers = ['cold', 'rhume', 'grippe', 'toux', 'cough', 'fever', 'fièvre', 'gorge', 'throat', 'nez', 'nose']
+            if any(t in query.lower() for t in respiratory_triggers):
+                detected_category = 'respiratory'
+                print(f"[FALLBACK] Local detection: query '{query}' -> respiratory")
+
+        # 0.6 HARD CATEGORY BLOCKING (The Nuclear Option)
+        # If detected symptom is Respiratory, but product is for Menopause, Slimming, or Face Care -> BLOCK ENTIRELY
+        category_penalty = 1.0
+        # FIX: Ensure categories is at least an empty list to avoid NoneType iteration error
+        categories_list = product.get('categories') or []
+        product_categories_str = ' '.join([str(c).lower() for c in categories_list])
+        
+        if detected_category == 'respiratory':
+            # Strictly block products that should NEVER be recommended for a cold
+            block_categories = ['ménopause', 'menopause', 'minceur', 'slimming', 'peau grasse', 'acné', 'antirides', 'visage', 'sun', 'soleil']
+            if any(c in product_categories_str for c in block_categories):
+                category_penalty = 0.0  # HARD BLOCK: Multiplier of 0 kills the score entirely
+                print(f"[BLOCK] Hard blocked {product.get('name')} for clinical incompatibility (Respiratory vs {product_categories_str})")
         
         # EXTRACTED: Deep Semantic evaluation directly on medical text
         try:
@@ -740,9 +796,12 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
         else:
             price_score = 0.4
         
+        # 5. FINAL SCORE ASSEMBLY
+        # Return raw 0-1 scores, but apply the category penalty here
+        # Note: Weights will be applied in recommend() method
         return {
-            'symptom_match': symptom_match_score,  # Renamed from 'symptom'
-            'semantic': semantic,
+            'symptom_match': symptom_match_score * category_penalty,
+            'semantic': semantic * category_penalty,
             'target': target_score,
             'composition': comp_score,
             'price': price_score
@@ -760,8 +819,12 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
         """Main recommendation method"""
         filters = filters or {}
         
-        cache_key = f"{query}_{role}_{json.dumps(filters, sort_keys=True)}_{specialty}_{urgent_mode}"
+        # Phase 6: Formatting & Explainability
+        # V4 CACHE BUSTING: Ensuring new category rules take effect immediately
+        cache_version = "v4_hard_block"
+        cache_key = f"{cache_version}_{query}_{role}_{json.dumps(filters, sort_keys=True)}_{specialty}_{urgent_mode}"
         if cache_key in self._cache:
+            print(f"[CACHE] Hit for '{query}' (Version: {cache_version})")
             return self._cache[cache_key]
         
         if not self._initialized or not self.model:
@@ -955,8 +1018,33 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
                 
                 formatted_results.append(formatted)
             
-            self._cache[cache_key] = formatted_results
-            return formatted_results
+            # FINAL FACT-CHECK FILTER: Remove products marked as incompatible by LLM
+            # Intelligent filtering catches both the explicit tag and natural language refusals
+            def _is_valid(p):
+                expl = str(p.get('explanation', '')).lower()
+                # Explicit tags
+                if "[incompatible]" in expl:
+                    return False
+                # Natural language refusal patterns (EN/FR)
+                refusal_patterns = [
+                    "ne correspond pas", "pas de lien", "n'est pas destiné", "malheureusement", 
+                    "doesn't match", "does not match", "not relevant", "unfortunately", "no link"
+                ]
+                if any(pattern in expl for pattern in refusal_patterns):
+                    return False
+                return True
+            
+            verified_results = [p for p in formatted_results if _is_valid(p)]
+            
+            if len(verified_results) < len(formatted_results):
+                print(f"[FACT-CHECK] Removed {len(formatted_results) - len(verified_results)} irrelevant results")
+                # If we removed everything, keep the top 1 even if incompatible to avoid a blank screen, 
+                # but this shouldn't happen with realistic queries.
+                if not verified_results and formatted_results:
+                    verified_results = formatted_results[:1]
+            
+            self._cache[cache_key] = verified_results
+            return verified_results
             
         except Exception as e:
             print(f"[ERROR] {e}")
