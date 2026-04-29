@@ -47,6 +47,7 @@ from ai_backend.training.ai_generator import (
 
 # ── Import Audio (nouveaux modules) ──────────────────────────────────────────
 from ai_backend.audio.stt_bo1 import transcribe_bytes
+from ai_backend.audio.voice_analysis_bo1 import analyze_voice
 from ai_backend.audio.tts_bo1 import (
     text_to_speech_bytes,
     get_voice_for_style,
@@ -140,6 +141,28 @@ st.markdown("""
     padding: 1rem 1.2rem;
     margin: 0.5rem 0;
 }
+.voice-analysis-box {
+    background: linear-gradient(135deg, #f4f6f9, #eaf0fb);
+    border: 1px solid #aed6f1;
+    border-radius: 12px;
+    padding: 1rem 1.2rem;
+    margin: 0.8rem 0;
+    color: #1b2631;
+}
+.voice-metric-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 0;
+    border-bottom: 1px solid #e8edf3;
+    font-size: 0.92em;
+}
+.voice-metric-row:last-child { border-bottom: none; }
+.voice-metric-label { color: #555; }
+.voice-metric-value { font-weight: 600; color: #1a5276; }
+.badge-green  { background:#27ae60; color:white; padding:2px 8px; border-radius:10px; font-size:0.8em; }
+.badge-orange { background:#f39c12; color:white; padding:2px 8px; border-radius:10px; font-size:0.8em; }
+.badge-red    { background:#e74c3c; color:white; padding:2px 8px; border-radius:10px; font-size:0.8em; }
 .transcription-box {
     background: #fefefe;
     border-left: 4px solid #27ae60;
@@ -192,6 +215,9 @@ def init_session():
         "audio_input_key": 0,
         # Hash du dernier audio traité — évite le double-processing
         "last_audio_hash": None,
+        # Analyse vocale — résultats stockés après chaque enregistrement
+        # Accumulés tour par tour : liste de dicts par échange vocal du VM
+        "voice_analyses": [],
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -410,6 +436,121 @@ with tab_sim:
             st.markdown(f'<div class="feedback-box">{st.session_state.coach_feedback}</div>',
                         unsafe_allow_html=True)
 
+        # ── Analyse Vocale Enrichie ───────────────────────────────────────────
+        voice_analyses = st.session_state.get("voice_analyses", [])
+        if voice_analyses and st.session_state.vocal_mode:
+            st.subheader("🎤 Analyse vocale avancée")
+
+            # Agréger sur tous les tours du VM
+            def _avg(key):
+                vals = [a[key] for a in voice_analyses if isinstance(a.get(key), (int, float))]
+                return round(sum(vals) / len(vals), 1) if vals else 0.0
+
+            last = voice_analyses[-1]
+
+            avg_confidence    = _avg("confidence")
+            avg_fluency       = _avg("fluency")
+            avg_engagement    = _avg("engagement")
+            avg_hesitation    = _avg("hesitation_score")
+            avg_rate          = _avg("speaking_rate")
+            avg_art_rate      = _avg("articulation_rate")
+            avg_rate_score    = _avg("speaking_rate_score")
+            avg_energy        = _avg("energy_score")
+            avg_fillers_min   = _avg("fillers_per_min")
+            avg_pauses_min    = _avg("pauses_per_min")
+            avg_longest       = _avg("longest_pause_s")
+            avg_pitch_var     = _avg("pitch_variation")
+            avg_mono          = _avg("monotonicity_score")
+            total_fillers     = sum(a.get("fillers_count", 0) for a in voice_analyses)
+            total_pauses      = sum(a.get("pauses_count", 0) for a in voice_analyses)
+            engines           = last.get("engines", {})
+            lbls              = last.get("labels", {})
+
+            # Badge helpers
+            def _badge(score):
+                cls = "badge-green" if score >= 7 else "badge-orange" if score >= 5 else "badge-red"
+                return f"<span class='{cls}'>{score}/10</span>"
+
+            def _badge_lbl(label, good=("faibles","faible","bonne","élevé","équilibré","expressif")):
+                cls = "badge-green" if label in good else "badge-orange" if label in ("moyens","moyennes","moyen","moyenne","correcte","équilibré","modérée") else "badge-red"
+                return f"<span class='{cls}'>{label}</span>"
+
+            # Indicateur moteurs utilisés
+            engine_info = []
+            if engines.get("vad") not in ("none", ""):
+                engine_info.append(f"VAD: {engines['vad']}")
+            if engines.get("prosody") not in ("none", ""):
+                engine_info.append(f"Prosodie: {engines['prosody']}")
+            if engines.get("wavlm"):
+                engine_info.append("WavLM: ✅")
+            engine_str = " &nbsp;|&nbsp; ".join(engine_info) if engine_info else "Analyse texte seule"
+
+            st.markdown(f"""
+<div class="voice-analysis-box">
+<p style="font-size:0.78em;color:#888;margin:0 0 0.8rem 0">Moteurs : {engine_str}</p>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;">
+
+<div class="voice-metric-row">
+  <span class="voice-metric-label">💪 Confiance</span>
+  <span class="voice-metric-value">{_badge(avg_confidence)} {_badge_lbl(lbls.get("confidence","—"))}</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">🌊 Fluidité</span>
+  <span class="voice-metric-value">{_badge(avg_fluency)} {_badge_lbl(lbls.get("fluency","—"))}</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">🔥 Engagement</span>
+  <span class="voice-metric-value">{_badge(avg_engagement)} {_badge_lbl(lbls.get("engagement","—"))}</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">😰 Hésitation</span>
+  <span class="voice-metric-value">{_badge_lbl(lbls.get("hesitation","—"), ("faible",))} ({avg_hesitation}/10)</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">⏸️ Pauses/min</span>
+  <span class="voice-metric-value">{avg_pauses_min} &nbsp;{_badge_lbl(lbls.get("pauses","—"), ("faibles",))}</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">⏱️ Pause max</span>
+  <span class="voice-metric-value">{avg_longest} s</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">🗣️ Fillers/min</span>
+  <span class="voice-metric-value">{avg_fillers_min} ({total_fillers} total) &nbsp;{_badge_lbl(lbls.get("fillers","—"), ("faibles",))}</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">⚡ Débit parole</span>
+  <span class="voice-metric-value">{avg_rate} mots/sec &nbsp;{_badge(avg_rate_score)}</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">✍️ Articulation</span>
+  <span class="voice-metric-value">{avg_art_rate} mots/sec (parole nette)</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">🎵 Variation pitch</span>
+  <span class="voice-metric-value">{avg_pitch_var:.2f} &nbsp;{_badge_lbl(lbls.get("prosody","—"), ("expressif","équilibré"))}</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">📊 Prosodie</span>
+  <span class="voice-metric-value">{_badge_lbl(lbls.get("prosody","—"), ("expressif","équilibré"))}</span>
+</div>
+<div class="voice-metric-row">
+  <span class="voice-metric-label">🔋 Énergie</span>
+  <span class="voice-metric-value">{_badge(avg_energy)} {_badge_lbl(lbls.get("energy","—"), ("élevée","moyenne"))}</span>
+</div>
+
+</div>
+</div>
+""", unsafe_allow_html=True)
+
+            if not last.get("audio_available"):
+                st.caption("ℹ️ Analyse texte uniquement. Pour les métriques audio : `pip install librosa webrtcvad-wheels praat-parselmouth`")
+
+            with st.expander("🔍 Détails bruts"):
+                import json as _json
+                st.code(_json.dumps(last.get("details", {}), indent=2, ensure_ascii=False), language="json")
+
     # ══════════════════════════════════════════════════════════════════════════
     # COLONNE CHAT PRINCIPALE
     # ══════════════════════════════════════════════════════════════════════════
@@ -441,6 +582,7 @@ with tab_sim:
                     st.session_state.vocal_messages = []
                     st.session_state.last_audio_hash = None
                     st.session_state.audio_input_key += 1
+                    st.session_state.voice_analyses = []
                     st.session_state.visit_count += 1
                     st.success(f"✅ Simulation #{st.session_state.visit_count} démarrée !")
                     st.rerun()
@@ -506,6 +648,7 @@ with tab_sim:
                 st.session_state.vocal_messages = []
                 st.session_state.last_audio_hash = None
                 st.session_state.audio_input_key += 1
+                st.session_state.voice_analyses = []
                 st.rerun()
 
         st.divider()
@@ -641,6 +784,18 @@ with tab_sim:
                             progress_placeholder.info(
                                 f"📝 Transcrit : *« {user_text} »* — Dr. répond..."
                             )
+
+                            # ── Analyse vocale (nouveau) ────────────────────
+                            # Analyse lancée en parallèle de la transcription
+                            # audio_bytes_raw déjà disponible ici
+                            try:
+                                voice_data = analyze_voice(
+                                    transcript=user_text,
+                                    audio_bytes=audio_bytes_raw,
+                                )
+                                st.session_state.voice_analyses.append(voice_data)
+                            except Exception as ve:
+                                print(f"[VoiceAnalysis] {ve}")
 
                             # ── Stocker message VM dans vocal_messages (display uniquement) ─
                             # Note : messages[] est géré par _run_llm_pipeline pour le scoring

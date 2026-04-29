@@ -1,7 +1,14 @@
 """
 ai_backend/audio/tts_bo1.py
 ----------------------------
-Text-to-Speech avec 2 moteurs
+Text-to-Speech avec deux moteurs :
+
+  1. ElevenLabs (PRIMAIRE) — voix ultra-naturelle, émotions, accents
+     pip install elevenlabs
+     ELEVENLABS_API_KEY dans .env
+
+  2. edge-tts (FALLBACK) — gratuit, offline-capable
+     pip install edge-tts
 
 ═══════════════════════════════════════════════════
 
@@ -87,7 +94,7 @@ EDGE_DOCTOR_VOICES = {
     "controlant": "fr-FR-AlainNeural",
     "facilitant": "fr-FR-DeniseNeural",   # FÉMININE ✅
     "promouvant": "fr-FR-DeniseNeural",   # FÉMININE ✅
-    "default":    "fr-FR-HenriNeural",
+    "default":    "fr-FR-DeniseNeural",
 }
 
 EDGE_AVA_VOICE = "fr-FR-DeniseNeural"    # féminine pour AVA
