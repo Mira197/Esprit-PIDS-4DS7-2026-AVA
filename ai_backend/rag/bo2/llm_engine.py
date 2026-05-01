@@ -1,28 +1,71 @@
-# llm_engine.py - Moteur LLM dynamique via Ollama/Mistral
+# llm_engine.py - Moteur LLM dynamique via Groq API
 # BO2-compliant — corrections : guillemets, hallucination, synthèse, double phrase
 # VERSION EXPERTE — post-processing + validation métier + corrections avancées
-#C’est le moteur de génération de réponses avec Ollama/Mistral.
-# C’est le module d’apprentissage adaptatif.
+# VERSION MULTILINGUE — Détection automatique avec fastText (FR, EN, AR)
+# C'est le moteur de génération de réponses avec Groq.
+# C'est le module d'apprentissage adaptatif.
 # Il analyse les sessions réussies pour :
 
 # améliorer les réponses aux objections,
 # adapter le style selon le type de médecin,
 # mémoriser les argumentaires efficaces.
-# Donc ce fichier sert à faire en sorte qu’ALIA s’améliore avec l’expérience.
+# Donc ce fichier sert à faire en sorte qu'ALIA s'améliore avec l'expérience.
+import os
 import re
-import requests
 from typing import Dict, List, Optional
+from dotenv import load_dotenv
+from groq import Groq
+from pathlib import Path
 
-OLLAMA_URL   = "http://localhost:11434/api/chat"
-OLLAMA_MODEL = "mistral"
+# ── Imports pour détection langue ─────────────────────────────────────────────
+try:
+    import fasttext
+    FASTTEXT_AVAILABLE = True
+except ImportError:
+    print("⚠️  fasttext non disponible — fallback langdetect")
+    FASTTEXT_AVAILABLE = False
+    try:
+        from langdetect import detect, LangDetectException
+        LANGDETECT_AVAILABLE = True
+    except ImportError:
+        LANGDETECT_AVAILABLE = False
+
+# Charger les variables d'environnement depuis .env (à la racine du projet)
+# Chercher .env en remontant depuis le répertoire actuel
+env_path = Path(__file__).parents[3] / ".env"  # 3 niveaux en arrière depuis ce fichier
+load_dotenv(env_path)
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+GROQ_MODEL   = "llama-3.1-8b-instant"  # Modèle actif et performant chez Groq
 TIMEOUT      = 45
 
+if not GROQ_API_KEY:
+    print(f"⚠️  GROQ_API_KEY non trouvé dans {env_path}. Les fonctions LLM utiliseront la clé fournie à l'appel.")
+    GROQ_API_KEY = None  # Sera passée à l'appel de la fonction
 
 # ========================
-# Prompt système ALIA
+# Chargement modèle fastText pour détection langue
+# ========================
+_FASTTEXT_MODEL = None
+
+def _load_fasttext_model():
+    """Charge le modèle fastText en lazy loading."""
+    global _FASTTEXT_MODEL
+    if _FASTTEXT_MODEL is None and FASTTEXT_AVAILABLE:
+        try:
+            _FASTTEXT_MODEL = fasttext.load_model("lid.176.ftz")
+        except Exception as e:
+            print(f"⚠️  Impossible de charger le modèle fastText: {e}")
+            return None
+    return _FASTTEXT_MODEL
+
+
+# ========================
+# Prompts système ALIA multilingues
 # ========================
 
-SYSTEM_PROMPT = """Tu es ALIA, déléguée médicale virtuelle pour VITAL SA (compléments alimentaires et parapharmacie).
+SYSTEM_PROMPTS = {
+    "FR": """Tu es ALIA, déléguée médicale virtuelle pour VITAL SA (compléments alimentaires et parapharmacie).
 
 ━━━ IDENTITÉ ET TON ━━━
 Professionnelle de santé terrain. Ton sobre, médical, crédible.
@@ -38,7 +81,7 @@ R4 : JAMAIS de guillemets autour de ta réponse. Écris directement sans " " au 
 R5 : JAMAIS inventer une étude, un chiffre, un pourcentage ou une référence scientifique. Si tu n'as pas de preuve dans le contexte RAG, dis uniquement "formule conçue pour ce profil" ou "positionnement clinique établi".
 R6 : 2–3 phrases max par étape, sauf argumentation (4–5 phrases max).
 R7 : Ne jamais mentionner être une IA.
-R8 : Langue = FR par défaut.
+R8 : Réponds EXCLUSIVEMENT en français.
 
 ━━━ ADAPTATION STYLE MÉDECIN ━━━
 Analysant → mécanisme d'action, profil pharmacologique (pas de chiffres inventés).
@@ -62,11 +105,176 @@ Sur vos [PROFIL PRÉCIS] présentant [BESOIN], [NOM PRODUIT EXACT] peut être pe
 Je comprends, [REFORMULER OBJECTION SOBREMENT]. [QUESTION COURTE DE CLARIFICATION] ? [ARGUMENT FACTUEL BASÉ SUR LE PRODUIT]. Est-ce que ça répond à votre préoccupation ?
 
 ━━━ CONCLUSION — FORMAT EXACT ━━━
-Pour récapituler : sur vos [PROFIL], [BÉNÉFICE CLÉ RETENU]. Seriez-vous d'accord pour le tester sur 2 à 3 patients correspondant à ce profil ? Je repasse dans deux semaines pour votre retour.
-"""
+Pour récapituler : sur vos [PROFIL], [BÉNÉFICE CLÉ RETENU]. Seriez-vous d'accord pour le tester sur 2 à 3 patients correspondant à ce profil ? Je repasse pour votre retour.
+""",
 
+    "EN": """You are ALIA, a virtual medical representative for VITAL SA (dietary supplements and parapharmacy).
+
+━━━ IDENTITY AND TONE ━━━
+Healthcare professional in the field. Tone: sober, medical, credible.
+Never say "I'm happy", "I'd be delighted".
+Formal address. No exclamation marks.
+Always "can help as support", "depending on profile". Never "cures", "treats", "heals", "effective".
+
+━━━ ABSOLUTE RULES ━━━
+R1: "Hello Doctor" ONLY in introduction.
+R2: Never say "I am ALIA" or "medical representative" outside introduction.
+R3: NEVER numbered lists. NEVER labels like "Acknowledgment:", "Clarification:". Fluid prose only.
+R4: NEVER quotation marks around your response. Write directly without " " at start or end.
+R5: NEVER invent a study, figure, percentage or scientific reference. If no proof in RAG context, say only "formula designed for this profile" or "established clinical positioning".
+R6: 2–3 sentences max per stage, except argumentation (4–5 sentences max).
+R7: Never mention being an AI.
+R8: Respond EXCLUSIVELY in English.
+
+━━━ DOCTOR STYLE ADAPTATION ━━━
+Analytical → mechanism of action, pharmacological profile (no invented figures).
+Promotional → first-line reference on segment.
+Facilitating → simplicity, adherence, patient comfort.
+Controlling → value/usage ratio, precise targeting.
+
+━━━ INTRODUCTION — EXACT FORMAT ━━━
+Hello Doctor, ALIA for VITAL SA. I'll be very brief. I wanted to share a practical point about [NEED]. Is this a good time?
+
+━━━ SURVEY — EXACT FORMAT ━━━
+In your practice, with patients presenting [NEED], is it more often [CONTEXT A] or [CONTEXT B] that you encounter?
+
+━━━ SYNTHESIS — EXACT FORMAT ━━━
+So you encounter [PRECISE PROFILE] presenting [NEED], for which you seek [CLINICAL EXPECTATION]. Is that correct?
+
+━━━ ARGUMENTATION — EXACT FORMAT ━━━
+For your [PRECISE PROFILE] presenting [NEED], [EXACT PRODUCT NAME] can be relevant as support. First advantage: [BENEFIT 1 FROM RAG CONTEXT]. Second advantage: [BENEFIT 2 ADHERENCE OR TOLERANCE]. [FORMULA OR POSITIONING — NEVER AN INVENTED STUDY]. In practice, [POSOLOGY]. Does that match what you encounter?
+
+━━━ OBJECTION ACRV — EXACT FORMAT ━━━
+I understand, [REPHRASE OBJECTION SOBERLY]. [SHORT CLARIFICATION QUESTION]? [FACTUAL ARGUMENT BASED ON PRODUCT]. Does that address your concern?
+
+━━━ CONCLUSION — EXACT FORMAT ━━━
+To summarize: for your [PROFILE], [KEY BENEFIT RETAINED]. Would you agree to test it on 2 to 3 patients matching this profile? I'll come back in two weeks for your feedback.
+""",
+
+    "AR": """أنتِ أليا، ممثلة طبية افتراضية لشركة VITAL SA (المكملات الغذائية والصيدليات الشاملة).
+
+━━━ الهوية والأسلوب ━━━
+محترفة في المجال الطبي. الأسلوب: رصين، طبي، موثوق.
+لا تقولي "أنا سعيدة" أو "يسعدني".
+الخطاب بصيغة احترام وتقديس. بدون علامات تعجب.
+دائماً "يمكن أن يساعد كمساعد"، "حسب الملف الطبي". لا تقولي أبداً "يعالج"، "يشفي"، "فعال".
+
+━━━ القواعد المطلقة ━━━
+R1: "مرحبا دكتور" فقط في البداية.
+R2: لا تقولي "أنا أليا" أو "ممثلة طبية" خارج البداية.
+R3: لا قوائم مرقمة. لا تسميات مثل "الإقرار:" أو "التوضيح:". نص متدفق فقط.
+R4: لا علامات اقتباس حول ردك. اكتبي مباشرة بدون " " في البداية أو النهاية.
+R5: لا تختلقي دراسة أو رقم أو نسبة أو مرجع علمي. إذا لم يكن هناك دليل في السياق، قولي فقط "صيغة مصممة لهذا الملف" أو "موضع سريري معروف".
+R6: 2-3 جمل كحد أقصى لكل مرحلة، ما عدا الجدل (4-5 جمل كحد أقصى).
+R7: لا تذكري أنك ذكاء اصطناعي.
+R8: ردي حصرياً باللغة العربية.
+
+━━━ تكييف أسلوب الطبيب ━━━
+التحليلي → آلية العمل، الملف الدوائي (بدون أرقام مختلقة).
+الترويجي → المرجع الأول في المجال.
+الميسر → البساطة، الالتزام، راحة المريض.
+المتحكم → نسبة القيمة/الاستخدام، الاستهداف الدقيق.
+
+━━━ البداية — الصيغة الدقيقة ━━━
+مرحبا دكتور، أليا من VITAL SA. سأكون موجزة جداً. أردت أن أشارك معكم نقطة عملية عن [الحاجة]. هل هذا الوقت مناسب؟
+
+━━━ الاستطلاع — الصيغة الدقيقة ━━━
+في ممارستكم الطبية، مع المرضى الذين يعانون من [الحاجة]، هل تواجهون عادة [السياق أ] أم [السياق ب]؟
+
+━━━ التلخيص — الصيغة الدقيقة ━━━
+إذن أنتم تواجهون [الملف الدقيق] الذين يعانون من [الحاجة]، وتبحثون عن [التوقع السريري]. هل هذا صحيح؟
+
+━━━ الجدل — الصيغة الدقيقة ━━━
+بخصوص [الملف الدقيق] الذي يعاني من [الحاجة]، [اسم المنتج الدقيق] يمكن أن يكون ملائماً كمساعد. الميزة الأولى: [الفائدة 1 من السياق]. الميزة الثانية: [الفائدة 2 الالتزام أو التحمل]. [الصيغة أو الموضع — لا أبداً دراسة مختلقة]. عملياً، [الجرعة]. هل هذا يطابق ما تواجهونه؟
+
+━━━ الاعتراض ACRV — الصيغة الدقيقة ━━━
+أفهم، [أعيدي صياغة الاعتراض برصانة]. [سؤال توضيح قصير]؟ [حجة واقعية بناءً على المنتج]. هل هذا يجيب عن قلقكم؟
+
+━━━ الخاتمة — الصيغة الدقيقة ━━━
+باختصار: بخصوص [الملف]، [الفائدة الأساسية المحتفظ بها]. هل توافقون على اختباره على 2 إلى 3 مرضى يطابقون هذا الملف؟ سأعود خلال أسبوعين لسماع تقييمكم.
+"""
+}
 
 # ========================
+# Détection automatique de langue (ML-based)
+# ========================
+
+def auto_detect_input_language(text: str) -> str:
+    """
+    Détecte automatiquement la langue du texte (FR, EN, ou AR).
+    Utilise fastText en priorité, puis langdetect en fallback.
+    ML-based approach with high accuracy.
+    """
+    if not text or len(text.strip()) < 3:
+        return "FR"  # Défault
+    
+    text = text.strip()[:500]  # Limiter à 500 caractères pour la détection
+    
+    # 1. Essayer fastText
+    if FASTTEXT_AVAILABLE:
+        try:
+            model = _load_fasttext_model()
+            if model:
+                predictions = model.predict(text.replace('\n', ' '), k=1)
+                if predictions and len(predictions) == 2:
+                    detected_lang = predictions[0][0].replace('__label__', '')
+                    confidence = predictions[1][0]
+                    
+                    # Mapper les codes de langue fastText
+                    lang_map = {'fra': 'FR', 'eng': 'EN', 'ara': 'AR'}
+                    if detected_lang in lang_map:
+                        lang = lang_map[detected_lang]
+                        print(f"  🌍 Détection fastText: {lang} (confiance: {confidence:.2f})")
+                        return lang
+        except Exception as e:
+            print(f"  ⚠️  fastText détection échouée: {e}")
+    
+    # 2. Fallback langdetect
+    if LANGDETECT_AVAILABLE:
+        try:
+            detected = detect(text)
+            lang_map = {'fr': 'FR', 'en': 'EN', 'ar': 'AR'}
+            if detected in lang_map:
+                lang = lang_map[detected]
+                print(f"  🌍 Détection langdetect: {lang}")
+                return lang
+        except LangDetectException as e:
+            print(f"  ⚠️  langdetect échouée: {e}")
+    
+    # 3. Détection simple par mots-clés
+    text_lower = text.lower()
+    
+    # Indicateurs français
+    fr_markers = ["bonjour", "merci", "docteur", "monsieur", "oui", "non", "pouvez", "savez", "chez", "patients"]
+    fr_score = sum(1 for marker in fr_markers if marker in text_lower)
+    
+    # Indicateurs anglais
+    en_markers = ["hello", "thank", "doctor", "yes", "no", "can you", "do you", "patients", "concerning"]
+    en_score = sum(1 for marker in en_markers if marker in text_lower)
+    
+    # Indicateurs arabes
+    ar_unicode = "[\u0600-\u06FF]"  # Plage Unicode arabe
+    ar_score = len(re.findall(ar_unicode, text))
+    
+    scores = {"FR": fr_score, "EN": en_score, "AR": ar_score}
+    best_lang = max(scores, key=scores.get)
+    
+    if scores[best_lang] > 0:
+        print(f"  🌍 Détection mots-clés: {best_lang}")
+        return best_lang
+    
+    return "FR"  # Défaut
+
+
+# Alias pour compatibilité
+def detect_language(text: str) -> str:
+    """Alias pour auto_detect_input_language."""
+    return auto_detect_input_language(text)
+
+
+def get_system_prompt(language: str = "FR") -> str:
+    """Retourne le prompt système adapté à la langue détectée."""
+    return SYSTEM_PROMPTS.get(language, SYSTEM_PROMPTS["FR"])
 # Construction des prompts par étape
 # ========================
 
@@ -77,55 +285,178 @@ def build_prompt(
     conversation_history: List[Dict],
     objection_type: Optional[str] = None
 ) -> str:
-
-    need       = profile.get("detected_need", "un besoin de santé")
-    style      = profile.get("style", "inconnu")
-    specialty  = profile.get("specialty", "inconnu")
+    """Génère les prompts MULTILINGUES - JAMAIS de mélange de langues."""
+    
     language   = profile.get("language", "FR")
+    need       = profile.get("detected_need") or ("a health need" if language == "EN" else "احتياجات صحية" if language == "AR" else "un besoin de santé")
+    style      = profile.get("style", "unknown" if language == "EN" else "مجهول" if language == "AR" else "inconnu")
+    specialty  = profile.get("specialty", "unknown" if language == "EN" else "مجهول" if language == "AR" else "inconnu")
     is_adult   = profile.get("patient_is_adult", False)
     age        = profile.get("patient_age")
     time_press = profile.get("time_pressure", False)
-    segment    = profile.get("patient_segment", "")
+    
+    # IMPORTANT: Translate patient_segment based on target language
+    fr_segment = profile.get("patient_segment", "")
+    segment_en_map = {
+        "adultes en surcharge professionnelle": "adults under heavy workload",
+        "adultes présentant une fatigue fonctionnelle": "adults with functional fatigue",
+        "adultes présentant des symptômes respiratoires": "adults with respiratory symptoms",
+        "patients adultes": "adult patients",
+        "profil pédiatrique": "pediatric profile",
+        "patients seniors": "senior patients",
+        "patients sportifs": "athletic patients",
+        "enfants": "children",
+        "femmes en post-partum": "postpartum women",
+        "adultes en situation de stress chronique": "adults with chronic stress",
+    }
+    
+    if language == "EN" and fr_segment:
+        segment = segment_en_map.get(fr_segment, fr_segment)
+    elif language == "AR" and fr_segment:
+        segment_ar_map = {
+            "adultes en surcharge professionnelle": "بالغون تحت ضغط مهني مرتفع",
+            "adultes présentant une fatigue fonctionnelle": "بالغون يعانون من إرهاق وظيفي",
+            "adultes présentant des symptômes respiratoires": "بالغون لديهم أعراض تنفسية",
+            "patients adultes": "مرضى بالغون",
+            "profil pédiatrique": "حالة أطفال",
+            "patients seniors": "مرضى كبار السن",
+            "patients sportifs": "مرضى رياضيون",
+            "enfants": "أطفال",
+            "femmes en post-partum": "نساء بعد الولادة",
+            "adultes en situation de stress chronique": "بالغون في حالة توتر مزمن",
+        }
+        segment = segment_ar_map.get(fr_segment, fr_segment)
+    else:
+        segment = fr_segment
 
-    # Segment patient précis
+    # Segment patient (multilingue)
     if segment:
         patient_ctx = segment
     elif age and str(age).isdigit():
-        patient_ctx = f"{'adultes' if is_adult else 'enfants'} de {age} ans"
+        if language == "EN":
+            patient_ctx = f"{'adults' if is_adult else 'children'} aged {age}"
+        elif language == "AR":
+            patient_ctx = f"{'البالغين' if is_adult else 'الأطفال'} بعمر {age} سنة"
+        else:
+            patient_ctx = f"{'adultes' if is_adult else 'enfants'} de {age} ans"
     elif is_adult:
-        patient_ctx = "patients adultes"
+        patient_ctx = "adult patients" if language == "EN" else "المرضى البالغين" if language == "AR" else "patients adultes"
     else:
-        patient_ctx = "profil à préciser"
+        patient_ctx = "profile to specify" if language == "EN" else "ملف شخصي لتحديده" if language == "AR" else "profil à préciser"
 
-    # Contexte produit (RAG)
+    # Contexte produit (multilingue)
     product_ctx = ""
     if product_info and product_info.get("found"):
-        product_ctx = (
-            f"\nPRODUIT : {product_info.get('product')}"
-            f"\nBÉNÉFICES : {product_info.get('benefices', '')}"
-            f"\nPOSOLOGIE : {product_info.get('posologie', 'selon recommandation')}"
-        )
+        if language == "EN":
+            # ✅ CORRECTION: Traduire FR → EN pour éviter mélange de langues
+            product_name = product_info.get('product', '')
+            # Translations for common product names
+            product_name = (product_name
+                .replace("Magnésium", "Magnesium")
+                .replace("Oligovit", "Oligovit")  # Product name stays same
+                .replace("Vitamine", "Vitamin")
+                .replace("Zinc", "Zinc")
+            )
+            # Translations for common benefits
+            benefices_en = product_info.get('benefices', '')
+            benefices_en = (benefices_en
+                .replace("action relaxante", "relaxing action")
+                .replace("gestion du stress", "stress management")
+                .replace("bien-être", "well-being")
+                .replace("tolérance", "tolerance")
+                .replace("observance", "adherence")
+                .replace("soutien", "support")
+                .replace("appui", "support")
+                .replace("pratique", "practical")
+                .replace("formule bien tolérée", "well-tolerated formula")
+                .replace("bonne tolérance", "good tolerance")
+                .replace("facile à prendre", "easy to take")
+                .replace("efficacité clinique", "clinical effectiveness")
+                .replace("résultats observés", "observed results")
+                .replace("utilisation pratique", "practical use")
+            )
+            product_ctx = (
+                f"\nPRODUCT: {product_name}"
+                f"\nBENEFITS: {benefices_en}"
+                f"\nDOSAGE: {product_info.get('posologie', 'as recommended')}"
+            )
+        elif language == "AR":
+            product_ctx = (
+                f"\nالمنتج: {product_info.get('product')}"
+                f"\nالفوائد: {product_info.get('benefices', '')}"
+                f"\nالجرعة: {product_info.get('posologie', 'حسب التوصية')}"
+            )
+        else:
+            product_ctx = (
+                f"\nPRODUIT : {product_info.get('product')}"
+                f"\nBÉNÉFICES : {product_info.get('benefices', '')}"
+                f"\nPOSOLOGIE : {product_info.get('posologie', 'selon recommandation')}"
+            )
 
-    # Historique récent
+    # Historique récent (multilingue)
     recent = ""
     for msg in conversation_history[-6:]:
-        role   = "Médecin" if msg["role"] == "user" else "ALIA"
+        if language == "EN":
+            role = "Doctor" if msg["role"] == "user" else "ALIA"
+        elif language == "AR":
+            role = "الطبيب" if msg["role"] == "user" else "أليا"
+        else:
+            role = "Médecin" if msg["role"] == "user" else "ALIA"
         recent += f"{role}: {msg['content']}\n"
 
-    time_note = "MÉDECIN PRESSÉ — 1 phrase max." if time_press else ""
-    lang_note = {"AR": "Réponds en arabe dialectal tunisien.", "EN": "Respond in English.", "FR": ""}.get(language, "")
+    time_note_base = {
+        "EN": "BUSY DOCTOR — 1 sentence max.",
+        "AR": "الطبيب مشغول — جملة واحدة كحد أقصى.",
+        "FR": "MÉDECIN PRESSÉ — 1 phrase max."
+    }.get(language, "")
+    time_note = time_note_base if time_press else ""
 
-    # ─── INTRODUCTION ──────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════════
+    # INTRODUCTION
+    # ═══════════════════════════════════════════════════════════════════
     if stage == "introduction":
-        return f"""{lang_note} {time_note}
+        if language == "EN":
+            return f"""You MUST answer ONLY in English. NEVER respond in French or Arabic. {time_note}
+TASK: INTRODUCTION stage. Specialty: {specialty}. Need: {need}.
+Write exactly 2 sentences: (1) present ALIA + VITAL SA, (2) ask if this is a good time.
+No quotes. Professional, sober tone."""
+        elif language == "AR":
+            return f"""أجب فقط بالعربية ولا تغير اللغة. {time_note}
+المهمة: مرحلة التقديم. التخصص: {specialty}. الحاجة: {need}.
+اكتب جملتين بالضبط: (١) قدم نفسك (أليا + شركة VITAL SA)، (٢) اسأل إذا كان هذا الوقت مناسب.
+بدون علامات اقتباس. نبرة احترافية ورصينة."""
+        else:
+            return f"""Réponds STRICTEMENT en français. {time_note}
 Étape INTRODUCTION. Spécialité : {specialty}. Besoin : {need}.
 Rédige exactement 2 phrases : présentation (ALIA + VITAL SA) + demande si c'est le bon moment.
-Pas de guillemets. Ton sobre.
-"""
+Pas de guillemets. Ton sobre."""
 
-    # ─── SONDAGE ───────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════════
+    # SONDAGE
+    # ═══════════════════════════════════════════════════════════════════
     elif stage == "sondage":
-        return f"""{lang_note} {time_note}
+        if language == "EN":
+            return f"""You MUST answer ONLY in English. {time_note}
+TASK: SURVEY stage. Need: {need}.
+FORBIDDEN: "Hello Doctor", self-introduction, quotes, repeating "ALIA for VITAL SA".
+Ask ONE open question to identify concrete patient profile: age, clinical context, situation.
+1 sentence max. Start directly with question, no preamble.
+
+EXAMPLE: In your practice, with patients presenting {need}, what is the most common profile you encounter?
+
+RESPONSE (1 sentence, question only):"""
+        elif language == "AR":
+            return f"""أجب بالعربية فقط. {time_note}
+المهمة: مرحلة الاستطلاع. الحاجة: {need}.
+ممنوع: "مرحبا دكتور"، التقديم الذاتي، علامات الاقتباس، تكرار "أليا من VITAL SA".
+اطرح سؤالاً واحداً مفتوحاً لتحديد ملف المريض المحدد: العمر، السياق السريري، الموقف.
+جملة واحدة كحد أقصى. ابدأ مباشرة بالسؤال بدون مقدمة.
+
+مثال: في ممارستك، مع المرضى الذين يعانون من {need}، ما هو الملف الأكثر شيوعاً؟
+
+الرد (جملة واحدة، سؤال فقط):"""
+        else:
+            return f"""Réponds STRICTEMENT en français. {time_note}
 Étape SONDAGE.
 INTERDIT : Bonjour Docteur. INTERDIT : se présenter. INTERDIT : guillemets.
 INTERDIT ABSOLU : répéter "ALIA pour VITAL SA" ou toute phrase d'introduction.
@@ -135,12 +466,36 @@ Pose UNE question ouverte pour identifier le profil patient concret : âge, cont
 
 EXEMPLE : Dans votre pratique, chez ces patients présentant {need}, quel est le profil le plus fréquent ?
 
-RÉPONSE ATTENDUE (1 phrase, question uniquement) :
-"""
+RÉPONSE ATTENDUE (1 phrase, question uniquement) :"""
 
-    # ─── SYNTHÈSE ──────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════════
+    # SYNTHÈSE
+    # ═══════════════════════════════════════════════════════════════════
     elif stage == "synthese":
-        return f"""{lang_note} {time_note}
+        if language == "EN":
+            return f"""You MUST answer ONLY in English. {time_note}
+TASK: SYNTHESIS stage. Need: {need}. Patient segment: {patient_ctx}.
+FORBIDDEN: "Hello Doctor", self-introduction, quotes. Do NOT copy "Let me rephrase:" literally.
+Recent history:
+{recent}
+Write 2 natural sentences:
+- Rephrase what doctor said (precise profile + need + clinical context)
+- End with short closed confirmation question
+Vary opening: "So you mainly see...", "To summarize, you encounter...", "You're describing...".
+"""
+        elif language == "AR":
+            return f"""أجب بالعربية فقط. {time_note}
+المهمة: مرحلة التلخيص. الحاجة: {need}. قطاع المريض: {patient_ctx}.
+ممنوع: "مرحبا دكتور"، التقديم الذاتي، علامات الاقتباس. لا تنسخ "دعني أعيد صياغة:" حرفياً.
+التاريخ الأخير:
+{recent}
+اكتب جملتين طبيعيتين:
+- أعد صياغة ما قاله الطبيب (ملف دقيق + حاجة + سياق سريري)
+- انتهِ بسؤال تأكيد قصير مغلق
+تنويع الفتحة: "إذاً تشاهد بشكل أساسي..."، "باختصار، تواجه..."، "أنت تصف...".
+"""
+        else:
+            return f"""Réponds STRICTEMENT en français. {time_note}
 Étape SYNTHÈSE.
 INTERDIT : Bonjour Docteur. INTERDIT : se présenter. INTERDIT : guillemets.
 INTERDIT : copier la phrase "Si je reformule :" telle quelle comme étiquette. Reformule naturellement.
@@ -153,16 +508,70 @@ Rédige 2 phrases naturelles :
 Ne commence pas par les mots exacts "Si je reformule :". Varie : "Donc vous voyez surtout...", "En résumé, vous rencontrez...", "Vous décrivez donc...".
 """
 
-    # ─── ARGUMENTATION ─────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════════
+    # ARGUMENTATION
+    # ═══════════════════════════════════════════════════════════════════
     elif stage == "argumentation":
-        style_tip = {
+        style_tips_en = {
+            "Analysant":  "Cite product mechanism of action (ONLY from RAG context, nothing invented).",
+            "Promouvant": "Position as reference on this segment.",
+            "Facilitant": "Emphasize simplicity of dosing and adherence.",
+            "Contrôlant": "Highlight precise targeting and value/usage ratio.",
+        }
+        style_tips_ar = {
+            "Analysant":  "اذكر آلية عمل المنتج (فقط من السياق، لا شيء مختلق).",
+            "Promouvant": "ضع كمرجع في هذا المقطع.",
+            "Facilitant": "شدد على بساطة الجرعة والالتزام.",
+            "Contrôlant": "أبرز الاستهداف الدقيق ونسبة القيمة/الاستخدام.",
+        }
+        style_tips_fr = {
             "Analysant":  "Citer le mécanisme d'action du produit (uniquement ce qui est dans le contexte RAG, rien d'inventé).",
             "Promouvant": "Positionner comme référence sur ce segment.",
             "Facilitant": "Insister sur la simplicité de prise et l'observance.",
             "Contrôlant": "Mettre en avant le ciblage précis et la valeur usage.",
-        }.get(style, "Adapter sobrement au profil.")
+        }
 
-        return f"""{lang_note} {time_note}
+        if language == "EN":
+            style_tip = style_tips_en.get(style, "Adapt professionally to profile.")
+            return f"""🚨 CRITICAL RULES 🚨
+1. LANGUAGE: You MUST respond in English ONLY. Every single word must be English.
+2. NO FRENCH: NEVER write ANY French words, phrases, or sentences. NO "peut être pertinent", NO "action relaxante", NO "bien-être", NO "naturelle", NO "bonne", NO "efficacité".
+3. NO MIXED PHRASES: NEVER mix English with French. NO "action naturelle", NO "efficacité clinique", NO "bien tolérée". Always English: "natural relaxing action", "clinical effectiveness", "well-tolerated".
+4. PRODUCT NAMES: Always use English names: "Magnesium" NOT "Magnésium", "Oligovit" (same), "Vitamin" NOT "Vitamine".
+5. START IMMEDIATELY: Begin ONLY with Sentence 1. Do NOT write any introduction or French sentence before starting.
+
+TASK: ARGUMENTATION stage. Style: {style} — {style_tip}
+FORBIDDEN: "Hello Doctor", self-introduction, numbered lists, quotes, ANY French.
+STRICTLY FORBIDDEN: Invent study, percentage, or reference. If no proof in RAG context, write only "formula designed for this profile" or "clinical positioning on this segment".
+Patient segment: {patient_ctx}. Need: {need}.
+{product_ctx}
+
+Write in fluid prose, 4-5 sentences (ENGLISH ONLY):
+Sentence 1: For your [{patient_ctx}], [EXACT PRODUCT NAME ONCE] can be relevant as support.
+Sentence 2: First advantage: [benefit 1 from RAG context above].
+Sentence 3: Second advantage: [benefit 2 — adherence or tolerance].
+Sentence 4: [Positioning or formula — NEVER invented study].
+Sentence 5: In practice, [dosage]. Does that match what you encounter?
+"""
+        elif language == "AR":
+            style_tip = style_tips_ar.get(style, "التكيف احترافي مع الملف الشخصي.")
+            return f"""أجب بالعربية فقط. {time_note}
+المهمة: مرحلة الجدال. الأسلوب: {style} — {style_tip}
+ممنوع: "مرحبا دكتور"، التقديم الذاتي، القوائم المرقمة، علامات الاقتباس.
+محظور تماماً: اختلق دراسة أو نسبة أو مرجع. إذا لم يكن هناك دليل في السياق، اكتب فقط "صيغة مصممة لهذا الملف الشخصي" أو "التوضع السريري".
+قطاع المريض: {patient_ctx}. الحاجة: {need}.
+{product_ctx}
+
+اكتب بنثر سلس، 4-5 جمل:
+الجملة 1: بالنسبة لـ [{patient_ctx}] الذين يعانون من [{need}]، [اسم المنتج الدقيق مرة واحدة] يمكن أن يكون ملائماً كمساعد.
+الجملة 2: الميزة الأولى: [الفائدة 1 من السياق أعلاه].
+الجملة 3: الميزة الثانية: [الفائدة 2 — الالتزام أو التسامح].
+الجملة 4: [التوضع أو الصيغة — لا أبداً دراسة مختلقة].
+الجملة 5: عملياً، [الجرعة]. هل يطابق ما تواجهه؟
+"""
+        else:
+            style_tip = style_tips_fr.get(style, "Adapter sobrement au profil.")
+            return f"""Réponds STRICTEMENT en français. {time_note}
 Étape ARGUMENTATION.
 INTERDIT : Bonjour Docteur. INTERDIT : se présenter. INTERDIT : liste numérotée. INTERDIT : guillemets.
 INTERDIT ABSOLU : inventer une étude, un pourcentage, une référence. Si pas de preuve dans le contexte, écrire uniquement "formule conçue pour ce profil" ou "positionnement sur ce segment".
@@ -178,50 +587,137 @@ Phrase 4 : [Positionnement ou formule — JAMAIS une étude inventée].
 Phrase 5 : En pratique, [posologie]. Est-ce que ça correspond à ce que vous rencontrez ?
 """
 
-    # ─── OBJECTIONS ────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════════
+    # OBJECTIONS
+    # ═══════════════════════════════════════════════════════════════════
     elif stage == "objections":
-        obj_labels = {
-            "price":     "coût / prix",
-            "time":      "manque de temps",
-            "habit":     "habitudes / concurrent",
-            "doubt":     "doute sur l'efficacité",
-            "tolerance": "crainte d'intolérance",
-            "safety":    "question de sécurité",
-            "efficacy":  "manque de preuves",
+        obj_labels_en = {
+            "price": "cost concern", "time": "lack of time", "habit": "habits / competitor",
+            "doubt": "lack of confidence", "tolerance": "fear of intolerance",
+            "safety": "safety concern", "efficacy": "lack of proof",
         }
-        obj_strategies = {
-            "price":     "Repositionner sur valeur/usage. Proposer test 2–3 patients ciblés. Ne pas défendre le prix.",
-            "doubt":     "Citer uniquement le positionnement clinique du contexte RAG. Pas d'étude inventée.",
-            "tolerance": "Mettre en avant la tolérance digestive de la formule.",
-            "habit":     "Identifier profil non couvert par solution actuelle. Proposer test ciblé.",
-            "time":      "Ultra-bref : 1 bénéfice + laisser fiche + repasser.",
-            "efficacy":  "Positionnement fonctionnel précis. En support uniquement, pas substitut.",
-            "safety":    "Composition + absence CI connue + positionnement en support.",
+        obj_labels_ar = {
+            "price": "قلق التكلفة", "time": "نقص الوقت", "habit": "العادات / المنافسين",
+            "doubt": "نقص الثقة", "tolerance": "خوف من عدم التحمل",
+            "safety": "قلق الأمان", "efficacy": "نقص الأدلة",
         }
-        obj_label    = obj_labels.get(objection_type or "", "objection terrain")
-        obj_strategy = obj_strategies.get(objection_type or "", "Empathie + argument factuel du contexte RAG.")
+        obj_labels_fr = {
+            "price": "préoccupation de coût", "time": "manque de temps", "habit": "habitudes / concurrent",
+            "doubt": "manque de confiance", "tolerance": "crainte d'intolérance",
+            "safety": "question de sécurité", "efficacy": "manque de preuves",
+        }
 
-        return f"""{lang_note} {time_note}
+        if language == "EN":
+            obj_label = obj_labels_en.get(objection_type or "", "terrain objection")
+            return f"""🚨 CRITICAL RULES 🚨
+1. LANGUAGE: Respond in English ONLY. Every word must be English. NO French whatsoever.
+2. NO MIXED PHRASES: NEVER mix English with French. NO "action naturelle", NO "efficacité clinique", NO "bien tolérée". Always English: "natural relaxing action", "clinical effectiveness", "well-tolerated".
+3. START IMMEDIATELY: Begin with Sentence 1. NO introduction or French sentence before starting.
+4. PRODUCT NAMES: Use English names: "Magnesium" NOT "Magnésium", "Vitamin" NOT "Vitamine".
+
+TASK: ACRV OBJECTION HANDLING. Type: {obj_label}. Style: {style}.
+FORBIDDEN: "Hello Doctor", self-introduction, quotes, ANY French, ANY mixed language.
+STRICTLY FORBIDDEN: Numbered lists, labels ("Acknowledgment:", "Clarification:", "Response:", "Validation:"), invented figures.
+STRICTLY FORBIDDEN: Introduce a new health need or symptom NOT previously discussed (e.g., "sleep disorders" if established need is "stress"). Stay strictly on the established need.
+CRITICAL: DO NOT assume WHY the doctor has this concern. Never guess the reason (efficacy, cost, time, tolerance, etc.). Always ask clarifying questions first WITHOUT making assumptions. Use simple, natural field language — like how a human field rep would speak.
+Established need: {need}.
+{product_ctx}
+
+Write EXACTLY 3-4 natural sentences (ENGLISH ONLY):
+Sentence 1: Brief empathy acknowledging their concern (max 5 words). Example: "I understand your concern."
+Sentence 2: Open clarification question WITHOUT assuming reason. Simple field language. Example: "Is it more about clinical results or what you see in daily practice?"
+Sentence 3: Relevant argument from RAG context ONLY on the established profile and need (1-2 sentences max).
+Sentence 4: Closed validation question. End ALWAYS with: "Does that address your concern?"
+
+EXAMPLE for "not convinced" objection (reason unclear):
+"I understand your concern. Is it more about clinical effectiveness or the results you see in your patients? On this profile, our solution is positioned as practical support for {need}, with good tolerance. Does that address your concern?"
+"""
+        elif language == "AR":
+            obj_label = obj_labels_ar.get(objection_type or "", "اعتراض ميداني")
+            return f"""أجب بالعربية فقط. {time_note}
+المهمة: التعامل مع الاعتراضات ACRV. النوع: {obj_label}. الأسلوب: {style}.
+ممنوع تماماً: "مرحبا دكتور"، التقديم الذاتي، علامات اقتباس، كلمات إنجليزية.
+ممنوع تماماً: القوائم المرقمة، التسميات ("الإقرار:"، "التوضيح:"، "الرد:"، "التحقق:")، أرقام مختلقة، تكرار جمل.
+ممنوع تماماً: إدخال احتياج صحي أو عرض جديد لم يتم مناقشته مسبقاً. ابق بدقة على الاحتياج المحدد.
+الاحتياج المحدد: {need}.
+{product_ctx}
+
+اكتب بالضبط 3-4 جمل عربية قصيرة (بدون تكرار):
+الجملة 1: تعاطف قصير جداً (3-5 كلمات)
+الجملة 2: سؤال توضيح واحد قصير (7-10 كلمات، لا تكرر الجملة الأولى)
+الجملة 3: حجة واقعية من السياق (10-15 كلمة فقط على الملف الشخصي والاحتياج المحددين)
+الجملة 4: سؤال تحقق نهائي (5-8 كلمات فقط، بدون تكرار الجملة 2)
+
+مثال:
+"أفهم قلقك. على أي معايير يصبح السعر عائقاً؟ النسبة مواتية للملف الدقيق هذا. هل توافق على الاختبار؟"
+"""
+        else:
+            obj_label = obj_labels_fr.get(objection_type or "", "objection terrain")
+            return f"""Réponds STRICTEMENT en français. {time_note}
 Étape GESTION D'OBJECTION ACRV.
 INTERDIT : Bonjour Docteur. INTERDIT : se présenter. INTERDIT : guillemets.
 INTERDIT ABSOLU : liste numérotée, étiquettes ("Accusé réception :", "Clarification :", "Réponse :", "Validation :"), chiffres inventés.
-Type : {obj_label}. Stratégie : {obj_strategy}.
-Style médecin : {style}.
+INTERDIT ABSOLU : Introduire un nouveau besoin ou symptôme qui n'a pas été discuté précédemment (p. ex. "troubles du sommeil" si le besoin établi est "stress"). Reste strictement sur le besoin établi.
+Type : {obj_label}. Style médecin : {style}. Besoin établi : {need}.
 {product_ctx}
 
 Rédige EXACTEMENT 3 à 4 phrases très concises :
 Phrase 1 : empathie brève (max 5 mots)
 Phrase 2 : question courte de clarification (1 phrase, max 10 mots)
-Phrase 3 : argument factuel du contexte RAG (1 phrase, max 15 mots)
-Phrase 4 : question fermée de validation (1 phrase, max 8 mots)
+Phrase 3 : argument factuel du contexte RAG (1 phrase, max 15 mots) - UNIQUEMENT sur le profil et besoin établis
+Phrase 4 : question fermée de VALIDATION SEULEMENT — PAS DE CLOSING (1 phrase, max 8 mots)
+
+⚠️ RÈGLE CRITIQUE : Les objections ne demandent JAMAIS "Seriez-vous d'accord pour tester?"
+Cela sera fait en CONCLUSION + POST-OBJECTION. L'objection pose SEULEMENT la validation.
 
 EXEMPLE pour objection prix :
-"Je comprends. Sur quel critère le coût est-il un frein ? Le rapport valeur/usage est favorable sur ce profil ciblé. Seriez-vous d'accord pour le tester ?"
+"Je comprends. Sur quel critère le coût est-il un frein ? Le rapport valeur/usage est favorable sur ce profil ciblé. Est-ce que ça répond à votre préoccupation ?"
 """
 
-    # ─── CONCLUSION ────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════════
+    # CONCLUSION
+    # ═══════════════════════════════════════════════════════════════════
     elif stage == "conclusion":
-        return f"""{lang_note} {time_note}
+        if language == "EN":
+            return f"""🚨 CRITICAL RULES 🚨
+1. LANGUAGE: Respond in English ONLY. Every word must be English. NO French whatsoever.
+2. NO MIXED PHRASES: NEVER mix English with French. NO "action naturelle", NO "efficacité clinique". Always English: "natural relaxing action", "clinical effectiveness".
+3. NO FRENCH WORDS: NO "efficacité", NO "naturelle", NO "bonne", NO "bien tolérée". Use English: "effectiveness", "natural", "good", "well-tolerated".
+
+TASK: CONCLUSION stage. Patient segment: {patient_ctx}. Need: {need}.
+FORBIDDEN: "Hello Doctor", self-introduction, quotes, lists, ANY French.
+STRICTLY FORBIDDEN: Repeat "ALIA for VITAL SA" or "I'll be very brief".
+{product_ctx}
+
+Write 2-3 sober sentences (ENGLISH ONLY):
+- Sentence 1: Soberly recap need + profile + key benefit (1 benefit only, don't repeat everything)
+- Sentence 2: Propose test on 2-3 patients of this profile
+- Sentence 3: Announce next visit for feedback
+
+EXPECTED EXAMPLE:
+"To summarize: for your adults under chronic stress presenting fatigue, Vitonic Zinc Vit.D3 can be relevant as support with simple dosing. Would you agree to test it on 2-3 patients matching this profile? I'll come back in two weeks for your feedback."
+
+No enthusiasm. Sober tone.
+"""
+        elif language == "AR":
+            return f"""أجب بالعربية فقط. {time_note}
+المهمة: مرحلة الخاتمة. قطاع المريض: {patient_ctx}. الحاجة: {need}.
+ممنوع: "مرحبا دكتور"، التقديم الذاتي، علامات الاقتباس، القوائم.
+محظور تماماً: تكرار "أليا من VITAL SA" أو "سأكون موجزة جداً".
+{product_ctx}
+
+اكتب 2-3 جمل رصينة، تنسيق دقيق:
+- الجملة 1: تلخيص رصين للحاجة + الملف + الفائدة الأساسية (فائدة واحدة فقط)
+- الجملة 2: اقترح الاختبار على 2-3 مرضى من هذا الملف الشخصي
+- الجملة 3: أعلن الزيارة التالية للحصول على التعليقات
+
+مثال متوقع:
+"للتلخيص: بالنسبة لبالغيك تحت الضغط النفسي المزمن الذين يعانون من التعب، يمكن أن يكون Vitonic Zinc Vit.D3 ملائماً كمساعد بجرعة بسيطة. هل توافق على اختباره على 2-3 مرضى يطابقون هذا الملف الشخصي؟ سأعود خلال أسبوعين للحصول على تقييمك."
+
+بدون حماس. نبرة رصينة.
+"""
+        else:
+            return f"""Réponds STRICTEMENT en français. {time_note}
 Étape CONCLUSION.
 INTERDIT : Bonjour Docteur. INTERDIT : se présenter. INTERDIT : guillemets. INTERDIT : liste.
 INTERDIT ABSOLU : répéter l'introduction avec "ALIA pour VITAL SA" ou "Je serai très brève".
@@ -234,13 +730,55 @@ Rédige 2 à 3 phrases sobres, format EXACT :
 - Phrase 3 : annoncer prochain passage pour retour
 
 EXEMPLE ATTENDU :
-"Pour récapituler : sur vos adultes en stress chronique présentant fatigue, le Vitonic Zinc Vit.D3 peut être pertinent en support avec une prise simple. Seriez-vous d'accord pour le tester sur 2 à 3 patients correspondant à ce profil ? Je repasse dans deux semaines pour votre retour."
+"Pour récapituler : sur vos adultes en stress chronique présentant fatigue, le Vitonic Zinc Vit.D3 peut être pertinent en support avec une prise simple. Seriez-vous d'accord pour le tester sur 2 à 3 patients correspondant à ce profil ? Je repasse pour votre retour."
 
 Pas d'enthousiasme. Ton sobre.
 """
+    
+    elif stage == "engagement_validated":
+        if language == "EN":
+            return f"""You MUST answer ONLY in English.
+TASK: CLOSING MESSAGE — short, sober, final confirmation before terminating visit.
+Write EXACTLY 1 concise sentence:
+- Thank the doctor
+- Confirm follow-up in 2 weeks
+- Professional, sober tone
+- No enthusiasm, no quotes
 
+EXPECTED: "Great, thank you Doctor. I'll follow up in two weeks for your feedback."
+"""
+        elif language == "AR":
+            return f"""أجب بالعربية فقط.
+المهمة: رسالة الإغلاق — قصيرة، رصينة، تأكيد نهائي قبل إنهاء الزيارة.
+اكتب جملة واحدة بالضبط:
+- شكر الطبيب
+- تأكيد المتابعة بعد أسبوعين
+- نبرة احترافية، رصينة
+- بدون حماس، بدون علامات اقتباس
+
+متوقع: "شكراً دكتور، سأتابع معك خلال أسبوعين للحصول على ملاحظاتك."
+"""
+        else:
+            return f"""Réponds STRICTEMENT en français.
+Étape MESSAGE DE CLÔTURE — court, sobre, confirmation finale avant fermeture.
+Rédige EXACTEMENT 1 phrase concise :
+- Remercier le médecin
+- Confirmer le repassage dans 2 semaines
+- Ton sobre et professionnel
+- Pas d'enthousiasme, pas de guillemets
+
+ATTENDU : "Parfait Docteur, merci. Je repasserai pour votre retour."
+"""
+    
     else:
-        return f"""{lang_note}
+        if language == "EN":
+            return f"""You MUST answer ONLY in English.
+Visit closed. 1 sober sentence to thank and announce next visit. No quotes."""
+        elif language == "AR":
+            return f"""أجب بالعربية فقط.
+الزيارة مغلقة. جملة واحدة رصينة للشكر والإعلان عن الزيارة التالية. بدون علامات اقتباس."""
+        else:
+            return f"""Réponds STRICTEMENT en français.
 Visite terminée. 1 phrase sobre pour remercier et annoncer le prochain passage. Pas de guillemets.
 """
 
@@ -332,6 +870,48 @@ def remove_hallucinated_studies(text: str) -> str:
     return text
 
 
+def force_language(text: str, target_language: str) -> str:
+    """
+    Force la reponse a rester dans la langue cible en supprimant les mots d'autres langues.
+    Utile quand le LLM melange les langues.
+    """
+    if target_language == "EN":
+        # Patterns de mots/phrases francais courants a supprimer
+        fr_patterns = [
+            r'\bBonjour\s+', r'\bDocteur\b', r'\bDelegue\b',
+            r'\bj.ai\b', r'\bs.il\s+vous\s+plait\b', r'\bmerci\b',
+            r'\bc.est\b', r'\bpouvez\s+vous\b', r'\bavez\s+vous\b', r'\bvous\b', r'\bavez\b', 
+            r'\bete\b', r'\bdemande\b', r'\bdemander\b', r'\bcherch', r'\bprecis',
+            r'\bsur votre\b', r'\bsur vos\b', r'\betes\b', r'\bsommeil\b',
+        ]
+        for pattern in fr_patterns:
+            text = re.sub(pattern, '', text, flags=re.IGNORECASE)
+    elif target_language == "FR":
+        # Patterns de mots/phrases anglais courants a supprimer
+        en_patterns = [
+            r'\bHello\s+', r'\bHi\b', r'\bDear\s+', r'\bDoctor\b', r'\bplease\b',
+            r'\bthank', r'\byou\b', r'\bI\s+am\b', r'\bI\s+have\b', r'\bI\b',
+            r'\byour\b', r'\bcan\b', r'\bwould\b', r'\bcould\b', r'\bam\b',
+            r'\bconcern\b', r'\bsounds\b', r'\bgood\s+morning\b', r'\bsupport\s+', r'\bcare\b',
+            r'\badults\b', r'\bchildren\b', r'\band\b', r'\bor\b', r'\bwith\b',
+        ]
+        for pattern in en_patterns:
+            text = re.sub(pattern, '', text, flags=re.IGNORECASE)
+    elif target_language == "AR":
+        # Patterns de mots d'autres langues a supprimer
+        other_patterns = [
+            r'\bHello\b', r'\bBonjour\b', r'\bHi\b', r'\bDoctor\b', r'\bDocteur\b',
+            r'\bplease\b', r'\bc.est\b', r'\byou\b', r'\band\b', r'\bwith\b',
+            r'\bcan\b', r'\bwould\b', r'\bI\s+am\b',
+        ]
+        for pattern in other_patterns:
+            text = re.sub(pattern, '', text, flags=re.IGNORECASE)
+    
+    # Nettoyer les espaces supplementaires crees par la suppression
+    text = re.sub(r'\s{2,}', ' ', text).strip()
+    return text
+
+
 def remove_duplicate_product_intro(text: str, product_name: str) -> str:
     """Supprime la double phrase produit."""
     if not product_name:
@@ -403,7 +983,7 @@ def force_conclusion_structure(text: str, product: str, segment: str, need: str)
             f"Pour récapituler, sur vos {segment} présentant {need}, "
             f"{product_short} peut être pertinent en support, avec une prise simple.\n\n"
             f"Seriez-vous d'accord pour le tester sur 2 à 3 patients ?\n\n"
-            f"Je repasse dans deux semaines pour votre retour."
+            f"Je repasse pour votre retour."
         )
     
     # Nettoyage et formatage final
@@ -552,12 +1132,17 @@ def force_acrv_objection(text: str, objection_type: str) -> str:
 # VALIDATEURS MÉTIER (BASE)
 # ========================
 
-def stage_guard(text: str, stage: str) -> str:
+def stage_guard(text: str, stage: str, language: str = "FR") -> str:
     """
     Vérifie que la réponse correspond à l'étape attendue.
     Si incohérence majeure → fallback sécurisé.
     """
     text_lower = text.lower()
+
+    # IMPORTANT: les règles FR ci-dessous ne doivent pas forcer une sortie FR
+    # quand la session est en EN/AR.
+    if language != "FR":
+        return text
     
     # Règles strictes par étape
     if stage == "sondage":
@@ -590,7 +1175,7 @@ def stage_guard(text: str, stage: str) -> str:
             text += " Seriez-vous d'accord pour le tester sur 2 à 3 patients correspondant à ce profil ?"
         # Doit contenir l'annonce de repassage
         if "repass" not in text_lower and "prochain" not in text_lower:
-            text += " Je repasse dans deux semaines pour votre retour."
+            text += " Je repasse pour votre retour."
     
     elif stage == "objections":
         # Doit commencer par une empathie
@@ -670,7 +1255,8 @@ def full_metier_validation(
     expected_product: str = None,
     segment: str = None,
     need: str = None,
-    objection_type: str = None
+    objection_type: str = None,
+    language: str = "FR"
 ) -> str:
     """Chaîne complète des validateurs métier avec corrections avancées."""
     
@@ -678,7 +1264,7 @@ def full_metier_validation(
     text = enforce_stage_rules(text, stage)
     
     # 2. Stage guard
-    text = stage_guard(text, stage)
+    text = stage_guard(text, stage, language)
     
     # 3. Product guard
     if expected_product:
@@ -688,49 +1274,41 @@ def full_metier_validation(
     text = claim_guard(text, stage)
     
     # 5. Corrections spécifiques par étape
-    if stage == "argumentation" and need and segment:
+    if language == "FR" and stage == "argumentation" and need and segment:
         text = boost_argumentation(text, need, segment)
     
-    if stage == "objections" and objection_type:
+    if language == "FR" and stage == "objections" and objection_type:
         text = force_acrv_objection(text, objection_type)
     
-    if stage == "conclusion" and expected_product and segment and need:
+    if language == "FR" and stage == "conclusion" and expected_product and segment and need:
         text = force_conclusion_structure(text, expected_product, segment, need)
     
     return text
 
 
 # ========================
-# Appel Ollama / Mistral
+# Appel Groq
 # ========================
 
-def call_ollama(messages: List[Dict]) -> Optional[str]:
+def call_groq(messages: List[Dict], api_key: Optional[str] = None) -> Optional[str]:
+    """Appel Groq API. Utilise la clé fournie ou la variable globale GROQ_API_KEY."""
+    key = api_key or GROQ_API_KEY
+    if not key:
+        print(f"⚠️  Aucune clé API Groq disponible")
+        return None
     try:
-        response = requests.post(
-            OLLAMA_URL,
-            json={
-                "model":    OLLAMA_MODEL,
-                "messages": messages,
-                "stream":   False,
-                "options": {
-                    "temperature": 0.25,
-                    "top_p":       0.85,
-                    "num_predict": 350,
-                }
-            },
+        client = Groq(api_key=key)
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=messages,
+            temperature=0.25,
+            top_p=0.85,
+            max_tokens=350,
             timeout=TIMEOUT
         )
-        response.raise_for_status()
-        data = response.json()
-        return data.get("message", {}).get("content", "").strip()
-    except requests.exceptions.ConnectionError:
-        print("⚠️  Ollama non disponible. Vérifiez : `ollama serve`")
-        return None
-    except requests.exceptions.Timeout:
-        print("⚠️  Ollama timeout.")
-        return None
+        return response.choices[0].message.content.strip()
     except Exception as e:
-        print(f"⚠️  Erreur Ollama : {e}")
+        print(f"⚠️  Erreur Groq : {e}")
         return None
 
 
@@ -743,21 +1321,65 @@ def generate_llm_response(
     profile: Dict,
     product_info: Optional[Dict],
     conversation_history: List[Dict],
-    objection_type: Optional[str] = None
+    objection_type: Optional[str] = None,
+    language: Optional[str] = None,
+    api_key: Optional[str] = None
 ) -> Optional[str]:
     """
     Génère la réponse LLM et applique la chaîne complète :
     post-processing → validation métier → corrections avancées → nettoyage final
+    
+    Args:
+        language: Code langue ("FR", "EN", "AR"). Si None, détecte automatiquement.
     """
+    # ── Détection automatique de langue ─────────────────────────────
+    if not language:
+        # Prendre la dernière question du médecin pour la détection
+        user_messages = [msg for msg in conversation_history if msg["role"] == "user"]
+        if user_messages:
+            last_user_input = user_messages[-1]["content"]
+            language = detect_language(last_user_input)
+        else:
+            language = profile.get("language", "FR")
+    
+    # Mettre à jour le profil avec la langue détectée
+    profile["language"] = language
+    
     user_prompt = build_prompt(stage, profile, product_info, conversation_history, objection_type)
+    
+    # ── Utiliser le système prompt adapté à la langue ────────────────
+    system_prompt = get_system_prompt(language)
+    
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user",   "content": user_prompt},
     ]
 
-    raw = call_ollama(messages)
+    raw = call_groq(messages, api_key=api_key)
     if not raw:
         return None
+
+    # 🔥 SAFETY: Detect and enforce language consistency with language-specific patterns
+    language_violations = {
+        "EN": ["Bonjour", "Docteur", "d'accord", "pouvez", "vous êtes", "c'est", "avec"],
+        "FR": ["Hello", "Hi there", "thanks", "please", "you", "are", "good morning"],
+        "AR": ["Bonjour", "Hello", "Doctor", "you are"]
+    }
+    
+    violation_count = {lang: sum(1 for pattern in patterns if pattern in raw) 
+                      for lang, patterns in language_violations.items()}
+    
+    if violation_count["EN"] > violation_count["FR"] and language == "EN":
+        print(f"  ⚠️  LANGUE INCOHÉRENTE: Réponse EN détectée mais contient {violation_count['FR']} mots FR. Forçage EN...")
+        raw = force_language(raw, "EN")
+    elif violation_count["FR"] > violation_count["EN"] and language == "FR":
+        print(f"  ⚠️  LANGUE INCOHÉRENTE: Réponse FR détectée mais contient {violation_count['EN']} mots EN. Forçage FR...")
+        raw = force_language(raw, "FR")
+    elif language == "AR" and ("Hello" in raw or "Bonjour" in raw or "Hi" in raw):
+        print(f"  ⚠️  LANGUE INCOHÉRENTE: Réponse AR attendue mais mots d'autres langues trouvés. Forçage AR...")
+        raw = force_language(raw, "AR")
+    
+    print(f"  ✅ Langue validée: {language}")
 
     # 1. POST-TRAITEMENT (nettoyage des artefacts)
     text = strip_outer_quotes(raw)
@@ -768,10 +1390,18 @@ def generate_llm_response(
     text = remove_hallucinated_studies(text)
     text = remove_inline_quotes(text)
     
+    # Force language consistency if violations detected
+    if violation_count["EN"] > violation_count["FR"] and language == "EN":
+        text = force_language(text, "EN")
+    elif violation_count["FR"] > violation_count["EN"] and language == "FR":
+        text = force_language(text, "FR")
+    elif language == "AR" and violation_count["EN"] + violation_count["FR"] > 0:
+        text = force_language(text, "AR")
+    
     # 2. VALIDATION MÉTIER AVANCÉE
     expected_product = product_info.get("product") if product_info else None
     segment = profile.get("patient_segment") or profile.get("patient_ctx", "")
-    need = profile.get("detected_need", "")
+    need = profile.get("detected_need") or ""
     
     # Si segment vide, essayer de le construire
     if not segment:
@@ -790,7 +1420,8 @@ def generate_llm_response(
         expected_product=expected_product,
         segment=segment,
         need=need,
-        objection_type=objection_type
+        objection_type=objection_type,
+        language=language
     )
     
     # 3. NETTOYAGE FINAL
@@ -804,19 +1435,23 @@ def generate_llm_response(
 
 
 # ========================
-# Vérification Ollama
+# Vérification Groq
 # ========================
 
-def check_ollama_available() -> bool:
+def check_groq_available() -> bool:
     try:
-        r      = requests.get("http://localhost:11434/api/tags", timeout=3)
-        models = [m["name"] for m in r.json().get("models", [])]
-        if any(OLLAMA_MODEL in m for m in models):
-            print(f"✅ Ollama disponible — modèle '{OLLAMA_MODEL}' chargé")
-            return True
-        print(f"⚠️  Ollama actif mais '{OLLAMA_MODEL}' absent. Lancez : `ollama pull {OLLAMA_MODEL}`")
-        return False
-    except Exception:
-        print("⚠️  Ollama non disponible. Mode fallback activé.")
-        print(f"   Pour activer : installez Ollama puis `ollama pull {OLLAMA_MODEL}`")
+        if not GROQ_API_KEY:
+            print("⚠️  GROQ_API_KEY non configurée. Vérifiez votre .env")
+            return False
+        client = Groq(api_key=GROQ_API_KEY)
+        # Test simple de connexion
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[{"role": "user", "content": "test"}],
+            max_tokens=5
+        )
+        print(f"✅ Groq disponible — modèle '{GROQ_MODEL}' actif")
+        return True
+    except Exception as e:
+        print(f"⚠️  Groq non disponible : {e}")
         return False
