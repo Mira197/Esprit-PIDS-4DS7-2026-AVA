@@ -219,9 +219,11 @@ def process_voice(
             try: extracted_params['budget'] = float((budget_match.group(1) or budget_match.group(2)).replace(',', '.'))
             except: pass
             
-        current_budget = extracted_params.get('budget') or ui_filters.get('budget') or 500.0
+        # RESET LOGIC: For a brand new search, we ignore previous budget filters 
+        # unless a new budget is explicitly mentioned in this specific query.
+        budget_in_query = extracted_params.get('budget')
         voice_synced_filters = {
-            'budget_max': float(current_budget) if float(current_budget) > 0 else None,
+            'budget_max': float(budget_in_query) if budget_in_query and float(budget_in_query) > 0 else None,
             'form': None,
             'population': None,
             'min_rating': None
