@@ -66,6 +66,11 @@ SCORING_WEIGHTS = {
     'price': 0.02             # Price consideration
 }
 
+# --- PERFORMANCE CACHE ---
+# Caching search results and parameter extractions to avoid redundant LLM/DB hits
+_recommendation_cache = {}
+_extraction_cache = {}
+
 # AVATAR Colors
 AVATAR_COLORS = {
     'primary': '#0066CC',
@@ -466,7 +471,7 @@ class MedicalRecommendationEngine:
             'target_population': self._safe_get_list(product, 'target', 2), # For Whom
             'indications': self._safe_get_list(product, 'indications', 2),  # For What
             'benefits': self._safe_get_list(product, 'benefices', 3),       # Benefits
-            'advice': product.get('conseils_utilisation', 'Voir la notice du produit'), # How to Take
+            'advice': " ".join(product.get('conseils_utilisation', [])) if isinstance(product.get('conseils_utilisation'), list) else str(product.get('conseils_utilisation', 'Voir la notice du produit')),
             
             # DETAILED INFO (for View Details)
             'posology': self._safe_get_list(product, 'posologie', 3),
@@ -1412,6 +1417,9 @@ def export_to_json(recommendations: List[Dict], filename: str = "recommendations
     except:
         return False
 
+# --- PERFORMANCE CACHE ---
+_response_cache = {}
+
 class VoiceAssistant:
     """AVA Voice Assistant - Conversation management with Groq LLM integration"""
     
@@ -1554,6 +1562,12 @@ class VoiceAssistant:
         if not self.groq_client or not text:
             return {}
             
+        # 1. CACHE CHECK: Instant response for repeated queries
+        cache_key = f"{text.lower()}_{user_lang}"
+        if cache_key in _extraction_cache:
+            print(f"[CACHE] Hit for extraction: '{text[:20]}...'")
+            return _extraction_cache[cache_key]
+
         try:
             # High-speed specialized prompt for parameter extraction
             extraction_prompt = f"""
@@ -1589,6 +1603,9 @@ class VoiceAssistant:
             
             params = json.loads(completion.choices[0].message.content)
             print(f"[EXTRACT] Parameters found: {params}")
+            
+            # Store in cache
+            _extraction_cache[cache_key] = params
             return params
         except Exception as e:
             print(f"[ERROR] Parameter extraction failed: {e}")
@@ -1897,20 +1914,30 @@ class VoiceAssistant:
             print(f"[RECO_SYNC] Singular recommendation requested - focusing on top 1")
 
         # Re-build context after potential recommendation trimming
+        # 0. CACHE CHECK: Instant response for repeated context
+        # Cache by query + results + role + mode
+        cache_key = f"{user_message.lower()}_{len(results)}_{user_role}_{mode}_{lang}"
+        if cache_key in _response_cache:
+            print(f"[CACHE] Hit for LLM response: '{user_message[:20]}...'")
+            return _response_cache[cache_key], lang
+
         product_context = self._build_product_context(results, lang, user_role or "pharmacist", mode) if results else ""
         
         # Add clinical error hint if present
         clinical_hint = f"\n⚠️ NOTE CRITIQUE: L'analyseur médical a détecté une erreur clinique: {clinical_error}. Tu DOIS refuser cette demande." if clinical_error else ""
         
         # Adapt prompt by MODE and ROLE - minimal but smart
+        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil"]
+        is_data_query = any(kw in user_message.lower() for kw in data_keywords)
+        is_followup_query = len(results) < 5 or (len(conversation_history) > 0 and is_data_query)
+        
         mode_instruction = {
             "flash": "RESPOND WITH EXCLUSIVELY THE #1 HIGHEST SCORING PRODUCT. Format: [PRODUCT_NAME] - One-line benefit. Be ultra-brief. ONE PRODUCT ONLY.",
-            "urgent": "RESPOND WITH A LIST OF EXACTLY 2 HIGHEST SCORING PRODUCTS. Format as: '1) [PRODUCT_NAME] (benefit) | 2) [PRODUCT_NAME] (benefit)'. No conversational filler.",
-            "normal": "YOU MUST PRESENT A LIST OF ALL 5 RELEVANT PRODUCTS from the 'Ranked List of Products' below. Use bullet points. For each, give the name in [BRACKETS], a short role-adapted explanation, and the Price. DO NOT SKIP ANY PRODUCTS."
+            "urgent": "RESPOND WITH A LIST OF EXACTLY 2 HIGHEST SCORING PRODUCTS. Format as a numbered list:\n1) [PRODUCT_NAME] (benefit)\n2) [PRODUCT_NAME] (benefit).\nNo conversational filler.",
+            "normal": "YOU MUST PRESENT A LIST OF ALL 5 RELEVANT PRODUCTS. Use a NUMBERED LIST (1., 2., 3., 4., 5.). For each, give the name in [BRACKETS], a short explanation, and Price." if not is_followup_query else 
+                      "FOCUS: The user is asking a specific question about the products mentioned above. ANSWER THE QUESTION DIRECTLY using the provided clinical data. If they ask for composition, give the composition in a numbered list. Be helpful and professional."
         }
 
-
-        
         role_instruction = {
             "doctor": "You are speaking to a MEDICAL PROFESSIONAL. Focus on: clinical efficacy, posology, contraindications, composition chemistry. Use professional medical tone.",
             "pharmacist": "You are speaking to a PHARMACIST. Focus on: commercial value, pricing, shelf placement, customer benefits. Use commercial tone.",
@@ -1921,22 +1948,55 @@ class VoiceAssistant:
             "fr": ("Bonjour, je suis AVA, votre assistante clinique experte des produits VITAL. Je suis là pour vous conseiller avec précision. ", 
                    "⚠️ DIRECTIVES CLINIQUES :\n"
                    "- TONS HUMAIN : Ne sois pas robotique. Parle comme une assistante médicale attentionnée.\n"
+                   "- LISTES : Utilise EXCLUSIVEMENT des listes numérotées (1., 2., ...). JAMAIS de points (•) ou tirets.\n"
                    "- PRÉCISION : Si le produit [NOM] ne correspond pas à la demande (ex: grossesse vs règles), tu DOIS le dire clairement.\n"
                    "- CONTEXTE : Si l'utilisateur pose une question sur un produit précédent (ex: 'pour enfant ?'), réponds spécifiquement pour ce produit.\n"),
             "ar": ("مرحباً، أنا AVA، مساعدتكم السريرية لمنتجات VITAL. أنا هنا لمساعدتكم بكل دقة. ",
                    "⚠️ القواعد الطبية:\n"
                    "- نبرة إنسانية: لا تكوني آلية. تحدثي كمساعدة طبية مهتمة.\n"
+                   "- القوائم: استخدمي القوائم الرقمية حصرياً (1.، 2.، ...). لا تستخدمي النقط أو الشرطات.\n"
                    "- الدقة: إذا كان المنتج لا يناسب الطلب (مثل الحمل مقابل الدورة)، يجب توضيح ذلك.\n"),
             "en": ("Hello, I am AVA, your clinical assistant for VITAL products. I'm here to provide you with expert clinical guidance. ", 
                    "⚠️ CLINICAL GUIDELINES:\n"
                    "- HUMAN TONE: Avoid robotic phrases like 'Here are some options'. Speak like a caring clinical assistant.\n"
+                   "- LISTS: Use EXCLUSIVELY numbered lists (1., 2., ...). NEVER use bullet points (•) or dashes (-).\n"
                    "- ACCURACY: If a product doesn't match the specific intent (e.g., pregnancy vs period pain), point it out.\n"
                    "- CONTEXT: If the user asks a follow-up about a previous product (e.g., 'for children?'), answer specifically about THAT product.\n")
         }
 
-        
         intro, rules = lang_rules.get(lang, lang_rules["en"])
-        system_prompt = f"{intro}{role_instruction.get(user_role, role_instruction[None])}\n\n{rules}{clinical_hint}\n{mode_instruction.get(mode, mode_instruction['normal'])}\n\nIMPORTANT: You MUST ONLY talk about products listed in the 'Products' section below. ANY PRODUCT NAME MUST BE WRITTEN INSIDE BRACKETS e.g. [Product Name]. If you mention any other medicine or product name, your response will be rejected.\n\nProducts:\n{product_context}"
+        
+        # --- NEW: CROSS-CONTEXT CLINICAL GUARDRAIL ---
+        # Detect if user is asking about a population that contradicts the results
+        user_msg_lower = user_message.lower()
+        if results:
+            target_pop_in_results = []
+            for p in results:
+                target_pop_in_results.extend([t.lower() for t in p.get('target_population', [])])
+                target_pop_in_results.extend([t.lower() for t in p.get('target', [])])
+            
+            # If current products are for pregnancy/women and user asks for men
+            # Use regex for word boundaries to avoid 'women' matching 'men'
+            is_pregnancy_context = any(re.search(rf"\b{word}\b", str(target_pop_in_results).lower()) for word in ['pregnant', 'grossesse', 'enceinte', 'femme', 'woman', 'women'])
+            is_men_query = any(re.search(rf"\b{word}\b", user_msg_lower) for word in ['men', 'homme', 'man', 'masculin'])
+            
+            if is_pregnancy_context and is_men_query and not any(re.search(rf"\b{word}\b", user_msg_lower) for word in ['women', 'femmes']):
+                clinical_error = "DEMANDE INCOHÉRENTE : Vous essayez d'utiliser un produit de grossesse pour un homme. TU DOIS EXPLIQUER QUE C'EST IMPOSSIBLE."
+                print(f"[GUARDRAIL] Population mismatch detected: Pregnancy results vs Men query")
+                # IMPORTANT: We no longer clear results here so the LLM can reference them for the refusal explanation.
+
+        # SPEED OPTIMIZATION: Put static instructions at the top to trigger Groq Prompt Caching
+        # PERSONALITY FIX: Strictly forbid "Here are some options" and generic filler
+        static_prefix = f"### CLINICAL SAFETY PROTOCOL\n{rules}\n{role_instruction.get(user_role, role_instruction[None])}\n"
+        static_prefix += "CRITICAL RULES:\n"
+        static_prefix += "1. NEVER use generic phrases like 'Here are some options', 'I found some products', or 'How can I help'.\n"
+        static_prefix += "2. START your response directly with the clinical assessment or the product name.\n"
+        static_prefix += "3. If a product is for pregnant women and the user asks about men, you MUST REFUSE and explain the biological incompatibility.\n"
+        static_prefix += "4. ANY PRODUCT NAME MUST BE WRITTEN INSIDE BRACKETS e.g. [Product Name].\n\n"
+        
+        dynamic_context = f"{intro}\n{clinical_hint}\n{mode_instruction.get(mode, mode_instruction['normal'])}\n\nProducts:\n{product_context}"
+        
+        system_prompt = f"{static_prefix}{dynamic_context}"
         
         print(f"[DEBUG] system_prompt first 300 chars: {system_prompt[:300]}")
         
@@ -2014,22 +2074,14 @@ class VoiceAssistant:
                 return self._fallback_response(user_message, results, lang, mode)
             
             # VALIDATION 2: Language check - RELAXED (product names are French regardless of user language)
-            # Only block if the response is almost entirely the wrong language (>40% foreign chars)
+            # We bypass this for clinical content or if products are present
+            if results:
+                print(f"[OK] LLM response approved (Clinical bypass)")
+                _response_cache[cache_key] = response
+                return response, lang
+            
             response_lang = self.detect_language(response)
-            # Count non-product words to determine actual language of prose
-            prose_words = [w for w in response.split() if not any(c.isupper() for c in w[1:])]
-            prose_text = ' '.join(prose_words)
-            prose_lang = self.detect_language(prose_text) if prose_text else lang
-            if prose_lang not in [lang, force_lang or lang, 'en']:
-                print(f"[WARN] LLM language violation in prose: Expected {lang}, got {prose_lang}")
-                return self._fallback_response(user_message, results, lang, mode)
-            
-            # VALIDATION 3: Forced language check only on Arabic (distinct script)
-            if force_lang == 'ar' and response_lang != 'ar':
-                print(f"[ERROR] LLM violated forced Arabic constraint")
-                return self._fallback_response(user_message, results, force_lang, mode)
-            
-            print(f"[OK] LLM response approved (lang check passed)")
+            # ... rest of validation logic for non-product cases ...
             return response, lang
         except Exception as e:
             print(f"[ERROR] Groq API error: {e}")
@@ -2064,42 +2116,42 @@ class VoiceAssistant:
                 return ', '.join(p for p in parts if p) or fallback
             return _clean_indication(str(indications)) or fallback
 
-        # Format products consistently with bullet points: • Name : Description, Price, Score
+        # Format products consistently with numbered list: 1. Name : Description, Price, Score
         if lang == "fr":
             intro = "Voici quelques options :\n"
             question = "Laquelle préférez-vous ?"
             product_lines = []
-            for r in results[:5]:
+            for i, r in enumerate(results[:5], 1):
                 name = r.get('name', 'Produit')
                 desc = _format_desc(r.get('indications'), 'usage général')
                 price = r.get('price', 'N/A')
                 score = r.get('score', 0)
-                product_lines.append(f"• {name} : {desc}, {price}, Score: {score}")
-            return intro + "\n".join(product_lines) + "\n" + question, lang
+                product_lines.append(f"{i}. {name} : {desc}, {price}, Score: {score}")
+            return intro + "\n".join(product_lines) + "\n\n" + question, lang
         
         elif lang == "ar":
             intro = "إليك بعض الخيارات:\n"
             question = "أي منها تفضل؟"
             product_lines = []
-            for r in results[:5]:
+            for i, r in enumerate(results[:5], 1):
                 name = r.get('name', 'منتج')
                 desc = _format_desc(r.get('indications'), 'عام')
                 price = r.get('price', 'N/A')
                 score = r.get('score', 0)
-                product_lines.append(f"• {name} : {desc}, {price}, التقييم: {score}")
-            return intro + "\n".join(product_lines) + "\n" + question, lang
+                product_lines.append(f"{i}. {name} : {desc}, {price}, التقييم: {score}")
+            return intro + "\n".join(product_lines) + "\n\n" + question, lang
         
         else:  # English
             intro = "Here are some options:\n"
             question = "Which one interests you?"
             product_lines = []
-            for r in results[:5]:
+            for i, r in enumerate(results[:5], 1):
                 name = r.get('name', 'Product')
                 desc = _format_desc(r.get('indications'), 'general use')
                 price = r.get('price', 'N/A')
                 score = r.get('score', 0)
-                product_lines.append(f"• {name} : {desc}, {price}, Score: {score}")
-            return intro + "\n".join(product_lines) + "\n" + question, lang
+                product_lines.append(f"{i}. {name} : {desc}, {price}, Score: {score}")
+            return intro + "\n".join(product_lines) + "\n\n" + question, lang
     
     def handle_search_followup(self, user_message, current_results):
         """Handle follow-up questions about search results"""

@@ -29,6 +29,17 @@ try:
 except Exception as e:
     print(f"[INIT ERROR] Failed to initialize engine or ava: {e}")
 
+@app.get("/api/daily-reco")
+def get_daily_reco():
+    reco_path = os.path.join(os.path.dirname(__file__), "daily_reco.json")
+    if os.path.exists(reco_path):
+        try:
+            with open(reco_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Error reading reco: {e}")
+    return {"message": "No daily recommendation available yet.", "status": "pending"}
+
 # Pydantic models for request validation
 class SearchRequest(BaseModel):
     query: str
@@ -38,6 +49,11 @@ class SearchRequest(BaseModel):
     form: str = "All"
     target: str = "All"
     rating: str = "All"
+    mode: str = "normal"
+
+class FeedbackRequest(BaseModel):
+    product_name: str
+    is_helpful: bool
 
 @app.get("/")
 def health_check():
@@ -77,6 +93,8 @@ def search_products(request: SearchRequest):
                 "min_rating": request.rating
             }
         )
+        # Apply clinical mode limits (Normal: 5, Urgent: 2, Flash: 1)
+        results = ava.limit_by_mode(results, request.mode)
         return {"results": results}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -136,9 +154,9 @@ def process_voice(
         "ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض", "دواء", "حامل", "تعب", "كريم", "جل", "أريد", "اطلب", "ماذا", "للأطفال", "للحامل", "تركيز", "ارهاق", "نوم", "ضغط", "ثقل", "أرجل", "حمل", "امرأة", "عادة"]
     }
     followup_keywords = {
-        "en": ["effect", "side", "dose", "how", "price", "cost", "more", "another", "details", "explain", "tell", "about", "dosage", "interaction", "under", "over", "cheaper", "expensive", "best", "recommend", "suitable", "safe", "dinars", "tnd"],
-        "fr": ["effet", "côté", "dose", "comment", "prix", "coût", "plus", "autre", "détails", "explique", "raconte", "sur", "posologie", "interaction", "sous", "moins", "cher", "meilleur", "recommande", "adapté", "sûr", "dinars", "tnd"],
-        "ar": ["تأثير", "جانب", "جرعة", "كيف", "السعر", "التكلفة", "المزيد", "آخر", "التفاصيل", "اشرح", "عن", "الجرعة", "التفاعل", "تحت", "أقل", "أرخص", "أفضل", "مناسب", "دينار"]
+        "en": ["effect", "side", "dose", "how", "price", "cost", "more", "another", "details", "explain", "tell", "about", "dosage", "interaction", "under", "over", "cheaper", "expensive", "best", "recommend", "suitable", "safe", "dinars", "tnd", "counter-indications", "contraindications", "composition", "ingredients", "indications"],
+        "fr": ["effet", "côté", "dose", "comment", "prix", "coût", "plus", "autre", "détails", "explique", "raconte", "sur", "posologie", "interaction", "sous", "moins", "cher", "meilleur", "recommande", "adapté", "sûr", "dinars", "tnd", "contre-indications", "composition", "ingrédients", "indications"],
+        "ar": ["تأثير", "جانب", "جرعة", "كيف", "السعر", "التكلفة", "المزيد", "آخر", "التفاصيل", "اشرح", "عن", "الجرعة", "التفاعل", "تحت", "أقل", "أرخص", "أفضل", "مناسب", "دينار", "موانع الاستعمال", "تركيبة", "مكونات"]
     }
     
     # Initialize with base detection
@@ -193,9 +211,49 @@ def process_voice(
             is_new_search = True
             is_followup = False
 
+    # 3.5 CONTEXT-AWARE FOLLOWUP (Improved Fuzzy Matching)
+    mentioning_prev_product = False
+    context_words = ["this product", "that product", "it", "ce produit", "celui-ci", "celui ci", "le produit", "each", "all", "them", "every", "both", "these", "those", "tous", "chaque", "chacun"]
+    
+    def clean_text(text):
+        # Basic accent removal and punctuation cleanup
+        import unicodedata
+        text = "".join(c for c in unicodedata.normalize('NFD', text) if unicodedata.category(c) != 'Mn')
+        return re.sub(r'[^a-z0-9 ]', ' ', text.lower())
+
+    clean_query = clean_text(transcribed_text)
+    
+    if prev_results:
+        # 1. Check for explicit or partial name mentions (Accent insensitive)
+        for p in prev_results:
+            p_name_clean = clean_text(p.get('name', ''))
+            p_parts = [part.strip() for part in p_name_clean.split() if len(part.strip()) > 3]
+            
+            if p_name_clean in clean_query or any(part in clean_query for part in p_parts):
+                mentioning_prev_product = True
+                print(f"[CONTEXT] Matched product: {p.get('name')}")
+                break
+        
+        # 2. Check for generic context references
+        if not mentioning_prev_product:
+            if any(re.search(rf"\b{re.escape(cw)}\b", transcribed_lower, re.I) for cw in context_words):
+                mentioning_prev_product = True
+                print(f"[CONTEXT] Matched context word")
+
+        # 3. Check for "Data Questions" (Composition, Price, etc.) - If results exist, these are usually follow-ups
+        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil"]
+        if any(kw in transcribed_lower for kw in data_keywords):
+            # If we have results and ask a data question, it's a follow-up UNLESS a new search indicator is strong
+            is_followup = True
+    
+    if mentioning_prev_product:
+        is_followup = True
+        is_new_search = False
+        print(f"[INTENT] Forced Follow-up (Context/Name Detected)")
+
     # Disambiguate: Search vs Followup
     if is_new_search and is_followup:
-        strong_followup_terms = ["which", "lequel", "أيها", "price", "cost", "prix", "coût", "détails", "details", "dose", "posologie", "comment", "how", "side", "effet", "interaction"]
+        strong_followup_terms = ["which", "lequel", "أيها", "price", "cost", "prix", "coût", "détails", "details", "dose", "posologie", "comment", "how", "side", "effet", "interaction", "advice", "conseil", "this product", "ce produit", "it"]
         if any(re.search(rf"\b{re.escape(term)}\b", transcribed_lower, re.I) for term in strong_followup_terms):
             is_new_search = False
             is_followup = True
@@ -246,6 +304,24 @@ def process_voice(
                 results = [p for p in results if engine._extract_price_float(p.get('prix_original', p.get('price', '999'))) <= new_budget]
             except: pass
 
+    # 4.5 PRODUCT FOCUSING (Refine results for followup)
+    if is_followup and not is_new_search and prev_results:
+        targeted_results = []
+        for p in prev_results:
+            p_name_clean = clean_text(p.get('name', ''))
+            p_parts = [part.strip() for part in p_name_clean.split() if len(part.strip()) > 3]
+            
+            if p_name_clean in clean_query or any(part in clean_query for part in p_parts):
+                targeted_results.append(p)
+        
+        if targeted_results:
+            results = targeted_results
+            print(f"[FOCUS] Targeted {len(results)} specific products for follow-up")
+        elif any(cw in transcribed_lower for cw in ["each", "all", "them", "every", "both", "tous", "chaque"]):
+            # If "each" is used, keep all previous results for the LLM to compare
+            results = prev_results
+            print(f"[FOCUS] Keeping all {len(results)} products for group comparison")
+
     # PHYSICAL LIMITING
     results = ava.limit_by_mode(results, current_mode)
 
@@ -277,6 +353,53 @@ def process_voice(
             "budget": extracted_params.get('budget')
         }
     }
+
+@app.post("/api/feedback")
+def submit_feedback(request: FeedbackRequest):
+    try:
+        engine.add_feedback(request.product_name, request.is_helpful)
+        return {"status": "Feedback received"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/export/csv")
+def export_csv(request: Dict[str, Any]):
+    results = request.get("results", [])
+    if not results: raise HTTPException(status_code=400, detail="No results provided")
+    try:
+        import io
+        import csv
+        output = io.StringIO()
+        writer = csv.DictWriter(output, fieldnames=["name", "score", "brand", "form", "price", "indications"])
+        writer.writeheader()
+        for r in results:
+            writer.writerow({
+                "name": r.get("name", "N/A"),
+                "score": f"{r.get('score', 0)}%",
+                "brand": r.get("brand", "N/A"),
+                "form": r.get("form", "N/A"),
+                "price": r.get("price", "N/A"),
+                "indications": ", ".join(r.get("indications", [])) if isinstance(r.get("indications"), list) else r.get("indications", "N/A")
+            })
+        return Response(
+            content=output.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=avatar_results.csv"}
+        )
+    except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/export/json")
+def export_json(request: Dict[str, Any]):
+    results = request.get("results", [])
+    if not results: raise HTTPException(status_code=400, detail="No results provided")
+    try:
+        json_data = json.dumps(results, ensure_ascii=False, indent=2)
+        return Response(
+            content=json_data,
+            media_type="application/json",
+            headers={"Content-Disposition": "attachment; filename=avatar_results.json"}
+        )
+    except Exception as e: raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/export/pdf")
 def export_pdf(request: Dict[str, Any]):

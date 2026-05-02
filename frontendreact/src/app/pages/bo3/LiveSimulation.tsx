@@ -14,7 +14,9 @@ import {
   User,
   Bot,
   Loader2,
-  Pill
+  Pill,
+  ThumbsUp,
+  ThumbsDown
 } from 'lucide-react';
 import { apiService } from '../../services/api';
 
@@ -39,6 +41,7 @@ export function LiveSimulation() {
   });
   const [results, setResults] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isResultsDrawerOpen, setIsResultsDrawerOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
 
@@ -190,245 +193,327 @@ export function LiveSimulation() {
   };
 
   return (
-    <div className="h-screen w-screen bg-slate-50 flex flex-col overflow-hidden fixed inset-0">
-      {/* Top Floating Bar with Settings */}
-      <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 w-full max-w-4xl px-4">
-        <motion.div
-          initial={{ y: -50, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          className="bg-white/90 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-3 flex items-center justify-between gap-4"
-        >
-          <div className="flex items-center gap-6 px-4">
-            {/* Manual Mode Selection Removed: Now purely automatic via voice detection */}
-
-
-            <div className="w-px h-8 bg-slate-200" />
-
-            <div className="flex flex-col items-center">
-              <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">Engine Status</span>
-              <div className="flex items-center gap-1.5 mt-1">
-                <div className={`w-2 h-2 rounded-full ${isLoading ? 'bg-blue-500' : getModeColor(voiceMode)} animate-pulse`} />
-                <span className={`text-sm font-bold ${isLoading ? 'text-blue-600' :
-                    voiceMode === 'flash' ? 'text-amber-600' :
-                      voiceMode === 'urgent' ? 'text-red-600' : 'text-emerald-600'
-                  }`}>{isLoading ? 'Processing...' : 'Ready'}</span>
+    <div className="h-screen w-screen bg-slate-50 flex flex-col overflow-hidden fixed inset-0 font-sans">
+      {/* Top Protocol Header */}
+      <div className="bg-white border-b border-slate-200 z-50 shadow-sm">
+        <div className="max-w-[1600px] mx-auto px-8 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-10">
+            <div className="flex flex-col">
+              <span className="text-[9px] text-slate-400 uppercase tracking-[0.2em] font-black">AVA Intelligence Unit</span>
+              <div className="flex items-center gap-2 mt-1">
+                <div className={`w-2 h-2 rounded-full ${isLoading ? 'bg-blue-500 animate-pulse' : 'bg-[#20AA99]'} shadow-[0_0_8px_rgba(32,170,153,0.4)]`} />
+                <span className="text-sm font-black text-slate-800 tracking-tight uppercase">System Synchronized</span>
               </div>
             </div>
+            
+            <div className="h-10 w-px bg-slate-100 hidden md:block" />
+            
+            {/* Detected Parameters Display - Premium Chips */}
+            <div className="hidden lg:flex items-center gap-4">
+              <div className="flex items-center gap-3 px-4 py-1.5 bg-slate-50 border border-slate-100 rounded-xl">
+                <User size={14} className="text-slate-400" />
+                <div className="flex flex-col">
+                  <span className="text-[8px] text-slate-400 uppercase tracking-widest font-black">Clinical Role</span>
+                  <span className="text-xs font-black text-[#2F748E] uppercase">{role}</span>
+                </div>
+              </div>
 
-            <div className="w-px h-8 bg-slate-200" />
+              <div className="flex items-center gap-3 px-4 py-1.5 bg-amber-50/50 border border-amber-100 rounded-xl">
+                <Zap size={14} className="text-amber-500" />
+                <div className="flex flex-col">
+                  <span className="text-[8px] text-amber-600/60 uppercase tracking-widest font-black">Response Mode</span>
+                  <span className="text-xs font-black text-amber-600 uppercase">{voiceMode}</span>
+                </div>
+              </div>
 
-            <button className="flex items-center gap-2 text-slate-600 hover:text-blue-600 transition-colors text-sm font-medium">
-              <Settings2 size={16} /> Filters
-            </button>
+              <div className="flex items-center gap-3 px-4 py-1.5 bg-[#F4FBFF] border border-[#20AA99]/10 rounded-xl">
+                <Activity size={14} className="text-[#20AA99]" />
+                <div className="flex flex-col">
+                  <span className="text-[8px] text-[#20AA99]/60 uppercase tracking-widest font-black">Budget Ceiling</span>
+                  <span className="text-xs font-black text-[#20AA99] uppercase">{filters.budget} TND</span>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 pr-2">
+          <div className="flex items-center gap-3">
+            {results.length > 0 && (
+              <button
+                onClick={() => setIsResultsDrawerOpen(true)}
+                className="px-4 py-2 bg-[#20AA99]/10 text-[#20AA99] border border-[#20AA99]/20 rounded-xl text-xs font-black tracking-widest uppercase transition-all flex items-center gap-2 animate-bounce-subtle"
+              >
+                <Pill size={14} /> {results.length} Matches Found
+              </button>
+            )}
             <button
               onClick={() => navigate('/simulation-config')}
-              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg text-sm font-medium transition-colors"
+              className="px-4 py-2 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl text-xs font-black tracking-widest uppercase transition-all"
             >
-              Switch to Text Mode
+              Exit Voice
             </button>
           </div>
-        </motion.div>
+        </div>
       </div>
 
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden h-full min-h-0">
-        {/* LEFT SIDE - Doctor Video Interface */}
-        <div className="lg:col-span-7 relative bg-slate-900 flex flex-col justify-center items-center overflow-hidden h-full">
-          {/* Background Gradient */}
-          <div className="absolute inset-0 bg-gradient-to-br from-[#1E3A8A] via-[#0F2438] to-[#0a1826]" />
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
+        {/* LEFT SIDE - Clinical Interaction Presence */}
+        <div className="lg:col-span-7 relative flex flex-col justify-center items-center overflow-hidden p-6 lg:p-12">
+          <div className="relative w-full max-w-4xl aspect-[16/10] rounded-3xl overflow-hidden shadow-2xl border border-slate-200 bg-white group">
+            {/* Presence Indicators */}
+            <div className="absolute top-6 left-6 z-30">
+              <div className="px-3 py-1.5 bg-white/80 backdrop-blur-md border border-slate-200 rounded-full flex items-center gap-2 shadow-sm">
+                <div className={`w-2 h-2 rounded-full ${isRecording ? 'bg-red-500 animate-pulse' : 'bg-[#20AA99]'}`} />
+                <span className="text-[10px] font-black text-slate-800 uppercase tracking-widest">
+                  {isRecording ? 'Listening...' : 'AVA Clinical Agent'}
+                </span>
+              </div>
+            </div>
 
-          {/* Main Video Container */}
-          <div className="relative w-full h-full aspect-video max-w-6xl mx-auto p-4 flex items-center justify-center min-h-0">
-            <div className="relative w-full h-full rounded-2xl overflow-hidden shadow-2xl border border-white/10 ring-1 ring-white/20 group">
-              {/* Subtle animated glow frame */}
-              <div className="absolute inset-0 z-20 pointer-events-none rounded-2xl ring-1 ring-blue-500/30 animate-pulse" />
+            <img
+              src={DOCTOR_VIDEO_PLACEHOLDER}
+              alt="AVA Assistant"
+              className={`relative z-0 w-full h-full object-cover object-top transition-all duration-700 ${isRecording ? 'scale-105' : 'scale-100'}`}
+            />
 
-              {/* Depth blur background effect for image container */}
-              <div className="absolute inset-0 bg-black/20 backdrop-blur-[2px] z-10" />
+            {/* Voice Spectrum (Bottom) */}
+            <div className="absolute bottom-0 left-0 right-0 z-30 h-32 bg-gradient-to-t from-white via-white/40 to-transparent flex items-end justify-center pb-8 gap-1.5 px-12">
+              {[...Array(24)].map((_, i) => (
+                <motion.div
+                  key={i}
+                  animate={{
+                    height: isRecording ? [8, Math.random() * 60 + 10, 8] : (isLoading ? [8, Math.random() * 30 + 8, 8] : 8),
+                  }}
+                  transition={{
+                    duration: 0.6,
+                    repeat: Infinity,
+                    delay: i * 0.04,
+                    ease: "easeInOut"
+                  }}
+                  className={`w-1.5 rounded-full ${isRecording ? 'bg-red-400' : 'bg-[#20AA99]/40'}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
 
-              <img
-                src={DOCTOR_VIDEO_PLACEHOLDER}
-                alt="Doctor Simulation"
-                className="relative z-0 w-full h-full object-cover object-top opacity-95 transform scale-105"
-              />
+        {/* RIGHT SIDE - Conversation Panel */}
+        <div className="lg:col-span-5 bg-white border-l border-slate-200 flex flex-col h-full min-h-0 relative z-10 shadow-lg">
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="font-black text-slate-800 text-sm uppercase tracking-widest flex items-center gap-3">
+                <MessageSquare size={18} className="text-[#20AA99]" />
+                Intelligence Log
+              </h3>
+            </div>
 
-              {/* Overlay UI Elements */}
-              <div className="absolute top-6 left-6 z-30 flex items-center gap-3">
-                <div className={`flex items-center gap-2 px-3 py-1.5 ${getModeColor(voiceMode)} backdrop-blur-md text-white rounded-full shadow-lg transition-colors`}>
-                  <div className="w-2 h-2 bg-white rounded-full animate-pulse" />
-                  <span className="text-xs font-bold tracking-wider">{voiceMode.toUpperCase()}</span>
-                </div>
-                <div className="px-3 py-1.5 bg-black/40 backdrop-blur-md border border-white/10 rounded-full">
-                  <span className="text-xs text-white font-medium">AVA • AI Clinical Assistant</span>
-                </div>
+            <div 
+              ref={messagesContainerRef}
+              className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-hide"
+            >
+              {messages.map((msg) => (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  key={msg.id}
+                  className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div className={`max-w-[85%] rounded-2xl p-4 shadow-sm ${msg.sender === 'user'
+                      ? 'bg-[#20AA99] text-white rounded-br-none'
+                      : 'bg-slate-50 text-slate-800 rounded-bl-none border border-slate-200'
+                    }`}>
+                    <div className="flex items-center gap-2 mb-1.5 opacity-60 text-[10px] font-black uppercase tracking-widest">
+                      {msg.sender === 'user' ? <User size={12} /> : <Bot size={12} />}
+                      {msg.sender === 'user' ? 'You' : 'AVA'}
+                    </div>
+                    <div className="text-sm leading-relaxed font-medium space-y-2">
+                      {msg.text.split(/(?=\d[\.\)]\s)/).map((part: string, i: number) => (
+                        <p key={i} className={i > 0 ? "pt-1 border-t border-white/5" : ""}>
+                          {part.replace(/\*\*/g, '').trim()}
+                        </p>
+                      ))}
+                    </div>
+                    
+                    {msg.sender === 'bot' && msg.audio_base64 && (
+                      <button 
+                        onClick={() => {
+                          const audio = new Audio(`data:audio/mp3;base64,${msg.audio_base64}`);
+                          audio.play();
+                        }}
+                        className="mt-3 py-1.5 px-3 bg-white border border-slate-200 text-[#20AA99] rounded-lg transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest"
+                      >
+                        <Activity size={12} /> Play Response
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              ))}
+
+              {isLoading && (
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex justify-start">
+                  <div className="bg-slate-50 text-slate-400 rounded-2xl rounded-bl-none p-4 border border-slate-200 flex items-center gap-3">
+                    <Loader2 className="animate-spin text-[#20AA99]" size={16} />
+                    <span className="text-[10px] font-black uppercase tracking-widest">Processing...</span>
+                  </div>
+                </motion.div>
+              )}
+            </div>
+          </div>
+
+          {/* Interaction Area */}
+          <div className="p-6 bg-slate-50 border-t border-slate-200">
+            <div className="flex items-center gap-4">
+              <div className="flex-1 relative">
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  disabled={isLoading || isRecording}
+                  placeholder={isRecording ? "Listening..." : "Type or hold mic..."}
+                  className="w-full bg-white border border-slate-200 text-slate-800 rounded-2xl pl-5 pr-14 py-4 focus:ring-4 focus:ring-[#20AA99]/10 outline-none transition-all placeholder:text-slate-400 font-medium"
+                />
+                <button
+                  onClick={toggleRecording}
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-3 rounded-xl transition-all ${
+                    isRecording 
+                    ? 'bg-red-500 text-white shadow-lg animate-pulse' 
+                    : 'bg-white text-slate-400 border border-slate-200 hover:text-[#20AA99]'
+                  }`}
+                >
+                  {isRecording ? <MicOff size={20} /> : <Mic size={20} />}
+                </button>
+              </div>
+              <button
+                onClick={handleSendMessage}
+                disabled={!inputText.trim() || isLoading || isRecording}
+                className="p-4 bg-[#20AA99] text-white rounded-2xl hover:bg-[#2F748E] disabled:opacity-50 transition-all shadow-md"
+              >
+                <ChevronRight size={24} />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* RESULTS DRAWER / MODAL */}
+      <AnimatePresence>
+        {isResultsDrawerOpen && (
+          <div className="fixed inset-0 z-[100] flex justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsResultsDrawerOpen(false)}
+              className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              className="relative w-full max-w-xl bg-white h-full shadow-2xl flex flex-col"
+            >
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-white sticky top-0 z-10">
+                <h3 className="font-black text-slate-800 flex items-center gap-3">
+                  <Pill size={20} className="text-[#20AA99]" />
+                  Detected Solutions
+                </h3>
+                <button 
+                  onClick={() => setIsResultsDrawerOpen(false)}
+                  className="p-2 hover:bg-slate-100 rounded-xl text-slate-400 transition-all"
+                >
+                  <ChevronRight size={24} />
+                </button>
               </div>
 
-              {/* Waveform Animation (Bottom) */}
-              <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-end justify-center pb-8 gap-1 z-30">
-                {[...Array(isRecording || isLoading ? 20 : 5)].map((_, i) => (
+              <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                {results.map((product, idx) => (
                   <motion.div
-                    key={i}
-                    animate={{
-                      height: isRecording ? [10, Math.random() * 60 + 10, 10] : (isLoading ? [10, Math.random() * 30 + 10, 10] : 10),
-                      opacity: [0.3, 0.8, 0.3]
-                    }}
-                    transition={{
-                      duration: 0.8,
-                      repeat: Infinity,
-                      delay: i * 0.05,
-                      ease: "easeInOut"
-                    }}
-                    className={`w-1.5 rounded-full ${isLoading ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.5)]' : 'bg-blue-400 shadow-[0_0_10px_rgba(96,165,250,0.5)]'}`}
-                  />
+                    key={idx}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: idx * 0.05 }}
+                    className="bg-white border border-slate-100 rounded-2xl p-5 shadow-sm hover:shadow-md transition-all group"
+                  >
+                    <div className="flex justify-between items-start mb-3">
+                      <h4 className="text-base font-black text-[#2F748E] group-hover:text-[#20AA99] transition-colors">{product.name}</h4>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-black text-[#20AA99] px-2 py-0.5 bg-[#20AA99]/5 rounded-md uppercase tracking-wider">{product.form}</span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2 mb-4">
+                      <span className="text-[10px] font-bold text-slate-400 px-2 py-1 bg-white rounded-lg border border-slate-50 uppercase tracking-wide">
+                        {product.brand}
+                      </span>
+                      <span className="text-xs font-black text-[#2F748E] ml-auto">{product.price} TND</span>
+                    </div>
+
+                    <div className="bg-[#F4FBFF] border-l-4 border-[#20AA99] p-4 rounded-r-xl mb-4">
+                      <div className="flex items-center gap-1.5 text-[#20AA99] font-black text-[9px] uppercase tracking-widest mb-1.5">
+                         <Brain size={12} /> AI Reasoning
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed italic">"{product.explanation?.replace(/\*\*/g, '')}"</p>
+                    </div>
+
+                    {/* Role-Specific Details - Concise Numerated Lists */}
+                    <div className="space-y-3 pt-4 border-t border-slate-50">
+                      {role?.toLowerCase() === 'doctor' ? (
+                        <>
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Composition Glance</span>
+                            <div className="space-y-3">
+                              {product.compositions?.slice(0, 2).map((item: string, i: number) => (
+                                <div key={i} className="text-[10px] text-slate-600 font-medium flex items-start gap-2 leading-relaxed">
+                                  <span className="text-[#20AA99] font-black shrink-0">{i + 1}.</span>
+                                  <span>{item.replace(/\*\*/g, '')}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex flex-col gap-2">
+                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Primary Indications</span>
+                            <div className="space-y-3">
+                              {product.indications?.slice(0, 2).map((item: string, i: number) => (
+                                <div key={i} className="text-[10px] text-slate-600 font-medium flex items-start gap-2 leading-relaxed">
+                                  <span className="text-[#20AA99] font-black shrink-0">{i + 1}.</span>
+                                  <span>{item.replace(/\*\*/g, '')}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex flex-col gap-2">
+                            <span className="text-[9px] font-black text-[#20AA99] uppercase tracking-widest">Key Benefits</span>
+                            <div className="space-y-3">
+                              {product.benefits?.slice(0, 2).map((item: string, i: number) => (
+                                <div key={i} className="text-[10px] text-slate-600 font-medium flex items-start gap-2 leading-relaxed">
+                                  <span className="text-[#20AA99] font-black shrink-0">{i + 1}.</span>
+                                  <span>{item.replace(/\*\*/g, '')}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex flex-col gap-2">
+                            <span className="text-[9px] font-black text-[#20AA99] uppercase tracking-widest">Usage Advice</span>
+                            <div className="text-[10px] text-slate-600 font-medium italic pl-1 leading-relaxed">
+                              {typeof product.advice === 'string' 
+                                ? product.advice.replace(/\*\*/g, '') 
+                                : Array.isArray(product.advice) 
+                                  ? product.advice.join(' ').replace(/\*\*/g, '')
+                                  : 'Follow package instructions'}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </motion.div>
                 ))}
               </div>
-            </div>
+            </motion.div>
           </div>
-        </div>
-
-        {/* RIGHT SIDE - Panel */}
-        <div className="lg:col-span-5 bg-slate-50 border-l border-slate-200 flex flex-col h-full min-h-0 relative z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.02)]">
-          {/* Tabs/Sections container */}
-          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            {/* Conversation Section */}
-            <div className="flex-[0.6] flex flex-col bg-white border-b border-slate-200 min-h-0">
-              <div className="p-4 border-b border-slate-200 bg-white/80 backdrop-blur shrink-0">
-                <h3 className="font-bold text-slate-800 flex items-center gap-2">
-                  <MessageSquare size={18} className="text-blue-600" />
-                  Conversation Log
-                </h3>
-              </div>
-
-              <div 
-                ref={messagesContainerRef}
-                className="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-hide"
-              >
-            {messages.map((msg) => (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                key={msg.id}
-                className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                <div className={`max-w-[85%] rounded-2xl p-4 shadow-sm ${msg.sender === 'user'
-                    ? 'bg-blue-600 text-white rounded-br-none'
-                    : 'bg-slate-50 text-slate-800 rounded-bl-none border border-slate-200'
-                  }`}>
-                  <div className="flex items-center gap-2 mb-1.5 opacity-80 text-xs">
-                    {msg.sender === 'user' ? <User size={12} /> : <Bot size={12} />}
-                    <span className="font-bold tracking-wide uppercase">{msg.sender === 'user' ? 'You' : 'AVA'}</span>
-                  </div>
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</p>
-                  {msg.sender === 'bot' && msg.audio_base64 && (
-                    <button 
-                      onClick={() => {
-                        const audio = new Audio(`data:audio/mp3;base64,${msg.audio_base64}`);
-                        audio.play();
-                      }}
-                      className="mt-2 p-1.5 bg-blue-500/20 hover:bg-blue-500/30 text-blue-600 rounded-lg transition-colors flex items-center gap-2 text-[10px] font-bold border border-blue-200"
-                    >
-                      <Activity size={12} /> Play Response
-                    </button>
-                  )}
-                </div>
-              </motion.div>
-            ))}
-
-            {isLoading && (
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex justify-start">
-                <div className="bg-slate-50 text-slate-800 rounded-2xl rounded-bl-none p-4 border border-slate-200 flex items-center gap-2 shadow-sm">
-                  <Loader2 className="animate-spin text-blue-600" size={16} />
-                  <span className="text-sm font-medium text-slate-500">AVA is thinking...</span>
-                </div>
-              </motion.div>
-            )}
-
-                <div ref={messagesEndRef} />
-              </div>
-            </div>
-
-            {/* Recommendations Section */}
-            <div className="flex-[0.4] flex flex-col bg-slate-50 min-h-0">
-              <div className="p-4 border-b border-slate-200 bg-white/80 backdrop-blur shrink-0 flex items-center justify-between">
-                <h3 className="font-bold text-slate-800 flex items-center gap-2">
-                  <Pill size={18} className="text-emerald-600" />
-                  Recommendations
-                </h3>
-                {results.length > 0 && (
-                  <span className="text-[10px] font-bold px-2 py-1 bg-emerald-100 text-emerald-700 rounded-full">
-                    {results.length} Products
-                  </span>
-                )}
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {results.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-slate-400 opacity-50 space-y-2">
-                    <Activity size={32} />
-                    <p className="text-xs">No products found yet</p>
-                  </div>
-                ) : (
-                  results.map((product, idx) => (
-                    <motion.div
-                      initial={{ opacity: 0, x: 20 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      key={idx}
-                      className="bg-white p-3 rounded-xl border-l-4 border-emerald-500 shadow-sm border border-slate-200"
-                    >
-                      <div className="flex justify-between items-start mb-1">
-                        <h4 className="text-sm font-bold text-slate-900 leading-tight">{product.name}</h4>
-                        <span className="text-[10px] font-bold text-emerald-600 shrink-0 ml-2">{product.score}%</span>
-                      </div>
-                      <div className="text-[10px] text-slate-500 mb-2">
-                        {product.form} • {product.brand} • <span className="text-blue-600 font-bold">{product.price}</span>
-                      </div>
-                      <div className="text-[10px] bg-slate-50 p-2 rounded-lg text-slate-600 italic">
-                        "{product.explanation?.substring(0, 80)}..."
-                      </div>
-                    </motion.div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Input Area */}
-          <div className="p-4 bg-white border-t border-slate-200 shrink-0">
-            <form onSubmit={handleSendMessage} className="relative">
-              <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                disabled={isLoading || isRecording}
-                placeholder={isRecording ? "Listening..." : "Hold mic to speak or type query..."}
-                className="w-full bg-white border border-slate-200 text-slate-800 rounded-2xl pl-4 pr-24 py-4 focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all placeholder:text-slate-400 shadow-sm disabled:opacity-70"
-              />
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={toggleRecording}
-                  disabled={isLoading}
-                  className={`p-2.5 rounded-xl transition-all ${isRecording
-                      ? 'bg-red-500 text-white shadow-md shadow-red-500/25 animate-pulse'
-                      : 'hover:bg-slate-100 text-slate-400'
-                    }`}
-                >
-                  {isRecording ? <MicOff size={18} /> : <Mic size={18} />}
-                </button>
-                <button
-                  type="submit"
-                  disabled={!inputText.trim() || isLoading || isRecording}
-                  className="p-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-md shadow-blue-600/25"
-                >
-                  <ChevronRight size={18} />
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

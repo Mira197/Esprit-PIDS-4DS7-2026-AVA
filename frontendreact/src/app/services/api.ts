@@ -7,6 +7,7 @@ export interface SearchFilters {
   form: string;
   target: string;
   rating: string;
+  mode: string;
 }
 
 export interface SearchRequest extends SearchFilters {
@@ -74,5 +75,50 @@ export const apiService = {
 
     if (!response.ok) throw new Error('Prescription export failed');
     return response.blob();
+  },
+
+  submitFeedback: async (productName: string, isHelpful: boolean) => {
+    const response = await fetch(`${API_BASE_URL}/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ product_name: productName, is_helpful: isHelpful }),
+    });
+
+    if (!response.ok) throw new Error('Feedback submission failed');
+    return response.json();
+  },
+
+  exportCsv: async (results: any[]) => {
+    const response = await fetch(`${API_BASE_URL}/export/csv`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ results }),
+    });
+
+    if (!response.ok) throw new Error('CSV Export failed');
+    return response.blob();
+  },
+
+  exportJson: async (results: any[]) => {
+    const response = await fetch(`${API_BASE_URL}/export/json`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ results }),
+    });
+
+    if (!response.ok) throw new Error('JSON Export failed');
+    return response.blob();
+  },
+
+  getDailyReco: async () => {
+    const response = await fetch(`${API_BASE_URL}/daily-reco`);
+    if (!response.ok) throw new Error('Failed to fetch daily recommendation');
+    return response.json();
   }
 };
