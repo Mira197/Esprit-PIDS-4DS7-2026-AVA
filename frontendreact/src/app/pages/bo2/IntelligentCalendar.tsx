@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import axios from 'axios';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
@@ -61,6 +61,12 @@ type VisitResult = {
   objections?: string[] | string;
 };
 
+type FollowUpDecision = {
+  days: number | null;
+  reason: string;
+  reasonKey: 'refusal' | 'engagement' | 'objection' | 'interest' | 'default';
+};
+
 const parseVisitResult = (visit: Visit): VisitResult | null => {
   if (!visit.notes) return null;
 
@@ -72,8 +78,10 @@ const parseVisitResult = (visit: Visit): VisitResult | null => {
   }
 };
 
-const computeNextVisitDays = (result?: VisitResult | null): number | null => {
-  if (!result) return 14;
+const computeNextVisitDays = (result?: VisitResult | null): FollowUpDecision => {
+  if (!result) {
+    return { days: 14, reason: 'Follow-up (Default)', reasonKey: 'default' };
+  }
 
   const objections = Array.isArray(result.objections)
     ? result.objections
@@ -87,33 +95,33 @@ const computeNextVisitDays = (result?: VisitResult | null): number | null => {
     .toLowerCase();
 
   if (result.refusal === true || /\b(refus|refuse|declin|rejet)\b/.test(refusalText)) {
-    return null;
+    return { days: null, reason: 'No follow-up (Refusal)', reasonKey: 'refusal' };
   }
 
   if (result.engagement_obtained || result.interest_level === 'high') {
-    return 3;
+    return { days: 3, reason: 'Follow-up (Engagement)', reasonKey: 'engagement' };
   }
 
   if (result.objection || objections.length > 0) {
-    return 7;
+    return { days: 7, reason: 'Follow-up (Objection)', reasonKey: 'objection' };
   }
 
   if (result.interest_level === 'medium') {
-    return 14;
+    return { days: 14, reason: 'Follow-up (Interest)', reasonKey: 'interest' };
   }
 
   if (result.interest_level === 'low') {
-    return 14;
+    return { days: 14, reason: 'Follow-up (Low interest)', reasonKey: 'interest' };
   }
 
   if (typeof result.score_visite === 'number' || typeof result.score === 'number') {
     const score = Number(result.score_visite ?? result.score ?? 0);
-    if (score >= 8) return 3;
-    if (score >= 5) return 14;
-    return 14;
+    if (score >= 8) return { days: 3, reason: 'Follow-up (High score)', reasonKey: 'engagement' };
+    if (score >= 5) return { days: 14, reason: 'Follow-up (Moderate score)', reasonKey: 'interest' };
+    return { days: 14, reason: 'Follow-up (Default)', reasonKey: 'default' };
   }
 
-  return 14;
+  return { days: 14, reason: 'Follow-up (Default)', reasonKey: 'default' };
 };
 
 const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
@@ -124,13 +132,31 @@ const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
     for (const v of visits) {
       events.push({ title: `Visite — ${v.doctorName}`, start: v.date, color: '#2F748E' });
       const visitResult = parseVisitResult(v);
-      const followUpDays = computeNextVisitDays(visitResult);
+      const decision = computeNextVisitDays(visitResult);
+      const scoreVisite = visitResult?.score_visite ?? visitResult?.score ?? null;
+      const objectionText = Array.isArray(visitResult?.objections)
+        ? visitResult?.objections?.join(', ')
+        : (visitResult?.objections ?? visitResult?.objection ?? null);
 
-      if (followUpDays !== null) {
+      if (decision.days !== null) {
         const visitDate = parseISO(v.date);
         const followUpDate = new Date(visitDate);
-        followUpDate.setDate(visitDate.getDate() + followUpDays);
-        events.push({ title: `Follow-up — ${v.doctorName}`, start: followUpDate.toISOString(), color: '#20AA99' });
+        followUpDate.setDate(visitDate.getDate() + decision.days);
+        events.push({
+          title: `${decision.reason} — ${v.doctorName}`,
+          start: followUpDate.toISOString(),
+          color: decision.reasonKey === 'engagement' ? '#20AA99' : decision.reasonKey === 'objection' ? '#f59e0b' : '#2F748E',
+          extendedProps: {
+            followUpDays: decision.days,
+            decisionReason: decision.reason,
+            decisionReasonKey: decision.reasonKey,
+            score_visite: scoreVisite,
+            interest_level: visitResult?.interest_level ?? null,
+            objection: objectionText,
+            engagement_obtained: Boolean(visitResult?.engagement_obtained),
+            refusal: Boolean(visitResult?.refusal),
+          },
+        });
       }
     }
     return events;
@@ -199,12 +225,6 @@ const IntelligentCalendar: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'calendar' | 'table' | 'history'>('calendar');
 
-  useEffect(() => {
-    try { localStorage.setItem('doctorProfile', JSON.stringify(doctor)); } catch {}
-    loadAllData();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doctor.name]);
-
   const loadAllData = useCallback(async () => {
     setLoading(true);
     try {
@@ -219,7 +239,13 @@ const IntelligentCalendar: React.FC = () => {
         title: `Visite — ${doctor.name}`,
         start: combineDateAndTime(v.date, v.time) || v.date,
         color: v.priority === 'HIGH' ? '#ef4444' : '#2F748E',
-        extendedProps: { week: v.week, time: normalizeTimeString(v.time) || v.time, duration: v.duration },
+        extendedProps: {
+          week: v.week,
+          time: normalizeTimeString(v.time) || v.time,
+          duration: v.duration,
+          priority: v.priority,
+          source: 'ai-schedule',
+        },
       }));
       setCalendarEvents([...scheduleEvents, ...mongoEvents]);
     } catch (e) {
@@ -227,7 +253,16 @@ const IntelligentCalendar: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [doctor]);
+  }, [doctor.name, doctor.specialty, doctor.style, doctor.timePressure]);
+
+  useEffect(() => {
+    try { localStorage.setItem('doctorProfile', JSON.stringify(doctor)); } catch {}
+    const timeout = window.setTimeout(() => {
+      loadAllData();
+    }, 350);
+
+    return () => window.clearTimeout(timeout);
+  }, [doctor.name, doctor.specialty, doctor.style, doctor.timePressure, loadAllData]);
 
   const handleExportICS = async () => {
     const ics = await fetchICSFile(doctor.name, schedule);
@@ -245,6 +280,9 @@ const IntelligentCalendar: React.FC = () => {
   };
 
   const nextVisit = schedule.length > 0 ? schedule[0] : null;
+  const nextRecommendation = [...calendarEvents]
+    .filter((event) => event.title.includes('Follow-up'))
+    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())[0] || null;
 
   return (
     <>
@@ -401,7 +439,12 @@ const IntelligentCalendar: React.FC = () => {
           }}>
             {/* Sidebar header */}
             <div style={{ padding: '16px 18px 12px', borderBottom: '1px solid rgba(32,170,153,0.10)', background: 'rgba(244,251,255,0.8)' }}>
-              <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#20AA99' }}>⚙️ Configuration</div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#20AA99' }}>⚙️ Configuration</div>
+                <div style={{ fontSize: 10, fontWeight: 700, color: loading ? '#f59e0b' : '#20AA99' }}>
+                  {loading ? '⏳ Auto-refresh...' : '● Auto-refresh actif'}
+                </div>
+              </div>
             </div>
 
             <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -443,13 +486,9 @@ const IntelligentCalendar: React.FC = () => {
                 </select>
               </div>
 
-              {/* Reload */}
-              <button
-                onClick={loadAllData}
-                style={{ width: '100%', padding: '10px', borderRadius: 12, border: 'none', background: 'linear-gradient(135deg,#20AA99,#2F748E)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, boxShadow: '0 4px 14px rgba(32,170,153,0.25)' }}
-              >
-                {loading ? '⏳ Chargement…' : '⟳ Recharger le planning'}
-              </button>
+              <div style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(32,170,153,0.06)', border: '1px solid rgba(32,170,153,0.12)', color: '#475569', fontSize: 11, lineHeight: 1.5 }}>
+                Le planning se met à jour automatiquement quand la configuration change.
+              </div>
             </div>
 
             {/* Style tips */}
@@ -524,6 +563,19 @@ const IntelligentCalendar: React.FC = () => {
                     </div>
                   ))}
                 </div>
+                {nextRecommendation && (
+                  <div style={{ marginTop: 14, padding: '12px 14px', borderRadius: 12, background: 'rgba(32,170,153,0.05)', border: '1px solid rgba(32,170,153,0.10)' }}>
+                    <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#64748b', marginBottom: 5 }}>Raison IA</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', marginBottom: 4 }}>
+                      {(nextRecommendation.extendedProps?.decisionReason as string) || nextRecommendation.title}
+                    </div>
+                    <div style={{ fontSize: 11, color: '#475569', lineHeight: 1.5 }}>
+                      Score visite: <strong>{String(nextRecommendation.extendedProps?.score_visite ?? '—')}</strong> ·
+                      Engagement: <strong>{String(nextRecommendation.extendedProps?.engagement_obtained ? 'oui' : 'non')}</strong> ·
+                      Objection: <strong>{String(nextRecommendation.extendedProps?.objection ?? 'aucune')}</strong>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

@@ -228,7 +228,7 @@ class IntelligentCalendarEngine:
             "frequency_days": self._detect_optimal_frequency(doctor_data),
             "style_tips": self._generate_style_tips(doctor_data),
             "pressure_level": doctor_data.get("time_pressure", "medium"),
-            "confidence": 0.0,
+            "confidence": 0.6,
             "data_source": "heuristics"
         }
     
@@ -292,10 +292,15 @@ class IntelligentCalendarEngine:
         
         # 3. Calculer confiance basée sur données disponibles
         data_points = sum([
-            1 for key in ["consultations_count", "avg_consultation_time", "time_pressure", "visit_history"]
-            if key in enriched_data
-        ])
-        insights["confidence"] = min(data_points / 4.0, 1.0)
+                1 for key in ["consultations_count", "avg_consultation_time", "time_pressure", "visit_history"]
+                if key in enriched_data and enriched_data[key]
+            ])
+
+        # 🔥 base minimale
+        base_confidence = 0.5
+
+        # 🔥 ajout dynamique
+        insights["confidence"] = min(base_confidence + (data_points * 0.1), 1.0)
         
         return insights
     
