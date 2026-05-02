@@ -205,6 +205,8 @@ def init_session():
         # Recommendations
         "recommendations": [],
         # ── VOCAL (nouveau) ──────────────────────────────────────────────────
+        # Langue de la session — verrouillée pour toute la session
+        "session_language": "fr",
         "vocal_mode": False,
         "autoplay_audio": True,
         # vocal_messages : [{role, content, audio_bytes?}]
@@ -251,6 +253,29 @@ with st.sidebar:
         st.info("🔈 Voix : **edge-tts** (fallback)", icon="ℹ️")
     else:
         st.warning("⚠️ Aucun moteur TTS — `pip install edge-tts`")
+
+    st.divider()
+    # ── Sélecteur de langue ──────────────────────────────────────────────────
+    st.subheader("🌐 Langue de la session")
+    _lang_options = {"🇫🇷 Français": "fr", "🇬🇧 English": "en", "🇹🇳 العربية": "ar"}
+    _lang_label = st.selectbox(
+        "Langue",
+        list(_lang_options.keys()),
+        index=list(_lang_options.values()).index(st.session_state.session_language),
+        key="lang_selector",
+        help="Verrouille la langue pour toute la session : médecin, scoring et feedback.",
+        label_visibility="collapsed",
+    )
+    # Mise à jour uniquement si la simulation n'est pas en cours
+    if not st.session_state.simulation_active:
+        st.session_state.session_language = _lang_options[_lang_label]
+
+    _lang_flag = {"fr": "🇫🇷 Français", "en": "🇬🇧 English", "ar": "🇹🇳 العربية"}.get(
+        st.session_state.session_language, "🇫🇷 Français"
+    )
+    st.caption(f"Langue active : **{_lang_flag}**")
+    if st.session_state.simulation_active:
+        st.caption("⚠️ Langue verrouillée pendant la simulation.")
 
     st.divider()
     st.subheader("👨‍⚕️ Profil du médecin")
@@ -313,15 +338,13 @@ tab_sim, tab_training, tab_progress = st.tabs([
 def _run_llm_pipeline(user_text: str) -> str:
     """
     Appelle RAG + LLM et stocke la réponse dans messages[].
-    En mode texte : ajoute aussi le message user dans messages[].
-    En mode vocal : le message user est déjà ajouté par vocal_messages,
-                    mais on le met quand même dans messages[] pour le scoring.
     Retourne le texte de réponse du médecin.
     """
-    # Toujours stocker dans messages[] pour le scoring / évaluation
     st.session_state.messages.append({"role": "user", "content": user_text})
 
-    cfg = st.session_state.config
+    cfg      = st.session_state.config
+    language = st.session_state.get("session_language", "fr")
+
     system_prompt = get_doctor_system_prompt(
         doctor_profile=f"{cfg.get('doctor_name', 'Trabelsi')}, {cfg.get('doctor_specialty', 'MG')}",
         doctor_style=cfg.get("doctor_style", "Analysant"),
@@ -329,6 +352,7 @@ def _run_llm_pipeline(user_text: str) -> str:
         context=st.session_state.context,
         visit_format=cfg.get("visit_format", "Standard (2-4 min)"),
         doctor_specialty=cfg.get("doctor_specialty", "Médecin Généraliste (MG)"),
+        language=language,
     )
     groq_client = Groq(api_key=api_key)
     response = groq_client.chat.completions.create(
@@ -573,6 +597,7 @@ with tab_sim:
                         "difficulty": difficulty,
                         "product_focus": product_focus,
                         "visit_format": visit_format,
+                        "language": st.session_state.get("session_language", "fr"),
                     }
                     st.session_state.context = context
                     st.session_state.messages = []
@@ -594,14 +619,16 @@ with tab_sim:
                     st.error("❌ Entrez votre clé API Groq.")
                 else:
                     with st.spinner("🔍 AVA analyse..."):
+                        _lang = st.session_state.get("session_language", "fr")
                         score = score_visit(
                             st.session_state.messages, api_key,
                             difficulty=st.session_state.config.get("difficulty", "Junior"),
                             visit_format=st.session_state.config.get("visit_format", "Standard (2-4 min)"),
+                            language=_lang,
                         )
                         st.session_state.score_data = score
                         if "error" not in score:
-                            coach = get_coach_advice(score, st.session_state.messages, api_key)
+                            coach = get_coach_advice(score, st.session_state.messages, api_key, language=_lang)
                             st.session_state.coach_feedback = coach
                             st.session_state.gamification = update_progress(
                                 st.session_state.gamification,
@@ -773,7 +800,7 @@ with tab_sim:
                             audio_bytes=audio_bytes_raw,
                             filename="recording.wav",
                             api_key=api_key,
-                            language="fr",
+                            language=st.session_state.get("session_language", "fr"),
                         )
 
                         if not user_text.strip():
@@ -814,21 +841,65 @@ with tab_sim:
                             el_key = elevenlabs_api_key or None
                             if tts_ok:
                                 progress_placeholder.info("🔊 Synthèse vocale...")
-                                try:
-                                    active_engine = get_tts_engine(el_key)
+                                # ── Mapping voix par langue ─────────────────────
+                                # ElevenLabs : UNIQUEMENT voix PREMADE (plan free)
+                                # "ar" → Sarah (EXAVITQu4vr4xnSDxMaL) + eleven_multilingual_v2
+                                #         supporte l'arabe nativement, voix premade gratuite
+                                # IMPORTANT : GLRyn2pNxpZ4FAjmlY3z = Voice Library → 402 sur plan free
+                                _VOICE_BY_LANG_EL = {
+                                    "fr": None,                      # auto via get_voice_for_style
+                                    "en": "EXAVITQu4vr4xnSDxMaL",   # Sarah — premade ✅
+                                    "ar": "EXAVITQu4vr4xnSDxMaL",   # Sarah — multilingual_v2 parle arabe ✅
+                                }
+                                # edge-tts : voix arabes Microsoft Neural
+                                _VOICE_BY_LANG_EDGE = {
+                                    "fr": None,                      # auto via get_voice_for_style
+                                    "en": "en-GB-SoniaNeural",       # féminine anglaise ✅
+                                    "ar": "ar-SA-ZariyahNeural",     # féminine arabe Saudi ✅
+                                }
+                                # Fallback edge-tts si ElevenLabs échoue pour l'arabe
+                                _EDGE_FALLBACK = {
+                                    "ar": "ar-SA-ZariyahNeural",
+                                    "en": "en-GB-SoniaNeural",
+                                    "fr": "fr-FR-DeniseNeural",
+                                }
+
+                                session_lang = st.session_state.get("session_language", "fr")
+                                active_engine = get_tts_engine(el_key)
+
+                                # Résoudre la voix selon langue et moteur
+                                if session_lang != "fr":
+                                    if active_engine == "elevenlabs":
+                                        voice = _VOICE_BY_LANG_EL[session_lang]
+                                    else:
+                                        voice = _VOICE_BY_LANG_EDGE[session_lang]
+                                else:
                                     voice = get_voice_for_style(
                                         st.session_state.config.get("doctor_style", "Analysant"),
                                         engine=active_engine,
                                     )
+
+                                # Tentative TTS avec fallback edge-tts explicite pour l'arabe
+                                try:
                                     audio_response_bytes = text_to_speech_bytes(
                                         assistant_msg,
                                         voice=voice,
                                         elevenlabs_api_key=el_key,
-                                        is_ava=False,  # voix medecin (pas AVA)
+                                        is_ava=False,
                                     )
-                                except Exception as e:
-                                    # TTS optionnel — on continue sans audio
-                                    progress_placeholder.warning(f"⚠️ TTS indisponible : {e}")
+                                except Exception as e_el:
+                                    # ElevenLabs a échoué → forcer edge-tts avec voix correcte
+                                    print(f"[TTS] ElevenLabs failed ({e_el}), trying edge-tts fallback")
+                                    try:
+                                        edge_voice = _EDGE_FALLBACK.get(session_lang, "fr-FR-HenriNeural")
+                                        audio_response_bytes = text_to_speech_bytes(
+                                            assistant_msg,
+                                            voice=edge_voice,
+                                            elevenlabs_api_key=None,  # force edge-tts
+                                            is_ava=False,
+                                        )
+                                    except Exception as e_edge:
+                                        progress_placeholder.warning(f"⚠️ TTS indisponible : {e_edge}")
 
                             # ── Stocker réponse dans vocal_messages avec audio ──
                             # Ajouter les deux messages (VM + médecin) ensemble, seulement si succès

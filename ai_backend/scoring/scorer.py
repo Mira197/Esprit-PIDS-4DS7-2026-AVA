@@ -3,13 +3,14 @@ ai_backend/scoring/scorer.py
 -----------------
 Analyse la transcription de la visite et retourne un score structuré.
 Utilise Groq API pour l'évaluation basée sur un prompt détaillé.
+
+v2 — Ajout paramètre language (fr / en / ar) dans score_visit() et get_coach_advice()
 """
 
 import json
 from groq import Groq
 from ai_backend.prompts.system_prompts import get_scorer_system_prompt, get_coach_feedback_prompt
 
-# Modèle Groq utilisé pour le scoring (bon rapport qualité/vitesse)
 GROQ_MODEL = "llama-3.3-70b-versatile"
 
 
@@ -27,6 +28,7 @@ def score_visit(
     api_key: str,
     difficulty: str = "Junior",
     visit_format: str = "Standard (2-4 min)",
+    language: str = "fr",           # ← NOUVEAU
 ) -> dict:
     """
     Évalue la performance du VM sur une conversation.
@@ -34,8 +36,9 @@ def score_visit(
     Args:
         messages:     Liste des messages [{"role": "user"|"assistant", "content": str}]
         api_key:      Clé API Groq
-        difficulty:   Niveau choisi pour la simulation (Débutant/Junior/Confirmé/Expert)
+        difficulty:   Niveau choisi (Débutant/Junior/Confirmé/Expert)
         visit_format: Format de visite (Flash/Standard/Approfondie)
+        language:     Langue de la session ("fr" | "en" | "ar")
 
     Returns:
         Dict avec scores et feedback structuré
@@ -46,15 +49,25 @@ def score_visit(
     conversation_text = format_conversation(messages)
     client = Groq(api_key=api_key)
 
+    # Texte d'introduction de la transcription selon la langue
+    _intro = {
+        "fr": "Voici la transcription de la visite à évaluer :",
+        "en": "Here is the visit transcript to evaluate:",
+        "ar": "فيما يلي نص الزيارة المراد تقييمها:",
+    }.get(language, "Voici la transcription de la visite à évaluer :")
+
     try:
         response = client.chat.completions.create(
             model=GROQ_MODEL,
             max_tokens=2000,
             messages=[
-                {"role": "system", "content": get_scorer_system_prompt(difficulty, visit_format)},
+                {
+                    "role": "system",
+                    "content": get_scorer_system_prompt(difficulty, visit_format, language),
+                },
                 {
                     "role": "user",
-                    "content": f"Voici la transcription de la visite à évaluer:\n\n{conversation_text}"
+                    "content": f"{_intro}\n\n{conversation_text}",
                 },
             ],
         )
@@ -77,9 +90,20 @@ def score_visit(
         return {"error": f"Erreur API Groq: {e}"}
 
 
-def get_coach_advice(score_data: dict, messages: list[dict], api_key: str) -> str:
+def get_coach_advice(
+    score_data: dict,
+    messages: list[dict],
+    api_key: str,
+    language: str = "fr",           # ← NOUVEAU
+) -> str:
     """
     Génère un feedback coach court basé sur le score.
+
+    Args:
+        score_data : Résultat de score_visit()
+        messages   : Liste des messages de la conversation
+        api_key    : Clé API Groq
+        language   : Langue de la session ("fr" | "en" | "ar")
     """
     conversation_text = format_conversation(messages)
     client = Groq(api_key=api_key)
@@ -91,7 +115,7 @@ def get_coach_advice(score_data: dict, messages: list[dict], api_key: str) -> st
             messages=[
                 {
                     "role": "user",
-                    "content": get_coach_feedback_prompt(score_data, conversation_text)
+                    "content": get_coach_feedback_prompt(score_data, conversation_text, language),
                 }
             ],
         )

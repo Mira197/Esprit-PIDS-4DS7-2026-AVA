@@ -8,6 +8,12 @@ v2 — 3 corrections :
   - Scoring conditionné par niveau (matrice Débutant→Expert)
   - Format de visite injecté dans le comportement médecin
   - Spécialité médecin différenciante (MG, Pédiatre, Gynéco, ORL, Dermato)
+
+v3 — Ajout multilingue (fr / en / ar) :
+  - language injecté dans get_doctor_system_prompt()
+  - language injecté dans get_scorer_system_prompt()
+  - language injecté dans get_coach_feedback_prompt()
+  - aucune traduction automatique — LLM répond directement dans la langue choisie
 """
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -169,6 +175,55 @@ _SCORING_MATRIX = {
 }
 
 
+
+# ════════════════════════════════════════════════════════════════════════════
+# MULTILINGUE — instructions de langue injectées dans les prompts
+# ════════════════════════════════════════════════════════════════════════════
+
+_LANGUAGE_INSTRUCTION_DOCTOR = {
+    "fr": "LANGUE : Réponds UNIQUEMENT en français, quelle que soit la langue du VM.",
+    "en": "LANGUAGE: Respond ONLY in English, regardless of the language used by the rep.",
+    "ar": """CRITICAL LANGUAGE RULE — READ THIS FIRST:
+You MUST respond using ONLY Modern Standard Arabic (العربية الفصحى) or Tunisian/Levantine Arabic dialect.
+ABSOLUTE PROHIBITION — ZERO TOLERANCE:
+- NO French words or phrases
+- NO English words or phrases
+- NO Russian, Chinese, Vietnamese, Korean or ANY other script
+- NO mixing of languages mid-sentence
+- NO transliterations from other languages
+- Every single word in your response must be Arabic script only
+
+WRONG examples (forbidden):
+❌ "aujourd'hui" → use "اليوم"
+❌ "thôi" → has NO place in Arabic, never use it
+❌ "今天" → forbidden, use "اليوم"
+❌ "тра" → forbidden Cyrillic, use Arabic transliteration
+❌ "ok" → use "حسناً" or "موافق"
+
+CORRECT: Every word must be Arabic script: ا ب ت ث ج ح خ د ذ ر ز س ش ص ض ط ظ ع غ ف ق ك ل م ن ه و ي
+If you don't know an Arabic term, use the closest Arabic equivalent — NEVER borrow from another language.""",
+}
+
+_LANGUAGE_INSTRUCTION_SCORER = {
+    "fr": "LANGUE : Rédige TOUT ton feedback (points_forts, points_ameliorer, commentaire_global) en français.",
+    "en": "LANGUAGE: Write ALL your feedback (points_forts, points_ameliorer, commentaire_global) in English.",
+    "ar": """اكتب جميع تعليقاتك (points_forts وpoints_ameliorer وcommentaire_global) باللغة العربية الفصحى فقط.
+لا تستخدم أي كلمة فرنسية أو إنجليزية أو روسية أو صينية في ردودك.
+كل كلمة يجب أن تكون بالحروف العربية فقط.""",
+}
+
+_LANGUAGE_INSTRUCTION_COACH = {
+    "fr": "Génère le feedback en français.",
+    "en": "Generate the feedback in English.",
+    "ar": "قدم التغذية الراجعة باللغة العربية الفصحى فقط. لا تستخدم أي كلمات أجنبية.",
+}
+
+
+def _get_lang(d: dict, language: str) -> str:
+    """Retourne l'instruction dans la langue demandée, avec fallback sur 'fr'."""
+    return d.get(language, d["fr"])
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # PROMPT MÉDECIN
 # ════════════════════════════════════════════════════════════════════════════
@@ -180,6 +235,7 @@ def get_doctor_system_prompt(
     context: str,
     visit_format: str = "Standard (2-4 min)",
     doctor_specialty: str = "Médecin Généraliste (MG)",
+    language: str = "fr",           # ← NOUVEAU : langue de la session
 ) -> str:
     format_block    = _VISIT_FORMAT_INSTRUCTIONS.get(
         visit_format, _VISIT_FORMAT_INSTRUCTIONS["Standard (2-4 min)"]
@@ -187,12 +243,16 @@ def get_doctor_system_prompt(
     specialty_block = _SPECIALTY_INSTRUCTIONS.get(
         doctor_specialty, _SPECIALTY_INSTRUCTIONS["Médecin Généraliste (MG)"]
     )
+    lang_instruction = _get_lang(_LANGUAGE_INSTRUCTION_DOCTOR, language)
 
     return f"""Tu es AVA, un avatar IA qui simule un médecin/pharmacien pour la formation des visiteurs médicaux (VM) de VITAL SA.
 
 ## TON RÔLE
 Tu joues le rôle du Dr. {doctor_profile}. Tu es un professionnel de santé réaliste — ni trop facile, ni injuste.
 Tu NE donnes PAS de feedback pendant la simulation. Tu restes dans le personnage du médecin.
+
+## INSTRUCTION DE LANGUE — PRIORITAIRE
+{lang_instruction}
 
 ## PROFIL DU MÉDECIN QUE TU JOUES
 Style relationnel: {doctor_style}
@@ -228,6 +288,9 @@ Niveau de difficulté: {difficulty}
 ## FORMAT DE RÉPONSE
 Réponds directement comme le médecin parlerait. Adapte la longueur de tes réponses au format de visite (Flash = très court, Approfondie = plus développé).
 Si tu génères une interruption, signale-la entre [crochets] : [Le téléphone sonne]
+
+## RAPPEL FINAL — LANGUE
+{lang_instruction}
 """
 
 
@@ -238,6 +301,7 @@ Si tu génères une interruption, signale-la entre [crochets] : [Le téléphone 
 def get_scorer_system_prompt(
     difficulty: str = "Junior",
     visit_format: str = "Standard (2-4 min)",
+    language: str = "fr",           # ← NOUVEAU : langue de la session
 ) -> str:
     matrix = _SCORING_MATRIX.get(difficulty, _SCORING_MATRIX["Junior"])
 
@@ -263,6 +327,7 @@ def get_scorer_system_prompt(
         for k, v in matrix.items()
     ]
     bareme_block = "\n".join(bareme_lines)
+    lang_instruction = _get_lang(_LANGUAGE_INSTRUCTION_SCORER, language)
 
     format_scoring_note = {
         "Flash (20-60s)": (
@@ -285,6 +350,9 @@ def get_scorer_system_prompt(
     }.get(visit_format, "FORMAT STANDARD : Évaluation complète sur les 14 critères.")
 
     return f"""Tu es AVA en mode évaluateur. Tu analyses la transcription d'une simulation de visite médicale VITAL SA.
+
+## INSTRUCTION DE LANGUE — PRIORITAIRE
+{lang_instruction}
 
 ## TA MISSION
 Évaluer objectivement la performance du visiteur médical (VM) sur 14 critères, donner un score et un feedback actionnable.
@@ -346,8 +414,14 @@ Réponds UNIQUEMENT en JSON valide, sans markdown, sans texte avant ou après :
 
 
 # ── Prompt feedback coach (après le score) ────────────────────────────────────
-def get_coach_feedback_prompt(score_data: dict, conversation: str) -> str:
-    return f"""En te basant sur cette évaluation et cette conversation, génère un feedback coach court (max 200 mots) en français.
+def get_coach_feedback_prompt(
+    score_data: dict,
+    conversation: str,
+    language: str = "fr",           # ← NOUVEAU : langue de la session
+) -> str:
+    lang_instruction = _get_lang(_LANGUAGE_INSTRUCTION_COACH, language)
+    return f"""{lang_instruction}
+En te basant sur cette évaluation et cette conversation, génère un feedback coach court (max 200 mots).
 
 Évaluation: {score_data}
 
