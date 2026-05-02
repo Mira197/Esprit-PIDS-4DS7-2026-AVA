@@ -131,7 +131,7 @@ Par exemple:
 Retourne TOUJOURS un JSON valide avec ces champs (string, sauf confidence qui est number):
 {
     "symptom": "primary symptom or condition detected",
-    "symptom_category": "pain|digestion|immunity|memory|skin|fatigue|nausea|other",
+    "symptom_category": "pain|digestion|immunity|memory|skin|fatigue|nausea|respiratory|gynecology|prostate|circulatory|metabolic|other",
     "severity": "mild|moderate|severe|unknown",
     "population": "child|adult|pregnant|senior|general",
     "duration": "acute|chronic|unknown",
@@ -147,6 +147,7 @@ Règles strictes:
 3. Retourne TOUJOURS du JSON valide, pas d'explications
 4. Comprends les variantes et synonymes dans toutes les langues
 5. Détecte la population même si pas explicite (ex: "bébé qui pleure" → child)
+6. VÉRIFICATION CLINIQUE: Si la demande est impossible ou contradictoire (ex: "pregnant child", "menstruation in men", "prostate in women"), ajoute un champ "clinical_error": "description of the error".
 """
         
         user_prompt = f"Demande du utilisateur ({language.upper()}): {query}\n\nExtraits les concepts médicaux en JSON."
