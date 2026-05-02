@@ -16,6 +16,13 @@ const bo2VisitSchema = new mongoose.Schema({
 
   notes: String,
 
+  // Follow-up metadata derived from AI CRM
+  follow_up_days: { type: Number, default: null },
+  follow_up_date: { type: Date, default: null },
+  interest_level: { type: String, enum: ["low", "medium", "high", null], default: null },
+  objection: { type: String, default: null },
+  engagement_obtained: { type: Boolean, default: false },
+
   createdAt: {
     type: Date,
     default: Date.now,

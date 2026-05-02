@@ -12,6 +12,7 @@ import {
   Settings,
   Shield,
   Play,
+  Calendar,
 } from 'lucide-react';
 
 const navigation = [
@@ -23,6 +24,7 @@ const navigation = [
       { name: 'Start New Simulation', href: '/simulation-config', icon: Play },
       { name: 'Commercial Interaction', href: '/commercial', icon: Briefcase },
       { name: 'Live Visit Simulation', href: '/live-visit-simulation', icon: FileText },
+      { name: 'Intelligent Calendar', href: '/intelligent-calendar', icon: Calendar },
       { name: 'Marketing AI', href: '/marketing', icon: Sparkles },
       { name: 'Visit Intelligence', href: '/visit-intelligence', icon: FileText },
     ],

@@ -1,3 +1,4 @@
+// routes/bo2Visit.routes.js
 import express from "express";
 import { createBo2Visit, getAllBo2Visits } from "../services/bo2Visit.service.js";
 

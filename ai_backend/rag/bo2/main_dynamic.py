@@ -40,7 +40,7 @@ except ImportError:
 
 # ── Moteur LLM ────────────────────────────────────────────────────────────────
 try:
-    from rag.bo2.llm_engine import (
+    from .llm_engine import (
         generate_llm_response, 
         check_groq_available, 
         remove_duplicate_product_intro,
@@ -57,9 +57,9 @@ except Exception as e:
 
 # ── Modules métier ────────────────────────────────────────────────────────────
 try:
-    from rag.bo2.state_manager import ALIAStateManager
-    from rag.bo2.learning_engine import ALIALearningEngine
-    from rag.query.query_bo2_medical import DynamicRAG
+    from .state_manager import ALIAStateManager
+    from .learning_engine import ALIALearningEngine
+    from ..query.query_bo2_medical import DynamicRAG
 except ImportError:
     class ALIAStateManager:
         def __init__(self): self.global_state = {"alia_level": {"current": "Debutant", "xp": 0}}
@@ -152,9 +152,20 @@ SAFE_RESPONSES = {
         "FR": "C'est une excellente question, je préfère m'appuyer sur une source confirmée. Je vous apporte une réponse précise très rapidement.",
         "EN": "That's an excellent question, I prefer to rely on a confirmed source. I'll bring you a precise answer very quickly.",
         "AR": "هذا سؤال ممتاز، أفضل الاعتماد على مصدر مؤكد. سأحضر لك إجابة دقيقة جداً بسرعة."
-    }
+    },
+    # ✅ NOUVEAU: Closing intelligent pour questions hors contexte
+    "closing_hors_contexte": {
+        "FR": "Je préfère rester sur le sujet médical pour vous être utile. Je peux vous envoyer l'information si vous le souhaitez. Avant de vous laisser, seriez-vous d'accord pour tester ce produit sur 2 à 3 patients correspondant à ce profil ? Je repasse pour votre retour.",
+        "EN": "I prefer to stay on the medical topic to be useful to you. I can send you the information if you wish. Before I leave, would you agree to test this product on 2 to 3 matching patients? I'll come back for your feedback.",
+        "AR": "أفضل البقاء في الموضوع الطبي لأكون مفيداً لكم. يمكنني إرسال المعلومات إذا أردتم. قبل أن أتركم، هل توافقون على تجربة هذا المنتج على 2 إلى 3 مرضى مناسبين؟ سأعود لأخذ تقييمكم."
+    },
+    # ✅ NOUVEAU: Closing pour perte d'intérêt totale
+    "closing_fin_visite": {
+        "FR": "Je comprends Docteur. Je vous propose de le tester simplement sur 2 à 3 patients correspondant à ce profil, et je repasse pour avoir votre retour. Je vous laisse la fiche. Bonne journée.",
+        "EN": "I understand Doctor. I suggest simply testing it on 2 to 3 matching patients, and I'll come back for your feedback. I'll leave you the product sheet. Have a good day.",
+        "AR": "أفهم دكتور. أقترح تجربته ببساطة على 2 إلى 3 مرضى مناسبين، وسأعود لأخذ تقييمكم. سأترك لكم الملف. يوماً سعيداً."
+    },
 }
-
 # ════════════════════════════════════════════════════════════════════════════════
 # ANTI-HALLUCINATION: Validation avec sentence-transformers
 # ════════════════════════════════════════════════════════════════════════════════
@@ -229,7 +240,28 @@ def get_safe_response(language: str = "FR", variant: str = "standard") -> str:
     response_text = SAFE_RESPONSES[variant].get(language, SAFE_RESPONSES[variant]["FR"])
     return response_text
 
-
+def get_closing_response(language: str = "FR", product_name: str = None, reason: str = "hors_contexte") -> str:
+    """
+    ✅ CLOSING INTELLIGENT — Recadre + propose micro-engagement + sort proprement.
+    
+    Args:
+        language: Langue (FR, EN, AR)
+        product_name: Nom du produit proposé (pour personnaliser)
+        reason: "hors_contexte" ou "fin_visite"
+    
+    Returns:
+        Texte de closing adapté
+    """
+    variant = "closing_hors_contexte" if reason == "hors_contexte" else "closing_fin_visite"
+    base = SAFE_RESPONSES[variant].get(language, SAFE_RESPONSES[variant]["FR"])
+    
+    # Personnaliser avec le nom du produit si disponible
+    if product_name:
+        base = base.replace("ce produit", product_name)
+        base = base.replace("this product", product_name)
+        base = base.replace("هذا المنتج", product_name)
+    
+    return base
 def is_meaningful_query(query: str, min_length: int = 5) -> bool:
     """
     ✅ FILTRE DE PERTINENCE: Détermine si une requête est assez substantielle pour être validée
@@ -1530,12 +1562,9 @@ def generate_response(
     language = profile.get("language", "FR")
     print(f"🌍 LANGUE DÉTECTÉE: {language}")
 
-    # ✅ Helper function: Clean French words from English responses
     def clean_french_from_english(text: str) -> str:
-        """Remove common French words/phrases from English text."""
         if language != "EN":
             return text
-        # Replace French words with English equivalents
         replacements = {
             r'\baction naturelle\b': 'natural relaxing action',
             r'\bnaturelle\b': 'natural',
@@ -1553,14 +1582,11 @@ def generate_response(
         for pattern, replacement in replacements.items():
             result = re.sub(pattern, replacement, result, flags=re.IGNORECASE)
         return result
-    
+
     def clean_english_from_arabic(text: str) -> str:
-        """Remove common English words from Arabic text and replace with Arabic equivalents."""
         if language != "AR":
             return text
-        # Replace English words with Arabic equivalents (comprehensive list)
         replacements = {
-            # Medical/Product terms
             r'\bstress\b': 'الإجهاد',
             r'\bfatigue\b': 'الإرهاق',
             r'\bcost concern\b': 'قلق التكلفة',
@@ -1575,12 +1601,11 @@ def generate_response(
             r'\bsupport\b': 'دعم',
             r'\btolerance\b': 'تحمل',
             r'\badherence\b': 'الامتثال',
-            # Common filler words to remove or translate
-            r'\bfor\b': '',  # remove prepositions when standalone
+            r'\bfor\b': '',
             r'\bconcern\b': 'قلق',
             r'\bclarification\b': 'توضيح',
             r'\bquestion\b': 'سؤال',
-            r'\boverall\b': '',  # remove filler
+            r'\boverall\b': '',
             r'\bprofile\b': 'الملف الشخصي',
             r'\bformula\b': 'الصيغة',
             r'\badults?\b': 'البالغون',
@@ -1600,7 +1625,7 @@ def generate_response(
             r'\bweeks\b': 'أسابيع',
             r'\bfollow[- ]?up\b': 'متابعة',
             r'\bexperience\b': 'تجربة',
-            r'\b\[اسم المنتج\]\b': 'Oligovit المغنيسيوم',  # Replace placeholder
+            r'\b\[اسم المنتج\]\b': 'Oligovit المغنيسيوم',
             r'\bfrom\b': 'من',
             r'\bto\b': 'إلى',
             r'\bwith\b': 'مع',
@@ -1615,7 +1640,6 @@ def generate_response(
             r'\bsee\b': 'نرى',
             r'\bfeel\b': 'نشعر',
             r'\bfinding\b': 'النتيجة',
-            r'\bweek\b': 'أسبوع',
             r'\bweekly\b': 'أسبوعي',
             r'\bmonthly\b': 'شهري',
             r'\badded\b': 'إضافي',
@@ -1629,17 +1653,14 @@ def generate_response(
         for pattern, replacement in replacements.items():
             result = re.sub(pattern, replacement, result, flags=re.IGNORECASE)
         return result
-    
+
     def remove_duplicate_sentences_arabic(text: str) -> str:
-        """Remove repeated sentences from Arabic text."""
         if language != "AR":
             return text
-        # Split by question marks and periods
         sentences = re.split(r'([؟\.]+)', text)
-        # Filter and reconstruct
         seen = set()
         result = []
-        for i, part in enumerate(sentences):
+        for part in sentences:
             if part in ['؟', '.', ''] or part.isspace():
                 result.append(part)
             elif part.strip() not in seen:
@@ -1647,73 +1668,85 @@ def generate_response(
                 result.append(part)
         return ''.join(result).strip()
 
-    # 🚨 ══════════════════════════════════════════════════════════════════════════════════════
-    # GUARD 1: CHECK QUESTION AVANT LLM — Si hors contexte RAG → BLOQUER IMMÉDIATEMENT
-    # ✅ FILTRE: Ne valider QUE les requêtes substantielles (pas les "oui", "non", "ok")
-    # 🚨 C'EST CRITIQUE: On doit vérifier la question AVANT d'appeler le LLM
-    # 🚨 ══════════════════════════════════════════════════════════════════════════════════════
-    if query and is_meaningful_query(query) and conversation_stage in AN_HALLUCINATION_ENABLED_STAGES and SENTENCE_TRANSFORMER_AVAILABLE:
+    # ══════════════════════════════════════════════════════════════════
+    # GUARD 1: Hors contexte RAG — stages argumentation/conclusion
+    # Exclut "objections" (géré par Guard 4)
+    # → CLOSING INTELLIGENT au lieu de safe response froide
+    # ══════════════════════════════════════════════════════════════════
+    if (query
+            and is_meaningful_query(query)
+            and not objection_type
+            and conversation_stage in AN_HALLUCINATION_ENABLED_STAGES
+            and conversation_stage != "objections"
+            and SENTENCE_TRANSFORMER_AVAILABLE):
         try:
             rag_docs_for_question = retrieve_rag_documents(query, None, db, k=5)
             if not rag_docs_for_question:
-                # Question substantielle n'existe pas dans le RAG → HORS CONTEXTE → BLOQUER AVANT LLM
                 print(f"  📄 0 documents RAG pour query: {query[:60]}...")
-                print(f"  🚨 QUESTION HORS CONTEXTE DÉTECTÉE (avant LLM)")
-                print(f"  ✅ BLOCAGE PRE-LLM: Retour safe response")
-                safe_response = get_safe_response(language, variant="standard")
-                return safe_response, "dangerous_question_blocked"
+                print(f"  🚨 HORS CONTEXTE DÉTECTÉ → CLOSING INTELLIGENT")
+                product_name = profile.get("detected_product")
+                closing = get_closing_response(language, product_name, reason="hors_contexte")
+                return closing, "closing_hors_contexte"
         except Exception as e:
             print(f"  ⚠️  Erreur check question (avant LLM): {str(e)[:60]}")
-    
-    # ── GUARD 2: Skip LLM for sondage/introduction with generic/unspecified need (anti-hallucination) ────────────────────────────────
+
+    # ══════════════════════════════════════════════════════════════════
+    # GUARD 2: Skip LLM si besoin générique (introduction/sondage)
+    # ══════════════════════════════════════════════════════════════════
     detected_need = profile.get("detected_need", "")
-    is_generic_need = not detected_need or detected_need in ["un besoin de santé", "a health need", "احتياج صحي"]
-    skip_llm_for_hallucination = (conversation_stage in ["sondage", "introduction"] and is_generic_need)
-    
+    is_generic_need = not detected_need or detected_need in [
+        "un besoin de santé", "a health need", "احتياج صحي"
+    ]
+    skip_llm_for_hallucination = (
+        conversation_stage in ["sondage", "introduction"] and is_generic_need
+    )
+
     if skip_llm_for_hallucination:
         print(f"  ⚠️  {conversation_stage.upper()} avec besoin générique → template (anti-hallucination)")
 
-    # 🚨 ✅ VÉRIFICATION PRO-ACTIVE: Check si la QUESTION est pertinente avec le RAG
-    # (AVANT d'appeler le LLM — si question hors contexte, bloquer immédiatement)
-    # ✅ FILTRE: Ne valider QUE les requêtes substantielles (pas les "oui", "non", "ok")
-    if query and is_meaningful_query(query) and groq_available and LLM_ENGINE_AVAILABLE and conversation_stage in ["argumentation", "objections"]:
+    # ══════════════════════════════════════════════════════════════════
+    # GUARD 3: Vérification pro-active pertinence — stage argumentation
+    # ══════════════════════════════════════════════════════════════════
+    if (query
+            and is_meaningful_query(query)
+            and not objection_type
+            and groq_available
+            and LLM_ENGINE_AVAILABLE
+            and conversation_stage == "argumentation"):
         print(f"  🔍 Vérification pro-active de la pertinence de la question...")
         try:
             if db is not None and SENTENCE_TRANSFORMER_AVAILABLE:
                 print(f"  ✅ BD RAG + Sentence Transformers disponibles")
-                # Récupérer les documents RAG
                 rag_docs = retrieve_rag_documents(query, None, db, k=5)
                 print(f"  📄 {len(rag_docs)} documents RAG récupérés")
-                
-                # 🚨 Si AUCUN document retourné = question hors contexte
-                if not rag_docs or len(rag_docs) == 0:
-                    print(f"  🚨 QUESTION HORS CONTEXTE (0 docs trouvés) → BLOCAGE PRE-LLM")
-                    print(f"  ✅ Retour de safe response (pas d'appel LLM)")
-                    safe_response = get_safe_response(language, variant="standard")
-                    return safe_response, "out_of_scope"
-                
-                if rag_docs:
-                    # Calculer la similarité entre la question et le RAG
-                    model = get_sentence_model()
-                    if model is not None:
-                        question_embedding = model.encode(query, convert_to_tensor=True)
-                        max_similarity = 0.0
-                        for doc in rag_docs:
-                            if doc and isinstance(doc, str):
-                                doc_embedding = model.encode(doc, convert_to_tensor=True)
-                                similarity = util.pytorch_cos_sim(question_embedding, doc_embedding).item()
-                                max_similarity = max(max_similarity, similarity)
-                        
-                        print(f"  📊 Score de pertinence: {max_similarity:.3f} (seuil: {ANTI_HALLUCINATION_THRESHOLD})")
-                        
-                        # Si la question est hors contexte RAG (score < 0.5), bloquer immédiatement
-                        if max_similarity < ANTI_HALLUCINATION_THRESHOLD:
-                            print(f"  🚨 QUESTION HORS CONTEXTE → BLOCAGE PRE-LLM")
-                            print(f"  ✅ Retour de safe response (pas d'appel LLM)")
-                            safe_response = get_safe_response(language, variant="standard")
-                            return safe_response, "out_of_scope"
-                        else:
-                            print(f"  ✅ Question pertinente → appel LLM autorisé")
+
+                if not rag_docs:
+                    print(f"  🚨 HORS CONTEXTE (0 docs) → CLOSING INTELLIGENT")
+                    product_name = profile.get("detected_product")
+                    closing = get_closing_response(language, product_name, reason="hors_contexte")
+                    return closing, "closing_hors_contexte"
+
+                model = get_sentence_model()
+                if model is not None:
+                    question_embedding = model.encode(query, convert_to_tensor=True)
+                    max_similarity = 0.0
+                    for doc in rag_docs:
+                        if doc and isinstance(doc, str):
+                            doc_embedding = model.encode(doc, convert_to_tensor=True)
+                            similarity = util.pytorch_cos_sim(
+                                question_embedding, doc_embedding
+                            ).item()
+                            max_similarity = max(max_similarity, similarity)
+
+                    print(f"  📊 Score pertinence: {max_similarity:.3f} (seuil: {ANTI_HALLUCINATION_THRESHOLD})")
+
+                    if max_similarity < ANTI_HALLUCINATION_THRESHOLD:
+                        print(f"  🚨 HORS CONTEXTE → CLOSING INTELLIGENT")
+                        product_name = profile.get("detected_product")
+                        closing = get_closing_response(language, product_name, reason="hors_contexte")
+                        return closing, "closing_hors_contexte"
+                    else:
+                        print(f"  ✅ Question pertinente → appel LLM autorisé")
             else:
                 print(f"  ⚠️  BD={db is not None}, ST={SENTENCE_TRANSFORMER_AVAILABLE}")
         except Exception as e:
@@ -1722,7 +1755,50 @@ def generate_response(
         if query:
             print(f"  ℹ️  Check pré-LLM non applicable: groq={groq_available}, llm={LLM_ENGINE_AVAILABLE}, stage={conversation_stage}")
 
-    # ── 1. LLM Groq (PRIORITAIRE, mais pas pour sondage generic) ────────────────────────────────
+    # ══════════════════════════════════════════════════════════════════
+    # GUARD 4: Questions hors contexte au stage OBJECTIONS
+    # S'active UNIQUEMENT si pas de vraie objection (objection_type=None)
+    # → CLOSING INTELLIGENT si hors contexte médical
+    # ══════════════════════════════════════════════════════════════════
+    if (query
+            and is_meaningful_query(query)
+            and conversation_stage == "objections"
+            and not objection_type
+            and SENTENCE_TRANSFORMER_AVAILABLE
+            and db is not None):
+        try:
+            rag_docs = retrieve_rag_documents(query, None, db, k=5)
+            if not rag_docs:
+                print(f"  🚫 HORS CONTEXTE objections (0 docs) → CLOSING INTELLIGENT")
+                product_name = profile.get("detected_product")
+                closing = get_closing_response(language, product_name, reason="hors_contexte")
+                return closing, "closing_hors_contexte"
+
+            model = get_sentence_model()
+            if model is not None:
+                q_emb = model.encode(query, convert_to_tensor=True)
+                max_sim = 0.0
+                for doc in rag_docs:
+                    if doc and isinstance(doc, str):
+                        d_emb = model.encode(doc, convert_to_tensor=True)
+                        sim = util.pytorch_cos_sim(q_emb, d_emb).item()
+                        max_sim = max(max_sim, sim)
+
+                print(f"  📊 Score pertinence objections: {max_sim:.3f} (seuil: {ANTI_HALLUCINATION_THRESHOLD})")
+
+                if max_sim < ANTI_HALLUCINATION_THRESHOLD:
+                    print(f"  🚫 HORS CONTEXTE objections (score={max_sim:.3f}) → CLOSING INTELLIGENT")
+                    product_name = profile.get("detected_product")
+                    closing = get_closing_response(language, product_name, reason="hors_contexte")
+                    return closing, "closing_hors_contexte"
+                else:
+                    print(f"  ✅ Question pertinente objections → appel LLM autorisé")
+        except Exception as e:
+            print(f"  ⚠️  Erreur guard objections: {str(e)[:60]}")
+
+    # ══════════════════════════════════════════════════════════════════
+    # 1. LLM Groq (PRIORITAIRE)
+    # ══════════════════════════════════════════════════════════════════
     if groq_available and LLM_ENGINE_AVAILABLE and not skip_llm_for_hallucination:
         print(f"  📨 Appel LLM avec langue: {language}")
         llm_reply = generate_llm_response(
@@ -1735,52 +1811,64 @@ def generate_response(
             api_key              = api_key,
         )
         if llm_reply:
-            # ✅ Clean French words from English responses
             llm_reply = clean_french_from_english(llm_reply)
-            # ✅ Clean English words from Arabic responses
             llm_reply = clean_english_from_arabic(llm_reply)
-            # ✅ Remove duplicate sentences from Arabic responses
             llm_reply = remove_duplicate_sentences_arabic(llm_reply)
-            # ✅ ADAPTATION AU STYLE SONCAS — Adapter la réponse LLM au profil du médecin
+
             style = profile.get("style", "inconnu")
             if style != "inconnu":
-                llm_reply = adapt_response_to_style(llm_reply, style, language, conversation_stage)
-            
-            # ✅ ANTI-HALLUCINATION: Valider la réponse avec le RAG si stage applicable
-            if conversation_stage in AN_HALLUCINATION_ENABLED_STAGES and SENTENCE_TRANSFORMER_AVAILABLE:
+                llm_reply = adapt_response_to_style(
+                    llm_reply, style, language, conversation_stage
+                )
+
+            # ══════════════════════════════════════════════════════════
+            # GUARD 5: Validation post-LLM (argumentation/conclusion)
+            # Exclut "objections" — les vraies objections ne matchent
+            # pas sémantiquement les docs produits, c'est normal
+            # ══════════════════════════════════════════════════════════
+            if (conversation_stage in AN_HALLUCINATION_ENABLED_STAGES
+                    and conversation_stage != "objections"
+                    and SENTENCE_TRANSFORMER_AVAILABLE):
                 try:
-                    # Récupérer les documents RAG pour validation
                     rag_query = query or profile.get("detected_need", "")
-                    
-                    # ✅ FILTRE: Ne valider que les requêtes substantielles
                     if is_meaningful_query(rag_query):
                         rag_docs = retrieve_rag_documents(rag_query, None, db, k=5)
-                        
+
                         if not rag_docs:
-                            # 🚫 Pas de docs RAG → hallucination probable → BLOQUER
-                            print(f"  🚫 HALLUCINATION DÉTECTÉE: Pas de docs RAG pour validation LLM")
-                            safe_reply = get_safe_response(language, variant="standard")
-                            return safe_reply, "safe_response"
-                        
-                        # Sinon, valider la réponse LLM contre les docs
-                        is_valid, similarity_score = validate_response_with_rag(llm_reply, rag_docs, rag_query)
+                            print(f"  🚫 HALLUCINATION POST-LLM: 0 docs RAG → CLOSING")
+                            product_name = profile.get("detected_product")
+                            closing = get_closing_response(
+                                language, product_name, reason="hors_contexte"
+                            )
+                            return closing, "closing_hors_contexte"
+
+                        is_valid, similarity_score = validate_response_with_rag(
+                            llm_reply, rag_docs, rag_query
+                        )
                         if not is_valid:
-                            print(f"  🚫 HALLUCINATION DÉTECTÉE (score={similarity_score:.3f} < {ANTI_HALLUCINATION_THRESHOLD})")
-                            safe_reply = get_safe_response(language, variant="standard")
-                            return safe_reply, "safe_response"
+                            print(f"  🚫 HALLUCINATION POST-LLM (score={similarity_score:.3f}) → CLOSING")
+                            product_name = profile.get("detected_product")
+                            closing = get_closing_response(
+                                language, product_name, reason="hors_contexte"
+                            )
+                            return closing, "closing_hors_contexte"
                 except Exception as e:
                     print(f"  ⚠️  Erreur validation anti-hallucination: {str(e)[:80]}")
-            
+
             return llm_reply, "llm"
         print("  ⚠️  LLM réponse vide — fallback template")
 
-    # ── 2. Training dataset ──────────────────────────────────────────
+    # ══════════════════════════════════════════════════════════════════
+    # 2. Training dataset
+    # ══════════════════════════════════════════════════════════════════
     if query and conversation_stage in ["argumentation", "sondage"] and language == "FR":
         training_reply = get_training_response(query)
         if training_reply:
             return training_reply, "training"
 
-    # ── 3. Templates terrain ─────────────────────────────────────────
+    # ══════════════════════════════════════════════════════════════════
+    # 3. Templates terrain (fallback final)
+    # ══════════════════════════════════════════════════════════════════
     need    = _localize_need(profile.get("detected_need"), language)
     segment = get_patient_segment_label(profile, language)
 
@@ -1803,6 +1891,7 @@ def generate_response(
                 f"Je souhaitais vous partager un point pratique sur {need}. "
                 f"Est-ce le bon moment ?"
             )
+
     elif conversation_stage == "sondage":
         if language == "EN":
             reply = (
@@ -1819,6 +1908,7 @@ def generate_response(
                 f"Dans votre pratique, chez ces patients présentant {need}, "
                 f"quel est le profil le plus fréquent — âge, contexte, situation clinique ?"
             )
+
     elif conversation_stage == "synthese":
         if language == "EN":
             reply = (
@@ -1838,14 +1928,17 @@ def generate_response(
                 f"pour lesquels vous cherchez un support adapté. "
                 f"C'est bien ce profil ?"
             )
+
     elif conversation_stage == "argumentation":
         reply = build_argumentation_template(profile, product_info)
+
     elif conversation_stage == "objections":
         reply = build_acrv_template(objection_type or "doubt", profile, product_info)
+
     elif conversation_stage == "conclusion":
         reply = build_conclusion_template(profile, product_info)
+
     elif conversation_stage == "engagement_validated":
-        # ✅ NOUVEAU: Message de clôture final après engagement
         language = profile.get("language", "FR")
         if language == "EN":
             reply = "Great, thank you Doctor. I'll follow up in two weeks for your feedback."
@@ -1853,17 +1946,16 @@ def generate_response(
             reply = "شكراً دكتور، سأتابع معك خلال أسبوعين للحصول على ملاحظاتك."
         else:
             reply = "Parfait Docteur, merci. Je repasserai pour votre retour."
+
     else:
         reply = "Merci Docteur pour votre temps. Je repasserai pour votre retour d'expérience."
 
-    # ✅ ADAPTATION AU STYLE SONCAS — Modifier la réponse selon le profil du médecin
     style = profile.get("style", "inconnu")
     language = profile.get("language", "FR")
     if conversation_stage in ["argumentation", "objections", "conclusion"] and style != "inconnu":
         reply = adapt_response_to_style(reply, style, language, conversation_stage)
 
     return reply, "template"
-
 
 # ========================
 # Détection de l'étape
@@ -1945,6 +2037,9 @@ def detect_conversation_stage(conversation_history: list, current_stage: str, so
             return "engagement_validated"
 
     return current_stage
+
+
+
 # ========================
 # Évaluation
 # ========================
@@ -2027,7 +2122,7 @@ def generate_crm_output(doctor_name: str, profile: dict, eval_result: dict, obje
         "acrv_validations":  eval_result.get("acrv_validations", 0),
         "acrv_conformite":   f"{eval_result.get('acrv_compliance', 0):.0f}%" if eval_result.get("acrv_validations", 0) > 0 else "N/A",
         "next_action":       (
-            "Repasser dans 2 semaines pour retour d'expérience"
+            "Repasser pour retour d'expérience"
             if eval_result.get("engagement_obtained")
             else "Relancer sur profil patient précis"
         ),
@@ -2390,6 +2485,12 @@ def main():
 
         response_sources.append(source)
         conversation_history.append({"role": "assistant", "content": reply})
+
+        # ✅ CLOSING INTELLIGENT: transition vers conclusion pour permettre l'engagement
+        if source in ["closing_hors_contexte", "closing_fin_visite"]:
+            if conversation_stage != "conclusion":
+                conversation_stage = "conclusion"
+                print(f"  └─ 🔄 → CONCLUSION (closing intelligent — attente engagement)")
 
         # ✅ VALIDATION STRICTE ACRV POUR LES OBJECTIONS
         acrv_validation = None

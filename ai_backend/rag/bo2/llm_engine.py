@@ -763,7 +763,7 @@ EXPECTED: "Great, thank you Doctor. I'll follow up in two weeks for your feedbac
 Étape MESSAGE DE CLÔTURE — court, sobre, confirmation finale avant fermeture.
 Rédige EXACTEMENT 1 phrase concise :
 - Remercier le médecin
-- Confirmer le repassage dans 2 semaines
+- Confirmer le repassage pour le retour
 - Ton sobre et professionnel
 - Pas d'enthousiasme, pas de guillemets
 

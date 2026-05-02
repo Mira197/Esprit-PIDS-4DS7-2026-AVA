@@ -1,0 +1,716 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import axios from 'axios';
+import FullCalendar from '@fullcalendar/react';
+import dayGridPlugin from '@fullcalendar/daygrid';
+import timeGridPlugin from '@fullcalendar/timegrid';
+import interactionPlugin from '@fullcalendar/interaction';
+import { format, parseISO } from 'date-fns';
+import { fr } from 'date-fns/locale';
+
+// ─── TYPES ──────────────────────────────────────────────────────────────────
+
+interface DoctorProfile {
+  name: string;
+  specialty: string;
+  style: string;
+  timePressure: 'low' | 'medium' | 'high';
+  sentimentScore: number;
+}
+
+interface Visit {
+  week: number;
+  date: string;
+  day_name: string;
+  time: string;
+  duration: string;
+  priority: 'HIGH' | 'MEDIUM' | 'LOW';
+  confidence?: number;
+  notes?: string;
+}
+
+interface CalendarEvent {
+  title: string;
+  start: string;
+  color?: string;
+  extendedProps?: Record<string, unknown>;
+}
+
+interface Insights {
+  frequency_days: number;
+  best_time: string;
+  optimal_duration: string;
+  style_tips: string[];
+  confidence: number;
+  data_source: string;
+}
+
+// ─── API ────────────────────────────────────────────────────────────────────
+
+const API_BASE = 'http://localhost:5000/api/bo2-simulation';
+const MONGO_API = 'http://localhost:5000/api/bo2-visits/all';
+
+type VisitResult = {
+  interest_level?: 'high' | 'medium' | 'low';
+  objection?: string | boolean | null;
+  engagement_obtained?: boolean;
+  needs_clarification?: boolean;
+  refusal?: boolean;
+  next_action?: string;
+  score_visite?: number;
+  score?: number;
+  objections?: string[] | string;
+};
+
+const parseVisitResult = (visit: Visit): VisitResult | null => {
+  if (!visit.notes) return null;
+
+  try {
+    const parsed = JSON.parse(visit.notes) as VisitResult;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const computeNextVisitDays = (result?: VisitResult | null): number | null => {
+  if (!result) return 14;
+
+  const objections = Array.isArray(result.objections)
+    ? result.objections
+    : typeof result.objections === 'string' && result.objections.trim()
+      ? [result.objections]
+      : [];
+
+  const refusalText = [result.next_action, result.objection, ...objections]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (result.refusal === true || /\b(refus|refuse|declin|rejet)\b/.test(refusalText)) {
+    return null;
+  }
+
+  if (result.engagement_obtained || result.interest_level === 'high') {
+    return 3;
+  }
+
+  if (result.objection || objections.length > 0) {
+    return 7;
+  }
+
+  if (result.interest_level === 'medium') {
+    return 14;
+  }
+
+  if (result.interest_level === 'low') {
+    return 14;
+  }
+
+  if (typeof result.score_visite === 'number' || typeof result.score === 'number') {
+    const score = Number(result.score_visite ?? result.score ?? 0);
+    if (score >= 8) return 3;
+    if (score >= 5) return 14;
+    return 14;
+  }
+
+  return 14;
+};
+
+const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
+  try {
+    const res = await axios.get(MONGO_API);
+    const visits = res.data;
+    const events: CalendarEvent[] = [];
+    for (const v of visits) {
+      events.push({ title: `Visite — ${v.doctorName}`, start: v.date, color: '#2F748E' });
+      const visitResult = parseVisitResult(v);
+      const followUpDays = computeNextVisitDays(visitResult);
+
+      if (followUpDays !== null) {
+        const visitDate = parseISO(v.date);
+        const followUpDate = new Date(visitDate);
+        followUpDate.setDate(visitDate.getDate() + followUpDays);
+        events.push({ title: `Follow-up — ${v.doctorName}`, start: followUpDate.toISOString(), color: '#20AA99' });
+      }
+    }
+    return events;
+  } catch {
+    return [];
+  }
+};
+
+const pad2 = (n: number | string) => String(n).padStart(2, '0');
+
+const normalizeTimeString = (s?: string) => {
+  if (!s) return null;
+  const m = String(s).trim().match(/(\d{1,2})\s*[:hH]\s*(\d{1,2})?/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = m[2] ? Number(m[2]) : 0;
+  return `${pad2(hh)}:${pad2(mm)}`;
+};
+
+const combineDateAndTime = (dateStr: string, timeStr?: string) => {
+  try {
+    if (!dateStr) return null;
+    // if date already contains time, prefer it
+    if (dateStr.includes('T')) return dateStr;
+    const t = normalizeTimeString(timeStr) || '09:00';
+    const [hh, mm] = t.split(':').map(Number);
+    const d = new Date(dateStr);
+    d.setHours(hh, mm, 0, 0);
+    return d.toISOString();
+  } catch {
+    return dateStr;
+  }
+};
+
+const fetchDoctorInsights = async (doctor: DoctorProfile, doctorName: string): Promise<Insights> => {
+  const res = await axios.post(`${API_BASE}/calendar/profile/analyze`, { doctor, doctor_name: doctorName });
+  return res.data;
+};
+
+const fetchSchedule = async (doctor: DoctorProfile, doctorName: string, weeks = 12): Promise<Visit[]> => {
+  const res = await axios.post(`${API_BASE}/calendar/schedule`, {
+    doctor, doctor_name: doctorName, num_weeks: weeks, start_date: new Date().toISOString(),
+  });
+  return res.data;
+};
+
+const fetchICSFile = async (doctorName: string, schedule: Visit[]): Promise<string> => {
+  const res = await axios.post(`${API_BASE}/calendar/ics`, { doctor_name: doctorName, schedule });
+  return res.data.ics_content;
+};
+
+// ─── COMPOSANT ──────────────────────────────────────────────────────────────
+
+const IntelligentCalendar: React.FC = () => {
+  const [doctor, setDoctor] = useState<DoctorProfile>(() => {
+    try {
+      const saved = localStorage.getItem('doctorProfile');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return { name: 'Visiteur', specialty: 'General Practitioner', style: 'friendly', timePressure: 'medium', sentimentScore: 0 };
+  });
+
+  const [insights, setInsights] = useState<Insights | null>(null);
+  const [schedule, setSchedule] = useState<Visit[]>([]);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<'calendar' | 'table' | 'history'>('calendar');
+
+  useEffect(() => {
+    try { localStorage.setItem('doctorProfile', JSON.stringify(doctor)); } catch {}
+    loadAllData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doctor.name]);
+
+  const loadAllData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [insightsData, scheduleData, mongoEvents] = await Promise.all([
+        fetchDoctorInsights(doctor, doctor.name),
+        fetchSchedule(doctor, doctor.name, 12),
+        fetchVisitsFromMongo(),
+      ]);
+      setInsights(insightsData);
+      setSchedule(scheduleData);
+      const scheduleEvents = scheduleData.map((v) => ({
+        title: `Visite — ${doctor.name}`,
+        start: combineDateAndTime(v.date, v.time) || v.date,
+        color: v.priority === 'HIGH' ? '#ef4444' : '#2F748E',
+        extendedProps: { week: v.week, time: normalizeTimeString(v.time) || v.time, duration: v.duration },
+      }));
+      setCalendarEvents([...scheduleEvents, ...mongoEvents]);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  }, [doctor]);
+
+  const handleExportICS = async () => {
+    const ics = await fetchICSFile(doctor.name, schedule);
+    const blob = new Blob([ics], { type: 'text/calendar' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `visits_${doctor.name.replace(/\s/g, '_')}_${format(new Date(), 'yyyyMMdd')}.ics`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const updateDoctor = (key: keyof DoctorProfile, value: string) => {
+    setDoctor((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const nextVisit = schedule.length > 0 ? schedule[0] : null;
+
+  return (
+    <>
+      {/* ── INLINE STYLES (FullCalendar theme overrides + AVA palette) ─── */}
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300;400;500;600;700&display=swap');
+
+        .ava-cal *, .ava-cal *::before, .ava-cal *::after { box-sizing: border-box; }
+        .ava-cal { font-family: 'Geist', sans-serif; }
+
+        /* FullCalendar AVA overrides */
+        .ava-cal .fc {
+          --fc-border-color: rgba(32,170,153,0.12);
+          --fc-today-bg-color: rgba(32,170,153,0.06);
+          --fc-page-bg-color: transparent;
+          --fc-neutral-bg-color: rgba(244,251,255,0.5);
+          --fc-list-event-hover-bg-color: rgba(32,170,153,0.08);
+          --fc-button-bg-color: #20AA99;
+          --fc-button-border-color: #20AA99;
+          --fc-button-hover-bg-color: #2F748E;
+          --fc-button-hover-border-color: #2F748E;
+          --fc-button-active-bg-color: #2F748E;
+          --fc-button-active-border-color: #2F748E;
+          --fc-event-border-color: transparent;
+          font-family: 'Geist', sans-serif;
+          font-size: 12px;
+          color: #1e293b;
+        }
+
+        .ava-cal .fc .fc-toolbar-title {
+          font-family: 'Instrument Serif', serif;
+          font-size: 20px;
+          color: #1e293b;
+          font-weight: 400;
+        }
+
+        .ava-cal .fc .fc-col-header-cell-cushion,
+        .ava-cal .fc .fc-daygrid-day-number {
+          color: #475569;
+          font-weight: 500;
+          text-decoration: none;
+        }
+
+        .ava-cal .fc .fc-daygrid-day.fc-day-today .fc-daygrid-day-frame {
+          background: rgba(32,170,153,0.06);
+        }
+
+        .ava-cal .fc .fc-button {
+          border-radius: 8px;
+          font-size: 11px;
+          font-weight: 600;
+          letter-spacing: 0.02em;
+          padding: 5px 12px;
+          box-shadow: none !important;
+        }
+
+        .ava-cal .fc .fc-button-primary:not(:disabled):active,
+        .ava-cal .fc .fc-button-primary:not(:disabled).fc-button-active {
+          background: #2F748E;
+          border-color: #2F748E;
+        }
+
+        .ava-cal .fc .fc-event {
+          border-radius: 6px;
+          font-size: 10px;
+          font-weight: 500;
+          padding: 1px 5px;
+          box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+        }
+
+        .ava-cal .fc .fc-daygrid-event-dot {
+          border-color: #20AA99;
+        }
+
+        .ava-cal .fc th {
+          border-color: rgba(32,170,153,0.12);
+          background: rgba(244,251,255,0.6);
+        }
+
+        .ava-cal .fc td, .ava-cal .fc th {
+          border-color: rgba(32,170,153,0.10);
+        }
+
+        /* Scrollbar */
+        .ava-cal ::-webkit-scrollbar { width: 5px; height: 5px; }
+        .ava-cal ::-webkit-scrollbar-thumb { background: rgba(32,170,153,0.3); border-radius: 999px; }
+
+        /* Input / select overrides */
+        .ava-input {
+          width: 100%;
+          padding: 9px 12px;
+          border-radius: 10px;
+          border: 1px solid rgba(32,170,153,0.2);
+          background: rgba(244,251,255,0.8);
+          color: #1e293b;
+          font-family: 'Geist', sans-serif;
+          font-size: 12px;
+          outline: none;
+          transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .ava-input:focus {
+          border-color: #20AA99;
+          box-shadow: 0 0 0 3px rgba(32,170,153,0.10);
+        }
+
+        @keyframes avaPulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+        @keyframes avaFadeUp { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+        .ava-fade { animation: avaFadeUp 0.3s ease forwards; }
+
+        /* Hover row */
+        .ava-tr:hover td { background: rgba(32,170,153,0.04); }
+      `}</style>
+
+      <div className="ava-cal min-h-screen" style={{ background: 'linear-gradient(135deg, #f0f9ff 0%, #f4fbf8 50%, #eff8ff 100%)', padding: '24px' }}>
+
+        {/* ── HEADER ── */}
+        <div className="ava-fade" style={{
+          background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(16px)',
+          borderRadius: 20, border: '1px solid rgba(32,170,153,0.12)',
+          boxShadow: '0 8px 32px rgba(0,0,0,0.06)',
+          padding: '18px 24px', marginBottom: 24,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ width: 42, height: 42, borderRadius: 12, background: 'linear-gradient(135deg,#20AA99,#2F748E)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>🧠</div>
+            <div>
+              <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 22, color: '#1e293b', lineHeight: 1.1 }}>Calendrier Intelligent</div>
+              <div style={{ fontSize: 10, color: '#94a3b8', letterSpacing: '0.1em', textTransform: 'uppercase', marginTop: 2 }}>AVA · Planning de Visites Médicales</div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {/* Legend */}
+            {[
+              { color: '#20AA99', label: 'Follow-up' },
+              { color: '#2F748E', label: 'Visite planifiée' },
+              { color: '#ef4444', label: 'Priorité haute' },
+            ].map(({ color, label }) => (
+              <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 20, background: `${color}12`, border: `1px solid ${color}28` }}>
+                <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
+                <span style={{ fontSize: 10, fontWeight: 600, color }}>{label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+
+          {/* ── SIDEBAR ── */}
+          <div className="ava-fade" style={{
+            width: 280, flexShrink: 0,
+            background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(16px)',
+            borderRadius: 20, border: '1px solid rgba(32,170,153,0.10)',
+            boxShadow: '0 4px 24px rgba(0,0,0,0.05)', overflow: 'hidden',
+          }}>
+            {/* Sidebar header */}
+            <div style={{ padding: '16px 18px 12px', borderBottom: '1px solid rgba(32,170,153,0.10)', background: 'rgba(244,251,255,0.8)' }}>
+              <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#20AA99' }}>⚙️ Configuration</div>
+            </div>
+
+            <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* Name */}
+              <div>
+                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>Nom du médecin</label>
+                <input className="ava-input" type="text" value={doctor.name} onChange={e => updateDoctor('name', e.target.value)} placeholder="Dr. Martinez" />
+              </div>
+
+              {/* Specialty */}
+              <div>
+                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>Spécialité</label>
+                <select className="ava-input" value={doctor.specialty} onChange={e => updateDoctor('specialty', e.target.value)}>
+                  <option>Cardiologist</option>
+                  <option>Dermatologist</option>
+                  <option>General Practitioner</option>
+                  <option>Pediatrician</option>
+                  <option>Gynecologist</option>
+                </select>
+              </div>
+
+              {/* Style */}
+              <div>
+                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>Style commercial</label>
+                <select className="ava-input" value={doctor.style} onChange={e => updateDoctor('style', e.target.value)}>
+                  <option value="friendly">Amical</option>
+                  <option value="formal">Formel</option>
+                  <option value="direct">Direct</option>
+                </select>
+              </div>
+
+              {/* Time pressure */}
+              <div>
+                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>Pression temps</label>
+                <select className="ava-input" value={doctor.timePressure} onChange={e => updateDoctor('timePressure', e.target.value)}>
+                  <option value="low">Faible</option>
+                  <option value="medium">Moyenne</option>
+                  <option value="high">Élevée</option>
+                </select>
+              </div>
+
+              {/* Reload */}
+              <button
+                onClick={loadAllData}
+                style={{ width: '100%', padding: '10px', borderRadius: 12, border: 'none', background: 'linear-gradient(135deg,#20AA99,#2F748E)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, boxShadow: '0 4px 14px rgba(32,170,153,0.25)' }}
+              >
+                {loading ? '⏳ Chargement…' : '⟳ Recharger le planning'}
+              </button>
+            </div>
+
+            {/* Style tips */}
+            {insights?.style_tips && insights.style_tips.length > 0 && (
+              <div style={{ padding: '0 18px 16px' }}>
+                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#64748b', marginBottom: 8 }}>💡 Conseils IA</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {insights.style_tips.map((tip, i) => (
+                    <div key={i} style={{ padding: '7px 10px', borderRadius: 10, background: 'rgba(32,170,153,0.06)', border: '1px solid rgba(32,170,153,0.12)', fontSize: 10, color: '#475569', lineHeight: 1.5 }}>
+                      {tip}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* ── MAIN CONTENT ── */}
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
+
+            {/* ── KPI CARDS ── */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
+              {[
+                {
+                  label: 'Jours entre visites',
+                  value: insights?.frequency_days != null ? String(insights.frequency_days) : '—',
+                  sub: 'fréquence optimale',
+                  icon: '📅',
+                  color: '#20AA99',
+                },
+                {
+                  label: 'Confiance IA',
+                  value: insights?.confidence != null ? `${Math.round(insights.confidence * 100)}%` : '—',
+                  sub: 'niveau de précision',
+                  icon: '🎯',
+                  color: '#2F748E',
+                },
+                {
+                  label: 'Meilleur créneau',
+                  value: insights?.best_time ?? '—',
+                  sub: insights?.optimal_duration ?? '',
+                  icon: '⏰',
+                  color: '#20AA99',
+                },
+              ].map(({ label, value, sub, icon, color }) => (
+                <div key={label} style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: 16, border: '1px solid rgba(32,170,153,0.10)', boxShadow: '0 4px 20px rgba(0,0,0,0.04)', padding: '18px 20px' }}>
+                  <div style={{ fontSize: 18, marginBottom: 6 }}>{icon}</div>
+                  <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 28, color, lineHeight: 1, marginBottom: 4 }}>{value}</div>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: '#1e293b', marginBottom: 2 }}>{label}</div>
+                  {sub && <div style={{ fontSize: 10, color: '#94a3b8' }}>{sub}</div>}
+                </div>
+              ))}
+            </div>
+
+            {/* ── NEXT VISIT BANNER ── */}
+            {nextVisit && (
+              <div style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: 16, border: '1px solid rgba(32,170,153,0.15)', boxShadow: '0 4px 20px rgba(0,0,0,0.04)', padding: '16px 20px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#20AA99', animation: 'avaPulse 1.5s infinite' }} />
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#20AA99' }}>Prochaine visite recommandée</span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+                  {[
+                    ['Date', nextVisit.date],
+                    ['Jour', nextVisit.day_name],
+                    ['Horaire', nextVisit.time.split(' ')[0]],
+                    ['Confiance', `${Math.round((nextVisit.confidence ?? 0) * 100)}%`],
+                  ].map(([label, val]) => (
+                    <div key={label} style={{ background: 'rgba(32,170,153,0.05)', border: '1px solid rgba(32,170,153,0.10)', borderRadius: 10, padding: '10px 12px', textAlign: 'center' }}>
+                      <div style={{ fontSize: 9, fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>{label}</div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: '#2F748E' }}>{val}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* ── TABS + CONTENT ── */}
+            <div style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: 20, border: '1px solid rgba(32,170,153,0.10)', boxShadow: '0 4px 24px rgba(0,0,0,0.05)', overflow: 'hidden' }}>
+              {/* Tab bar */}
+              <div style={{ display: 'flex', borderBottom: '1px solid rgba(32,170,153,0.10)', background: 'rgba(244,251,255,0.6)' }}>
+                {[
+                  { id: 'calendar', label: '📅 Calendrier Visuel' },
+                  { id: 'table',    label: '📋 Vue Tableau' },
+                  { id: 'history',  label: '🏥 Visites Réelles' },
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id as 'calendar' | 'table' | 'history')}
+                    style={{
+                      padding: '12px 20px', border: 'none', background: 'none', cursor: 'pointer',
+                      fontSize: 12, fontWeight: activeTab === tab.id ? 700 : 500,
+                      color: activeTab === tab.id ? '#20AA99' : '#64748b',
+                      borderBottom: activeTab === tab.id ? '2px solid #20AA99' : '2px solid transparent',
+                      fontFamily: "'Geist', sans-serif",
+                      transition: 'color 0.2s, border-color 0.2s',
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ padding: 20 }}>
+
+                {/* CALENDAR VIEW */}
+                {activeTab === 'calendar' && (
+                  <div style={{ height: 560 }}>
+                    <FullCalendar
+                      plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
+                      initialView="dayGridMonth"
+                      headerToolbar={{
+                        left: 'prev,next today',
+                        center: 'title',
+                        right: 'dayGridMonth,timeGridWeek,timeGridDay',
+                      }}
+                      events={calendarEvents}
+                      height="100%"
+                      locale={fr}
+                      eventColor="#2F748E"
+                      eventTextColor="#fff"
+                      buttonText={{ today: "Aujourd'hui", month: 'Mois', week: 'Semaine', day: 'Jour' }}
+                      eventClassNames="ava-event"
+                      businessHours={{
+                        // Mon-Fri 08:00-18:00
+                        daysOfWeek: [1,2,3,4,5],
+                        startTime: '08:00',
+                        endTime: '18:00',
+                      }}
+                      slotMinTime="08:00:00"
+                      slotMaxTime="18:00:00"
+                      eventConstraint={{
+                        start: '08:00',
+                        end: '18:00',
+                        // constraint to business hours
+                        dow: [1,2,3,4,5]
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* TABLE VIEW */}
+                {activeTab === 'table' && (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid rgba(32,170,153,0.12)' }}>
+                          {['Sem.', 'Date', 'Jour', 'Horaire', 'Durée', 'Priorité'].map(h => (
+                            <th key={h} style={{ padding: '10px 12px', textAlign: 'left', fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#64748b' }}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {schedule.map((v, i) => (
+                          <tr key={i} className="ava-tr" style={{ borderBottom: '1px solid rgba(32,170,153,0.06)', transition: 'background 0.15s' }}>
+                            <td style={{ padding: '10px 12px', fontWeight: 700, color: '#2F748E', fontFamily: 'monospace' }}>S{String(v.week).padStart(2,'0')}</td>
+                            <td style={{ padding: '10px 12px', color: '#1e293b', fontWeight: 500 }}>{v.date}</td>
+                            <td style={{ padding: '10px 12px', color: '#475569' }}>{v.day_name}</td>
+                            <td style={{ padding: '10px 12px', color: '#20AA99', fontWeight: 600 }}>{normalizeTimeString(v.time) ?? v.time.split(' ')[0]}</td>
+                            <td style={{ padding: '10px 12px', color: '#475569' }}>{v.duration}</td>
+                            <td style={{ padding: '10px 12px' }}>
+                              <span style={{
+                                padding: '3px 8px', borderRadius: 20, fontSize: 10, fontWeight: 700,
+                                background: v.priority === 'HIGH' ? 'rgba(239,68,68,0.1)' : 'rgba(32,170,153,0.1)',
+                                color: v.priority === 'HIGH' ? '#ef4444' : '#20AA99',
+                                border: `1px solid ${v.priority === 'HIGH' ? 'rgba(239,68,68,0.25)' : 'rgba(32,170,153,0.25)'}`,
+                              }}>
+                                {v.priority === 'HIGH' ? '🔴 Haute' : '🟢 Normale'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                        {schedule.length === 0 && (
+                          <tr><td colSpan={6} style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>Aucune donnée — rechargez le planning</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* HISTORY VIEW */}
+                {activeTab === 'history' && (
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+                      <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#64748b' }}>
+                        {calendarEvents.filter(e => e.title.includes('Visite —')).length} visite(s) enregistrée(s)
+                      </span>
+                      <button
+                        onClick={loadAllData}
+                        style={{ padding: '6px 14px', borderRadius: 8, border: '1px solid rgba(32,170,153,0.2)', background: 'rgba(32,170,153,0.06)', color: '#20AA99', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        🔄 Actualiser
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {calendarEvents
+                        .filter(e => e.title.includes('Visite —'))
+                        .map((ev, idx) => {
+                          let dateStr = '—';
+                          try { dateStr = format(parseISO(ev.start), 'dd/MM/yyyy HH:mm'); } catch {}
+                          return (
+                            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 12, background: 'rgba(255,255,255,0.7)', border: '1px solid rgba(32,170,153,0.10)', borderLeft: '3px solid #2F748E' }}>
+                              <div style={{ width: 32, height: 32, borderRadius: 10, background: 'rgba(47,116,142,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16 }}>🏥</div>
+                              <div>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: '#1e293b' }}>{ev.title}</div>
+                                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>{dateStr}</div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      {calendarEvents.filter(e => e.title.includes('Visite —')).length === 0 && (
+                        <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
+                          📭 Aucune visite enregistrée — complétez une simulation pour en créer.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* ── EXPORT BUTTONS ── */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              <button
+                onClick={handleExportICS}
+                style={{ padding: '10px 18px', borderRadius: 12, border: '1px solid rgba(32,170,153,0.25)', background: 'rgba(32,170,153,0.08)', color: '#20AA99', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7, transition: 'background 0.2s' }}
+              >
+                ⬇️ Exporter en .ics (Google Calendar)
+              </button>
+              <button
+                onClick={() => {
+                  const dataStr = JSON.stringify(schedule, null, 2);
+                  const blob = new Blob([dataStr], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `schedule_${doctor.name}_${format(new Date(), 'yyyyMMdd')}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                style={{ padding: '10px 18px', borderRadius: 12, border: '1px solid rgba(47,116,142,0.25)', background: 'rgba(47,116,142,0.08)', color: '#2F748E', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}
+              >
+                📋 Exporter JSON
+              </button>
+            </div>
+
+            {loading && (
+              <div style={{ textAlign: 'center', padding: '12px', borderRadius: 12, background: 'rgba(32,170,153,0.06)', border: '1px solid rgba(32,170,153,0.12)', color: '#20AA99', fontSize: 12, fontWeight: 600 }}>
+                <span style={{ display: 'inline-block', animation: 'avaPulse 1s infinite' }}>⏳</span> Chargement du planning intelligent…
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ── FOOTER ── */}
+        <div style={{ textAlign: 'center', fontSize: 10, color: '#94a3b8', borderTop: '1px solid rgba(32,170,153,0.08)', paddingTop: 16, marginTop: 24 }}>
+          🧠 Calendrier Intelligent BO2 · AVA Medical Delegate · © ALIA
+        </div>
+      </div>
+    </>
+  );
+};
+
+export default IntelligentCalendar;

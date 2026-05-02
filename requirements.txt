@@ -15,10 +15,11 @@ langchain
 langchain-community
 langchain-huggingface
 langchain-chroma
-chromadb>=0.5.0
-sentence-transformers>=3.0.0
 langdetect>=1.0.9
 fasttext-wheel>=0.9.2
 openai-whisper>=20231117
 gTTS>=2.4.0
 SpeechRecognition>=3.10.0
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.7.0

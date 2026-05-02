@@ -4,6 +4,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { TrainingMode } from "./pages/TrainingMode";
 import { CommercialMode } from "./pages/CommercialMode";
 import LiveVisitSimulation from "./pages/bo2/LiveVisitSimulation";
+import IntelligentCalendar from "./pages/bo2/IntelligentCalendar";
 import { MarketingIntelligence } from "./pages/MarketingIntelligence";
 import { VisitIntelligence } from "./pages/VisitIntelligence";
 import { Analytics } from "./pages/Analytics";
@@ -25,6 +26,7 @@ export const router = createBrowserRouter([
       { path: "training", Component: TrainingMode },
       { path: "commercial", Component: CommercialMode },
       { path: "live-visit-simulation", Component: LiveVisitSimulation },
+      { path: "intelligent-calendar", Component: IntelligentCalendar },
       { path: "marketing", Component: MarketingIntelligence },
       { path: "visit-intelligence", Component: VisitIntelligence },
       { path: "analytics", Component: Analytics },
