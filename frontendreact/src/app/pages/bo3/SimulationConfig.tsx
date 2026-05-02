@@ -16,10 +16,18 @@ import {
   Loader2
 } from 'lucide-react';
 import { apiService, SearchFilters } from '../../services/api';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 
 export function SimulationConfig() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
+  const [selectedProduct, setSelectedProduct] = useState<any>(null);
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [filters, setFilters] = useState<SearchFilters>({
     role: 'Pharmacist',
     specialty: 'All',
@@ -79,6 +87,22 @@ export function SimulationConfig() {
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error("PDF Export failed", err);
+    }
+  };
+
+  const handleDownloadPrescription = async (product: any) => {
+    if (!product) return;
+    try {
+      const blob = await apiService.exportPrescription(product);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ordonnance_${product.name.replace(/\s+/g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Prescription Download failed", err);
     }
   };
 
@@ -293,28 +317,181 @@ export function SimulationConfig() {
                     <span className="font-semibold text-blue-700">{product.price || 'N/A'}</span>
                   </div>
 
-                  <div className="bg-slate-50 border border-slate-100 rounded-lg p-3 text-sm text-slate-700 mb-3">
-                    <span className="font-bold text-slate-900">Indications: </span>
-                    {Array.isArray(product.indications) ? product.indications.join(', ') : product.indications}
-                  </div>
+                  {/* ROLE-SPECIFIC DISPLAY */}
+                  {filters.role === 'Pharmacist' ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+                      <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
+                        <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">👤 For Whom?</div>
+                        <div className="text-sm text-slate-800 font-medium">
+                          {Array.isArray(product.target_population) ? product.target_population.join(', ') : product.target_population || 'General'}
+                        </div>
+                      </div>
+                      <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
+                        <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">🩺 For What?</div>
+                        <div className="text-sm text-slate-800 font-medium">
+                          {Array.isArray(product.indications) ? product.indications.join(', ') : product.indications}
+                        </div>
+                      </div>
+                      <div className="bg-blue-50/30 p-3 rounded-lg border border-blue-100/50">
+                        <div className="text-[10px] font-bold text-blue-400 uppercase mb-1">✨ Benefits</div>
+                        <div className="text-sm text-blue-900">
+                          {Array.isArray(product.benefits) ? product.benefits.join(', ') : product.benefits || 'Améliore le bien-être'}
+                        </div>
+                      </div>
+                      <div className="bg-emerald-50/30 p-3 rounded-lg border border-emerald-100/50">
+                        <div className="text-[10px] font-bold text-emerald-500 uppercase mb-1">💡 How to Take?</div>
+                        <div className="text-sm text-emerald-900">
+                          {product.advice || 'Voir notice'}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 mb-4">
+                      <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
+                        <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">🩺 Clinical Indications</div>
+                        <div className="text-sm text-slate-800">
+                          {Array.isArray(product.indications) ? product.indications.join(', ') : product.indications}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="bg-blue-50/30 p-3 rounded-lg border border-blue-100/50">
+                          <div className="text-[10px] font-bold text-blue-500 uppercase mb-1">🧪 Composition</div>
+                          <div className="text-xs text-blue-900 leading-relaxed">
+                            {Array.isArray(product.compositions) ? product.compositions.slice(0, 5).join(', ') : product.compositions}
+                          </div>
+                        </div>
+                        <div className="bg-red-50/30 p-3 rounded-lg border border-red-100/50">
+                          <div className="text-[10px] font-bold text-red-500 uppercase mb-1">⚠️ Contraindications</div>
+                          <div className="text-xs text-red-900 font-medium">
+                            {Array.isArray(product.contraindications) ? product.contraindications.join(', ') : product.contraindications || 'Aucune connue'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {product.explanation && (
-                    <div className="flex items-start gap-2 text-sm text-slate-600 bg-amber-50/50 p-3 rounded-lg border border-amber-100/50">
-                      <Brain size={16} className="text-amber-500 shrink-0 mt-0.5" />
-                      <p><span className="font-semibold text-amber-700">AI Logic: </span>{product.explanation}</p>
+                    <div className="flex items-start gap-2 text-xs text-slate-500 italic mt-2 opacity-75">
+                      <Brain size={14} className="shrink-0 mt-0.5" />
+                      <p>AI Logic: {product.explanation}</p>
                     </div>
                   )}
                 </div>
 
                 <div className="shrink-0 flex md:flex-col gap-2">
-                  <button className="flex-1 md:flex-none px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg transition-colors text-sm text-center">
+                  <button 
+                    onClick={() => {
+                      setSelectedProduct(product);
+                      setIsDetailsOpen(true);
+                    }}
+                    className="flex-1 md:flex-none px-4 py-2 bg-slate-900 text-white hover:bg-slate-800 font-medium rounded-lg transition-colors text-sm text-center"
+                  >
                     View Details
                   </button>
+                  {filters.role === 'Doctor' && (
+                    <button 
+                      onClick={() => handleDownloadPrescription(product)}
+                      className="flex-1 md:flex-none px-4 py-2 bg-blue-100 text-blue-700 hover:bg-blue-200 font-medium rounded-lg transition-colors text-sm text-center flex items-center justify-center gap-2"
+                    >
+                      <Download size={14} /> Download Ordonnance
+                    </button>
+                  )}
                 </div>
               </div>
             </motion.div>
           ))}
         </div>
+
+        {/* DETAILS MODAL */}
+        <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="text-2xl font-bold text-slate-900 flex items-center gap-3">
+                <Pill className="text-blue-600" />
+                {selectedProduct?.name}
+              </DialogTitle>
+            </DialogHeader>
+
+            <div className="space-y-6 py-4">
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Brand</div>
+                  <div className="text-sm font-semibold text-slate-800">{selectedProduct?.brand}</div>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Price</div>
+                  <div className="text-sm font-semibold text-blue-600">{selectedProduct?.price}</div>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Format</div>
+                  <div className="text-sm font-semibold text-slate-800">{selectedProduct?.form}</div>
+                </div>
+              </div>
+
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 mb-2 flex items-center gap-2">
+                  <Activity size={16} className="text-blue-500" /> Indications Détaillées
+                </h4>
+                <div className="text-sm text-slate-600 bg-slate-50/50 p-4 rounded-xl border border-slate-100 leading-relaxed">
+                  {selectedProduct?.indications_detaillees?.length > 0 
+                    ? selectedProduct.indications_detaillees.join(', ')
+                    : selectedProduct?.indications?.join(', ') || 'N/A'}
+                </div>
+              </div>
+
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 mb-2 flex items-center gap-2">
+                  <BriefcaseMedical size={16} className="text-emerald-500" /> Composition Complète
+                </h4>
+                <div className="text-sm text-slate-600 bg-emerald-50/20 p-4 rounded-xl border border-emerald-100/30 grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {selectedProduct?.compositions?.map((comp: string, i: number) => (
+                    <div key={i} className="flex items-center gap-2">• {comp}</div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div>
+                  <h4 className="text-sm font-bold text-red-600 mb-2 flex items-center gap-2">
+                    <AlertCircle size={16} /> Contre-indications
+                  </h4>
+                  <div className="text-xs text-red-700 bg-red-50/50 p-4 rounded-xl border border-red-100/50">
+                    {selectedProduct?.contraindications?.length > 0 
+                      ? selectedProduct.contraindications.join(', ')
+                      : 'Aucune contre-indication majeure connue.'}
+                  </div>
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-blue-600 mb-2 flex items-center gap-2">
+                    <Activity size={16} /> Posologie
+                  </h4>
+                  <div className="text-xs text-blue-800 bg-blue-50/50 p-4 rounded-xl border border-blue-100/50">
+                    {selectedProduct?.posology?.length > 0 
+                      ? selectedProduct.posology.join(' | ')
+                      : 'Suivre la notice du produit.'}
+                  </div>
+                </div>
+              </div>
+              
+              <div className="pt-4 border-t border-slate-100 flex justify-end gap-3">
+                <button 
+                  onClick={() => setIsDetailsOpen(false)}
+                  className="px-6 py-2 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors"
+                >
+                  Close
+                </button>
+                {filters.role === 'Doctor' && (
+                  <button 
+                    onClick={() => handleDownloadPrescription(selectedProduct)}
+                    className="px-6 py-2 bg-blue-600 text-white font-medium hover:bg-blue-700 rounded-xl shadow-lg shadow-blue-600/20 transition-all flex items-center gap-2"
+                  >
+                    <Download size={18} /> Download Ordonnance
+                  </button>
+                )}
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
   );

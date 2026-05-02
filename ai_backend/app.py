@@ -8,7 +8,7 @@ import json
 import re
 from fastapi.responses import Response
 
-from rag.query.query_bo3_medical import get_engine, VoiceAssistant, generate_results_pdf
+from rag.query.query_bo3_medical import get_engine, VoiceAssistant, generate_results_pdf, generate_prescription_pdf
 
 app = FastAPI(title="AVATAR Medical API", version="1.0.0")
 
@@ -288,6 +288,19 @@ def export_pdf(request: Dict[str, Any]):
             content=pdf_buffer.getvalue(),
             media_type="application/pdf",
             headers={"Content-Disposition": "attachment; filename=avatar_results.pdf"}
+        )
+    except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/export/prescription")
+def export_prescription(request: Dict[str, Any]):
+    product = request.get("product")
+    if not product: raise HTTPException(status_code=400, detail="No product provided")
+    try:
+        pdf_buffer = generate_prescription_pdf(product)
+        return Response(
+            content=pdf_buffer.getvalue(),
+            media_type="application/pdf",
+            headers={"Content-Disposition": "attachment; filename=ordonnance_medicale.pdf"}
         )
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
 

@@ -61,5 +61,18 @@ export const apiService = {
 
     if (!response.ok) throw new Error('Export failed');
     return response.blob();
+  },
+
+  exportPrescription: async (product: any) => {
+    const response = await fetch(`${API_BASE_URL}/export/prescription`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ product }),
+    });
+
+    if (!response.ok) throw new Error('Prescription export failed');
+    return response.blob();
   }
 };

@@ -15,6 +15,13 @@ import re
 from collections import Counter
 import pandas as pd
 import os
+from io import BytesIO
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.units import inch
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
 from sklearn.metrics.pairwise import cosine_similarity
 from rank_bm25 import BM25Okapi
 from functools import lru_cache
@@ -420,7 +427,7 @@ class MedicalRecommendationEngine:
             return self._fallback_explanation(query, product)
     
     def _format_for_doctor(self, product_name: str, product: Dict, scores: Dict, final_score: float, query: str) -> Dict:
-        """Format product specifically for doctor role - clinical focus"""
+        """Format product specifically for doctor role - high-level clinical focus"""
         return {
             'name': product.get('name', product_name),
             'brand': product.get('gamme', 'VITAL'),
@@ -428,28 +435,25 @@ class MedicalRecommendationEngine:
             'score': round(final_score * 100, 1),
             'price': self._get_product_price(product),
             'contenance': product.get('contenance', 'N/A'),
-            'dimension_scores': {
-                'semantic': round(scores['semantic'] * 100, 1),
-                'target': round(scores['target'] * 100, 1),
-                'symptom': round(scores['symptom_match'] * 100, 1),
-                'composition': round(scores['composition'] * 100, 1),
-                'price': round(scores['price'] * 100, 1)
-            },
-            # SPECIFIC TO DOCTOR - Clinical details from actual JSON fields
+            
+            # MAIN CARD INFO FOR DOCTOR
             'indications': self._safe_get_list(product, 'indications', 4),
-            'indications_detaillees': self._safe_get_list(product, 'indications_detaillees', 3),
             'compositions': self._safe_get_list(product, 'compositions', 5),
-            'posology': self._safe_get_list(product, 'posologie', 3),  # Get all posology items as list
             'contraindications': self._safe_get_list(product, 'contre_indications', 5),
             'target_population': self._safe_get_list(product, 'target', 3),
+            
+            # DETAILED INFO (for View Details)
+            'posology': self._safe_get_list(product, 'posologie', 5),
             'type_medical': self._safe_get_list(product, 'type_medical', 3),
             'description': product.get('description', 'Pas de description disponible'),
+            'indications_detaillees': self._safe_get_list(product, 'indications_detaillees', 5),
+            
             'explanation': self.generate_llm_explanation(query, product),
             'role_specific': 'doctor'
         }
     
     def _format_for_pharmacist(self, product_name: str, product: Dict, scores: Dict, final_score: float, query: str) -> Dict:
-        """Format product specifically for pharmacist role - practical focus"""
+        """Format product specifically for pharmacist role - practical counseling focus"""
         return {
             'name': product.get('name', product_name),
             'brand': product.get('gamme', 'VITAL'),
@@ -457,24 +461,20 @@ class MedicalRecommendationEngine:
             'score': round(final_score * 100, 1),
             'price': self._get_product_price(product),
             'contenance': product.get('contenance', 'N/A'),
-            'dimension_scores': {
-                'semantic': round(scores['semantic'] * 100, 1),
-                'target': round(scores['target'] * 100, 1),
-                'symptom': round(scores['symptom_match'] * 100, 1),
-                'composition': round(scores['composition'] * 100, 1),
-                'price': round(scores['price'] * 100, 1)
-            },
-            # SPECIFIC TO PHARMACIST - Practical advice from actual JSON fields
-            'indications': self._safe_get_list(product, 'indications', 2),
-            'benefits': self._safe_get_list(product, 'benefices', 3),
-            'advice': product.get('conseils_utilisation', 'Voir la notice du produit'),
-            'form_tip': self._get_form_tip(product.get('forme', '')),
-            'target_population': self._safe_get_list(product, 'target', 2),
-            'type_medical': self._safe_get_list(product, 'type_medical', 2),
+            
+            # MAIN CARD INFO FOR PHARMACIST (Counseling focused)
+            'target_population': self._safe_get_list(product, 'target', 2), # For Whom
+            'indications': self._safe_get_list(product, 'indications', 2),  # For What
+            'benefits': self._safe_get_list(product, 'benefices', 3),       # Benefits
+            'advice': product.get('conseils_utilisation', 'Voir la notice du produit'), # How to Take
+            
+            # DETAILED INFO (for View Details)
             'posology': self._safe_get_list(product, 'posologie', 3),
-            'compositions': self._safe_get_list(product, 'compositions', 3),
-            'contraindications': self._safe_get_list(product, 'contre_indications', 3),
+            'compositions': self._safe_get_list(product, 'compositions', 5),
+            'contraindications': self._safe_get_list(product, 'contre_indications', 5),
             'storage': product.get('conservation', 'Conserver dans un endroit frais et sec'),
+            'type_medical': self._safe_get_list(product, 'type_medical', 3),
+            
             'explanation': self.generate_llm_explanation(query, product),
             'role_specific': 'pharmacist'
         }
@@ -1297,52 +1297,48 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
         return "fatigue"
     
     def generate_prescription(self, product: Dict, query: str) -> str:
-        """Generate detailed prescription with real product data"""
+        """Generate detailed prescription matching Streamlit parity"""
         name = product.get('name', 'Produit')
-        form = product.get('forme', 'produit').lower()
-        brand = product.get('gamme', '')
-        contenance = product.get('contenance', '')
+        form = product.get('forme', 'N/A')
+        brand = product.get('gamme', 'VITAL')
+        contenance = product.get('contenance', 'N/A')
         
-        # Get posology - actual field from JSON
+        # Format Posology
         posology_list = product.get('posologie', [])
-        if isinstance(posology_list, list) and posology_list:
-            posology_text = '\n'.join([f"   • {p}" for p in posology_list])
-        else:
-            posology_text = "   • Voir notice du produit"
+        posology_text = '\n'.join([f"• {p}" for p in posology_list]) if posology_list else "• Voir notice du produit"
         
-        # Get indications
+        # Format Indications
         indications = product.get('indications', [])
         indications_text = ', '.join(indications) if indications else 'Non spécifiées'
         
-        # Get contre-indications
-        contre_indications = product.get('contre_indications', [])
-        contraindications_text = '\n'.join([f"   • {c}" for c in contre_indications]) if contre_indications else "   • Aucune connue"
+        # Format Contraindications
+        contraindications = product.get('contre_indications', [])
+        contra_text = '\n'.join([f"• {c}" for c in contraindications]) if contraindications else "• Aucune connue"
         
-        # Get usage advice
-        conseils = product.get('conseils_utilisation', '')
-        conseils_text = conseils if conseils else "Administrer selon la notice"
+        # Format Advice
+        advice = product.get('conseils_utilisation', 'Administrer selon la notice')
         
         prescription = f"""
 💊 PRESCRIPTION – {name}
-{'─' * 60}
+────────────────────────────────────────────────────────────
 
 📋 PRODUIT
-   Nom: {name}
-   Marque: {brand if brand else 'N/A'}
-   Forme: {form.capitalize()}
-   Contenance: {contenance if contenance else 'N/A'}
+Nom: {name}
+Marque: {brand}
+Forme: {form}
+Contenance: {contenance}
 
 🩺 INDICATIONS
-   {indications_text}
+{indications_text}
 
 💊 POSOLOGIE
 {posology_text}
 
 📌 CONSEILS D'UTILISATION
-   {conseils_text}
+{advice}
 
 ⚠️ CONTRE-INDICATIONS
-{contraindications_text}
+{contra_text}
 
 📝 NOTES
    • Prendre régulièrement pour de meilleurs résultats
@@ -2208,7 +2204,7 @@ ava = VoiceAssistant()
 # ============================================================================
 
 def generate_prescription_pdf(product):
-    """Generate professional medical prescription PDF"""
+    """Generate professional medical prescription PDF with Streamlit parity"""
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=0.5*inch, bottomMargin=0.5*inch)
     
@@ -2216,111 +2212,95 @@ def generate_prescription_pdf(product):
     title_style = ParagraphStyle(
         'CustomTitle',
         parent=styles['Heading1'],
-        fontSize=16,
+        fontSize=18,
         textColor=colors.HexColor('#1a5490'),
-        spaceAfter=12,
+        spaceAfter=15,
         alignment=TA_CENTER,
         fontName='Helvetica-Bold'
     )
     
-    heading_style = ParagraphStyle(
-        'CustomHeading',
+    section_style = ParagraphStyle(
+        'SectionHeading',
         parent=styles['Heading2'],
-        fontSize=12,
+        fontSize=13,
         textColor=colors.HexColor('#1a5490'),
-        spaceAfter=8,
-        spaceBefore=8,
-        fontName='Helvetica-Bold'
+        spaceAfter=10,
+        spaceBefore=15,
+        fontName='Helvetica-Bold',
+        borderPadding=(2, 0, 2, 0),
+        borderColor=colors.HexColor('#1a5490'),
+        borderWidth=0
     )
     
     normal_style = ParagraphStyle(
         'CustomNormal',
         parent=styles['Normal'],
-        fontSize=10,
+        fontSize=11,
         alignment=TA_JUSTIFY,
-        spaceAfter=6
+        spaceAfter=8,
+        leading=14
     )
     
     elements = []
     
-    # Header
-    elements.append(Paragraph("⚕️ ORDONNANCE MÉDICALE", title_style))
-    elements.append(Spacer(1, 0.2*inch))
+    # 1. HEADER
+    elements.append(Paragraph("⚕️ ORDONNANCE MÉDICALE AVATAR", title_style))
+    elements.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor('#1a5490'), spaceAfter=15))
     
-    # Date and prescription info
-    date_str = datetime.now().strftime("%d/%m/%Y à %H:%M")
-    elements.append(Paragraph(f"<b>Date:</b> {date_str}", normal_style))
-    elements.append(Paragraph(f"<b>Système:</b> AVATAR - Clinical Assistant", normal_style))
-    elements.append(Spacer(1, 0.15*inch))
-    
-    # Product info
-    elements.append(Paragraph("PRODUIT PRESCRIT", heading_style))
+    # 2. PRODUCT INFO
+    elements.append(Paragraph("📋 INFORMATIONS PRODUIT", section_style))
     product_data = [
-        ["Dénomination", product.get('name', 'N/A')],
+        ["Produit", product.get('name', 'N/A')],
+        ["Marque", product.get('brand', 'VITAL')],
         ["Forme", product.get('form', 'N/A')],
-        ["Dosage", product.get('dosage', 'Selon notice')],
-        ["Prix", product.get('price', 'N/A')],
-        ["Score Global", f"{product.get('score', 0)}%"]
+        ["Contenance", product.get('contenance', 'N/A')],
+        ["Prix Public", product.get('price', 'N/A')]
     ]
     
-    product_table = Table(product_data, colWidths=[2*inch, 4*inch])
-    product_table.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#E8F0F7')),
+    t = Table(product_data, colWidths=[1.5*inch, 4.5*inch])
+    t.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#f0f4f8')),
         ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
         ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
         ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, -1), 10),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
-        ('TOPPADDING', (0, 0), (-1, -1), 8),
-        ('GRID', (0, 0), (-1, -1), 1, colors.grey)
+        ('FONTSIZE', (0, 0), (-1, -1), 11),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+        ('TOPPADDING', (0, 0), (-1, -1), 10),
+        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
     ]))
-    elements.append(product_table)
-    elements.append(Spacer(1, 0.15*inch))
+    elements.append(t)
     
-    # Indications
-    indications = product.get('indications', [])
-    if indications:
-        elements.append(Paragraph("INDICATIONS", heading_style))
-        indications_text = ", ".join(indications[:3])
-        elements.append(Paragraph(indications_text, normal_style))
-        elements.append(Spacer(1, 0.1*inch))
+    # 3. CLINICAL DATA
+    elements.append(Paragraph("🩺 INDICATIONS", section_style))
+    elements.append(Paragraph(", ".join(product.get('indications', ['Voir notice'])), normal_style))
     
-    # Active components
-    compositions = product.get('compositions', [])
-    if compositions:
-        elements.append(Paragraph("COMPOSANTS ACTIFS", heading_style))
-        compositions_text = ", ".join(compositions[:4])
-        elements.append(Paragraph(compositions_text, normal_style))
-        elements.append(Spacer(1, 0.1*inch))
+    elements.append(Paragraph("🧪 COMPOSITION", section_style))
+    elements.append(Paragraph(", ".join(product.get('compositions', ['Non spécifiée'])), normal_style))
     
-    # Posology
-    posology = product.get('posology', 'Consultez la notice')
+    elements.append(Paragraph("💊 POSOLOGIE", section_style))
+    posology = product.get('posology', ['Selon avis médical'])
     if isinstance(posology, list):
-        posology = " ".join(posology)
-    elements.append(Paragraph("POSOLOGIE", heading_style))
-    elements.append(Paragraph(posology, normal_style))
-    elements.append(Spacer(1, 0.1*inch))
+        for p in posology:
+            elements.append(Paragraph(f"• {p}", normal_style))
+    else:
+        elements.append(Paragraph(posology, normal_style))
+        
+    elements.append(Paragraph("📌 CONSEILS D'UTILISATION", section_style))
+    elements.append(Paragraph(product.get('advice', 'Administrer selon la notice'), normal_style))
     
-    # Contraindications
-    contraindications = product.get('contraindications', [])
-    if contraindications:
-        elements.append(Paragraph("CONTRE-INDICATIONS", heading_style))
-        ci_text = ", ".join(contraindications)
-        elements.append(Paragraph(f"<font color='red'><b>{ci_text}</b></font>", normal_style))
-        elements.append(Spacer(1, 0.1*inch))
+    elements.append(Paragraph("⚠️ CONTRE-INDICATIONS", section_style))
+    contra = product.get('contraindications', ['Aucune connue'])
+    contra_text = ", ".join(contra) if isinstance(contra, list) else contra
+    elements.append(Paragraph(f"<font color='red'><b>{contra_text}</b></font>", normal_style))
     
-    # Explanation
-    explanation = product.get('explanation', '')
-    if explanation:
-        elements.append(Paragraph("JUSTIFICATION CLINIQUE", heading_style))
-        elements.append(Paragraph(explanation, normal_style))
-        elements.append(Spacer(1, 0.1*inch))
-    
-    # Footer
-    elements.append(Spacer(1, 0.2*inch))
+    # 4. NOTES & FOOTER
+    elements.append(Spacer(1, 0.4*inch))
+    elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.grey))
     elements.append(Paragraph(
-        f"<font size=8>AVATAR - Clinical Assistant | Recommandation générée le {date_str} | Document confidentiel</font>",
-        ParagraphStyle('Footer', parent=styles['Normal'], fontSize=8, textColor=colors.grey, alignment=TA_CENTER)
+        "<font size=9 color='grey'>Ce document est une recommandation clinique générée par l'IA AVATAR. "
+        "Vérifiez toujours la notice officielle avant administration.</font>",
+        ParagraphStyle('Footer', parent=styles['Normal'], alignment=TA_CENTER, spaceBefore=10)
     ))
     
     doc.build(elements)
