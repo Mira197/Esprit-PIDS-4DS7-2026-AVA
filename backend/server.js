@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import cors from "cors";
 
 import testRoute from "./routes/testRoute.js";
+import bo4Routes from "./routes/bo4.js"; // ✅ FIX
 
 dotenv.config();
 
@@ -13,12 +14,12 @@ app.use(express.json());
 
 const PORT = process.env.PORT || 5000;
 
-// 🔥 attendre connexion Mongo avant start serveur
 mongoose.connect(process.env.MONGO_URI)
   .then(() => {
     console.log("✅ MongoDB connecté");
 
     app.use("/test", testRoute);
+    app.use("/api/bo4", bo4Routes); // ✅ METTRE ICI
 
     app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);

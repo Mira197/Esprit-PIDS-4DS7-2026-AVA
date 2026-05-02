@@ -28,6 +28,10 @@ from ai_backend.services.BO4.email_sender import send_email
 # =========================
 st.set_page_config(page_title="AVA BO4", layout="centered")
 st.title("💊 AVA - BO4 Marketing Generator")
+langue = st.selectbox(
+    "🌍 Choisir la langue",
+    ["français", "english", "العربية"]
+)
 
 # =====================================================
 # 📢 1. CAPTION
