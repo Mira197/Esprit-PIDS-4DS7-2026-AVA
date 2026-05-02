@@ -1,4 +1,4 @@
-import { Sparkles, Image as ImageIcon, Users, CheckCircle2, Globe, FileText, Mail, Copy, Loader2 } from 'lucide-react';
+import { Sparkles, Image as ImageIcon, Users, CheckCircle2, Globe, FileText, Mail, Copy, Loader2, Wand2, SendHorizonal } from 'lucide-react';
 import { useState } from 'react';
 
 const campaignTargets = ['Doctor', 'Pharmacist', 'Specialist', 'Hospital Administrator'];
@@ -49,6 +49,9 @@ export function MarketingIntelligence() {
   const [captionLoading, setCaptionLoading]     = useState(false);
   const [captionError, setCaptionError]         = useState('');
   const [captionCopied, setCaptionCopied]       = useState(false);
+  const [nlpLoading, setNlpLoading]             = useState(false);
+  const [nlpSuccess, setNlpSuccess]             = useState(false);
+  const [nlpError, setNlpError]                 = useState('');
 
   const [emailProduct, setEmailProduct]         = useState('');
   const [doctorEmail, setDoctorEmail]           = useState('');
@@ -56,6 +59,12 @@ export function MarketingIntelligence() {
   const [emailLoading, setEmailLoading]         = useState(false);
   const [emailError, setEmailError]             = useState('');
   const [emailCopied, setEmailCopied]           = useState(false);
+  const [emailNlpLoading, setEmailNlpLoading]   = useState(false);
+  const [emailNlpSuccess, setEmailNlpSuccess]   = useState(false);
+  const [emailNlpError, setEmailNlpError]       = useState('');
+  const [sendLoading, setSendLoading]           = useState(false);
+  const [sendSuccess, setSendSuccess]           = useState(false);
+  const [sendError, setSendError]               = useState('');
 
   const handleGenerateCaption = async () => {
     if (!productName.trim()) return;
@@ -79,10 +88,26 @@ export function MarketingIntelligence() {
     }
   };
 
+  const handleImproveCaption = async () => {
+    if (!generatedCaption.trim()) return;
+    setNlpLoading(true); setNlpError(''); setNlpSuccess(false);
+    try {
+      const data = await safeFetch(`${API_BASE}/improve`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ caption: generatedCaption.trim(), language: langMap[selectedLanguage] || 'français' }),
+      });
+      setGeneratedCaption(data.caption); setNlpSuccess(true);
+      setTimeout(() => setNlpSuccess(false), 3000);
+    } catch (e: any) { setNlpError(e.message); }
+    finally { setNlpLoading(false); }
+  };
+
   const handleGenerateEmail = async () => {
     if (!emailProduct.trim()) return;
     setEmailLoading(true); setEmailError(''); setGeneratedEmail('');
+    setSendSuccess(false); setSendError('');
     try {
+      // ⚠️ On génère SANS envoyer : on ne passe PAS doctorEmail ici
       const data = await safeFetch(`${API_BASE}/email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -90,7 +115,7 @@ export function MarketingIntelligence() {
           product:     emailProduct.trim(),
           target:      selectedTarget,
           language:    langMap[selectedLanguage] || 'français',
-          doctorEmail: doctorEmail.trim(),
+          doctorEmail: '',   // pas d'envoi automatique
         }),
       });
       setGeneratedEmail(data.emailContent);
@@ -101,13 +126,54 @@ export function MarketingIntelligence() {
     }
   };
 
+  const handleImproveEmail = async () => {
+    if (!generatedEmail.trim()) return;
+    setEmailNlpLoading(true); setEmailNlpError(''); setEmailNlpSuccess(false);
+    try {
+      const data = await safeFetch(`${API_BASE}/improve`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ caption: generatedEmail.trim(), language: langMap[selectedLanguage] || 'français' }),
+      });
+      setGeneratedEmail(data.caption); setEmailNlpSuccess(true);
+      setTimeout(() => setEmailNlpSuccess(false), 3000);
+    } catch (e: any) { setEmailNlpError(e.message); }
+    finally { setEmailNlpLoading(false); }
+  };
+
+  // ── Envoi manuel déclenché par le bouton "Envoyer" ──────────────────────────
+  const handleSendEmail = async () => {
+    if (!doctorEmail.trim()) { setSendError("Veuillez saisir l'adresse email du docteur."); return; }
+    if (!generatedEmail.trim()) { setSendError("Veuillez d'abord générer un email."); return; }
+    setSendLoading(true); setSendError(''); setSendSuccess(false);
+    try {
+      const data = await safeFetch(`${API_BASE}/email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          product:     emailProduct.trim(),
+          target:      selectedTarget,
+          language:    langMap[selectedLanguage] || 'français',
+          doctorEmail: doctorEmail.trim(),
+          // On envoie le contenu édité par l'utilisateur
+          emailBody:   generatedEmail.trim(),
+        }),
+      });
+      setSendSuccess(true);
+      setTimeout(() => setSendSuccess(false), 5000);
+    } catch (e: any) { setSendError(e.message); }
+    finally { setSendLoading(false); }
+  };
+
   const copyText = async (text: string, setCopied: (v: boolean) => void) => {
     try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch {}
   };
 
   const inputCls = "w-full px-4 py-3 rounded-lg border border-[#20AA99]/30 bg-[#F4FBFF] text-[#2F748E] placeholder-[#2F748E]/40 focus:outline-none focus:border-[#20AA99] focus:ring-2 focus:ring-[#20AA99]/20 transition-all";
+  const textareaCls = "w-full px-4 py-3 rounded-lg border border-[#20AA99]/30 bg-[#F4FBFF] text-[#2F748E] focus:outline-none focus:border-[#20AA99] focus:ring-2 focus:ring-[#20AA99]/20 transition-all resize-y text-sm leading-relaxed";
   const btnPrimary = "flex-1 px-6 py-3 rounded-lg bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white font-medium shadow-lg hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2";
-  const btnSecondary = "px-6 py-3 rounded-lg border border-[#20AA99]/20 text-[#2F748E] hover:bg-[#F4FBFF] transition-colors flex items-center gap-2";
+  const btnSecondary = "px-4 py-3 rounded-lg border border-[#20AA99]/20 text-[#2F748E] hover:bg-[#F4FBFF] transition-colors flex items-center gap-2 text-sm";
+  const btnNlp = "px-4 py-3 rounded-lg bg-gradient-to-r from-[#8ABFA3] to-[#20AA99] text-white font-medium shadow hover:shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-sm";
+  const btnSend = "px-4 py-3 rounded-lg bg-gradient-to-r from-[#2F748E] to-[#1a5570] text-white font-medium shadow-lg hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-sm";
   const card = "bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg";
 
   return (
@@ -208,14 +274,23 @@ export function MarketingIntelligence() {
                 {captionError.includes('introuvable') || captionError.toLowerCase().includes('not found') ? '⚠️' : '❌'} {captionError}
               </div>
             )}
+              {nlpSuccess && <div className="mb-3 p-3 rounded-lg text-sm border bg-green-50 border-green-200 text-green-700 flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/>Orthographe corrigée !</div>}
+              {nlpError && <div className="mb-3 p-3 rounded-lg text-sm border bg-red-50 border-red-200 text-red-600">❌ {nlpError}</div>}
               {generatedCaption
-                ? <div className="p-4 rounded-lg bg-[#F4FBFF] border border-[#20AA99]/20 mb-4 min-h-[120px]"><p className="text-[#2F748E] leading-relaxed whitespace-pre-wrap text-sm">{generatedCaption}</p></div>
+                ? <>
+                    <div className="flex justify-between items-center mb-1">
+                      <label className="text-xs font-medium text-[#2F748E]">Caption <span className="text-[#20AA99]">(éditable)</span></label>
+                      <span className="text-xs text-[#2F748E]/40">{generatedCaption.length} chars</span>
+                    </div>
+                    <textarea value={generatedCaption} onChange={e=>setGeneratedCaption(e.target.value)} rows={10} className={`${textareaCls} mb-4`}/>
+                  </>
                 : <div className="p-8 rounded-lg bg-[#F4FBFF] border border-[#20AA99]/20 mb-4 text-center min-h-[120px] flex flex-col items-center justify-center"><Sparkles className="w-12 h-12 mx-auto text-[#20AA99]/40 mb-3" /><p className="text-[#2F748E]/60">Enter a product name and click "Generate Caption"</p></div>
               }
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3">
                 <button onClick={handleGenerateCaption} disabled={captionLoading||!productName.trim()} className={btnPrimary}>
                   {captionLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Generating...</>:<><Sparkles className="w-4 h-4"/>Generate Caption</>}
                 </button>
+                {generatedCaption&&<button onClick={handleImproveCaption} disabled={nlpLoading} className={btnNlp}>{nlpLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Correcting...</>:<><Wand2 className="w-4 h-4"/>NLP Correction</>}</button>}
                 {generatedCaption&&<button onClick={()=>copyText(generatedCaption,setCaptionCopied)} className={btnSecondary}><Copy className="w-4 h-4"/>{captionCopied?'Copied!':'Copy'}</button>}
               </div>
             </div>
@@ -243,19 +318,44 @@ export function MarketingIntelligence() {
                 {emailError.includes('introuvable') || emailError.toLowerCase().includes('not found') ? '⚠️' : '❌'} {emailError}
               </div>
             )}
+              {emailNlpSuccess && <div className="mb-3 p-3 rounded-lg text-sm border bg-green-50 border-green-200 text-green-700 flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/>Orthographe corrigée !</div>}
+              {emailNlpError && <div className="mb-3 p-3 rounded-lg text-sm border bg-red-50 border-red-200 text-red-600">❌ {emailNlpError}</div>}
+              {sendSuccess && <div className="mb-3 p-3 rounded-lg text-sm border bg-green-50 border-green-200 text-green-700 flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/>✅ Email envoyé avec succès à <strong>{doctorEmail}</strong> !</div>}
+              {sendError && <div className="mb-3 p-3 rounded-lg text-sm border bg-red-50 border-red-200 text-red-600">❌ {sendError}</div>}
               {generatedEmail
-                ?<div className="p-4 rounded-lg bg-[#F4FBFF] border border-[#20AA99]/20 mb-4 min-h-[160px]">
-                    {doctorEmail&&<div className="flex flex-wrap gap-x-3 gap-y-1 mb-3 pb-3 border-b border-[#20AA99]/20 text-xs"><span className="text-[#2F748E]/60">To:</span><span className="font-medium text-[#2F748E]">{doctorEmail}</span><span className="text-[#2F748E]/60 ml-auto">Subject:</span><span className="font-medium text-[#2F748E]">Présentation produit {emailProduct}</span></div>}
-                    <p className="text-[#2F748E] leading-relaxed whitespace-pre-wrap text-sm">{generatedEmail}</p>
+                ?<div className="mb-4">
+                    {doctorEmail&&<div className="flex flex-wrap gap-x-3 gap-y-1 mb-3 pb-3 border-b border-[#20AA99]/20 text-xs">
+                      <span className="text-[#2F748E]/60">To:</span><span className="font-medium text-[#2F748E]">{doctorEmail}</span>
+                      <span className="text-[#2F748E]/60 ml-auto">Subject:</span><span className="font-medium text-[#2F748E]">Présentation produit {emailProduct}</span>
+                    </div>}
+                    <div className="flex justify-between items-center mb-1">
+                      <label className="text-xs font-medium text-[#2F748E]">Email <span className="text-[#20AA99]">(éditable — modifiez avant envoi)</span></label>
+                      <span className="text-xs text-[#2F748E]/40">{generatedEmail.length} chars</span>
+                    </div>
+                    <textarea value={generatedEmail} onChange={e=>setGeneratedEmail(e.target.value)} rows={12} className={textareaCls}/>
                   </div>
                 :<div className="p-8 rounded-lg bg-[#F4FBFF] border border-[#20AA99]/20 mb-4 text-center min-h-[160px] flex flex-col items-center justify-center"><Mail className="w-12 h-12 mx-auto text-[#20AA99]/40 mb-3"/><p className="text-[#2F748E]/60">Enter a product name and click "Generate Email"</p></div>
               }
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3 mt-3">
                 <button onClick={handleGenerateEmail} disabled={emailLoading||!emailProduct.trim()} className={btnPrimary}>
                   {emailLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Generating...</>:<><Mail className="w-4 h-4"/>Generate Email</>}
                 </button>
+                {generatedEmail&&<button onClick={handleImproveEmail} disabled={emailNlpLoading} className={btnNlp}>{emailNlpLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Correcting...</>:<><Wand2 className="w-4 h-4"/>NLP Correction</>}</button>}
                 {generatedEmail&&<button onClick={()=>copyText(generatedEmail,setEmailCopied)} className={btnSecondary}><Copy className="w-4 h-4"/>{emailCopied?'Copied!':'Copy'}</button>}
               </div>
+              {/* ── Bouton Envoyer séparé ── */}
+              {generatedEmail&&(
+                <div className="mt-3 pt-3 border-t border-[#20AA99]/20">
+                  {!doctorEmail.trim()&&<p className="text-xs text-amber-600 mb-2">⚠️ Saisissez l'adresse email du docteur ci-dessus pour pouvoir envoyer.</p>}
+                  <button
+                    onClick={handleSendEmail}
+                    disabled={sendLoading||!doctorEmail.trim()}
+                    className={`w-full py-3 rounded-lg font-semibold text-white shadow-lg transition-all flex items-center justify-center gap-2 ${sendLoading||!doctorEmail.trim()?'bg-gray-400 cursor-not-allowed':'bg-gradient-to-r from-[#2F748E] to-[#1a5570] hover:shadow-xl'}`}
+                  >
+                    {sendLoading?<><Loader2 className="w-5 h-5 animate-spin"/>Envoi en cours...</>:<><SendHorizonal className="w-5 h-5"/>Envoyer l'email au docteur</>}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
