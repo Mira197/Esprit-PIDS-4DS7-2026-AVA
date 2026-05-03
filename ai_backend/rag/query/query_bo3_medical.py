@@ -51,7 +51,7 @@ FINAL_TOP_K = 5
 # ADAPTIVE THRESHOLD: Lower for better recall on multi-language queries
 # - 50% for exact French matches (fatigue, douleur, etc)
 # - 45% for English terms (back pain, hair loss) with semantic matching
-MIN_SCORE_THRESHOLD = 0.35  # Lowered from 0.45 to ensure a safety net for multi-lingual queries
+MIN_SCORE_THRESHOLD = 0.15  # Lowered significantly to guarantee 5 products are returned in normal mode
 
 # Data paths
 PRODUCTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\parapharmacie_vital_final_v2.json"
@@ -1858,29 +1858,50 @@ class VoiceAssistant:
             t.join()
             return result[0]
     
+    def clean_for_tts(self, text: str) -> str:
+        """Clean response text for TTS: strip [brackets] (read as 'astrix') and replace TND → dinars."""
+        if not text:
+            return text
+        # Remove brackets but keep inner content: [Product Name] -> Product Name
+        cleaned = re.sub(r'\[([^\]]+)\]', r'\1', text)
+        # Replace TND with dinars for natural speech
+        cleaned = re.sub(r'\bTND\b', 'dinars', cleaned, flags=re.IGNORECASE)
+        # Strip any remaining markdown bold markers
+        cleaned = cleaned.replace('**', '')
+        return cleaned
+
     def _build_product_context(self, results, lang="en", user_role="pharmacist", mode="normal"):
-        """Build DETAILED product information for LLM context - COMPREHENSIVE format for consistency"""
+        """Build role-aware product context — includes all data for follow-up Q&A, initial prompt controls what is shown."""
         if not results:
             return ""
-        
         limit = 1 if mode == "flash" else 2 if mode == "urgent" else 5
-        
+        is_doctor = (user_role or '').lower() == 'doctor'
         lines = []
         for i, r in enumerate(results[:limit], 1):
             name = r.get('name', 'Product')
-            indications = ", ".join(r.get('indications', [])) if isinstance(r.get('indications'), list) else r.get('indications', 'N/A')
-            highlights = ", ".join(r.get('highlights', [])) if isinstance(r.get('highlights'), list) else r.get('highlights', 'N/A')
-            composition = ", ".join(r.get('compositions', [])) if isinstance(r.get('compositions'), list) else r.get('compositions', 'N/A')
-            posology = r.get('posologie', 'N/A')
-            score = r.get('score', r.get('rating', 0))
+            ind = r.get('indications', [])
+            comp = r.get('compositions', [])
+            target = r.get('target_population', r.get('target', []))
             price = r.get('price', r.get('prix', 'N/A'))
-            
-            lines.append(f"{i}. [{name}] (Score: {score})\n   - Indications: {indications}\n   - Highlights: {highlights}\n   - Composition: {composition}\n   - Posology: {posology}\n   - Price: {price}")
-        
-        return "Ranked List of Products:\n" + "\n".join(lines)
+            indications = ", ".join(ind) if isinstance(ind, list) else str(ind)
+            composition = ", ".join(comp) if isinstance(comp, list) else str(comp)
+            for_whom = ", ".join(target) if isinstance(target, list) else str(target)
+            entry = (
+                f"{i}. [{name}]\n"
+                f"   Indications: {indications}\n"
+                f"   Composition: {composition}\n"
+                f"   For: {for_whom}\n"
+                f"   Price: {price}"
+            )
+            if is_doctor:
+                contra = r.get('contraindications', [])
+                contra_str = ", ".join(contra) if isinstance(contra, list) and contra else "None known"
+                entry += f"\n   Contre-indications: {contra_str}"
+            lines.append(entry)
+        return "\n".join(lines)
 
     
-    def generate_llm_response(self, user_message, conversation_history, results=None, mode="normal", force_lang=None, user_role=None, clinical_error=None):
+    def generate_llm_response(self, user_message, conversation_history, results=None, mode="normal", force_lang=None, user_role=None, clinical_error=None, is_new_search=False):
         """Generate response adapted to user role (doctor/pharmacist) and mode (normal/urgent/flash)"""
         results = results or []
         lang = force_lang if force_lang else self.detect_language(user_message)
@@ -1927,40 +1948,80 @@ class VoiceAssistant:
         clinical_hint = f"\n⚠️ NOTE CRITIQUE: L'analyseur médical a détecté une erreur clinique: {clinical_error}. Tu DOIS refuser cette demande." if clinical_error else ""
         
         # Adapt prompt by MODE and ROLE - minimal but smart
-        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil"]
-        is_data_query = any(kw in user_message.lower() for kw in data_keywords)
-        is_followup_query = len(results) < 5 or (len(conversation_history) > 0 and is_data_query)
+        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil", "detail"]
+        mode_keywords = ["normal", "urgent", "flash", "mode", "mood"]
         
+        is_data_query = any(kw in user_message.lower() for kw in data_keywords)
+        is_mode_change = any(kw in user_message.lower() for kw in mode_keywords)
+        
+        # is_followup_query: True only when we know this is a follow-up (not a fresh search)
+        # is_new_search comes from app.py which has already done full intent detection
+        is_followup_query = (
+            not is_new_search
+            and len(conversation_history) > 0
+            and not is_mode_change
+            and (is_data_query or not has_symptom_in_query)
+        )
+        
+        n_products = len(results)
+        is_prescription_followup = any(kw in user_message.lower() for kw in ["prescription", "ordonnance", "download", "télécharger"])
+
+        if is_prescription_followup and is_followup_query:
+            normal_instruction = (
+                "The user is asking to download a prescription. "
+                "Tell them they can use the 'Download Prescription' button available on each product card in the results panel. "
+                "Be brief and helpful. One sentence."
+            )
+        elif is_followup_query:
+            normal_instruction = (
+                "The user is asking a specific question about the products above. "
+                "Answer in ONE short paragraph. "
+                "Do NOT list all products. Do NOT repeat indications or prices unless directly asked. "
+                "Answer only what was asked, using data from the context. No 'please note'. No filler."
+            )
+        elif (user_role or '').lower() == 'doctor':
+            normal_instruction = (
+                f"You MUST list ALL {n_products} products above, numbered 1 to {n_products}. No omissions. "
+                "Use EXACTLY this format per line:\n"
+                "N. [Product Name] — [one sentence: what it treats]. Contre-indications: [from data or 'None known']. Price: [from data] dinars.\n"
+                "NO score. NO composition. NO extra paragraphs. NO 'please note'. NO hallucinated products. "
+                "Copy price and contre-indications exactly. Even weakly-matching products must be listed."
+            )
+        else:  # pharmacist
+            normal_instruction = (
+                f"You MUST list ALL {n_products} products above, numbered 1 to {n_products}. No omissions. "
+                "Use EXACTLY this format per line:\n"
+                "N. [Product Name] — [one sentence: what it does and its main benefit]. Price: [from data] dinars.\n"
+                "NO score. NO composition. NO contre-indications. NO extra paragraphs. NO 'please note'. NO hallucinated products. "
+                "Copy the price exactly. Even weakly-matching products must be listed."
+            )
+
         mode_instruction = {
             "flash": "RESPOND WITH EXCLUSIVELY THE #1 HIGHEST SCORING PRODUCT. Format: [PRODUCT_NAME] - One-line benefit. Be ultra-brief. ONE PRODUCT ONLY.",
             "urgent": "RESPOND WITH A LIST OF EXACTLY 2 HIGHEST SCORING PRODUCTS. Format as a numbered list:\n1) [PRODUCT_NAME] (benefit)\n2) [PRODUCT_NAME] (benefit).\nNo conversational filler.",
-            "normal": "YOU MUST PRESENT A LIST OF ALL 5 RELEVANT PRODUCTS. Use a NUMBERED LIST (1., 2., 3., 4., 5.). For each, give the name in [BRACKETS], a short explanation, and Price." if not is_followup_query else 
-                      "FOCUS: The user is asking a specific question about the products mentioned above. ANSWER THE QUESTION DIRECTLY using the provided clinical data. If they ask for composition, give the composition in a numbered list. Be helpful and professional."
+            "normal": normal_instruction
         }
 
         role_instruction = {
-            "doctor": "You are speaking to a MEDICAL PROFESSIONAL. Focus on: clinical efficacy, posology, contraindications, composition chemistry. Use professional medical tone.",
-            "pharmacist": "You are speaking to a PHARMACIST. Focus on: commercial value, pricing, shelf placement, customer benefits. Use commercial tone.",
+            "doctor": "You are speaking to a MEDICAL PROFESSIONAL. Present clinical indication and contre-indications. Use a professional medical tone. Do NOT list composition in this initial response — the doctor can request it later.",
+            "pharmacist": "You are speaking to a PHARMACIST. Present the product's primary benefits and what it is used for. Do NOT include composition or contre-indications in this initial response.",
             None: "You are speaking to a HEALTH PROFESSIONAL. Balance clinical accuracy with practical information."
         }
         
         lang_rules = {
-            "fr": ("Bonjour, je suis AVA, votre assistante clinique experte des produits VITAL. Je suis là pour vous conseiller avec précision. ", 
+            "fr": ("Bonjour, je suis AVA, votre assistante clinique experte des produits VITAL. Je suis là pour vous conseiller avec précision. ",
                    "⚠️ DIRECTIVES CLINIQUES :\n"
                    "- TONS HUMAIN : Ne sois pas robotique. Parle comme une assistante médicale attentionnée.\n"
                    "- LISTES : Utilise EXCLUSIVEMENT des listes numérotées (1., 2., ...). JAMAIS de points (•) ou tirets.\n"
-                   "- PRÉCISION : Si le produit [NOM] ne correspond pas à la demande (ex: grossesse vs règles), tu DOIS le dire clairement.\n"
                    "- CONTEXTE : Si l'utilisateur pose une question sur un produit précédent (ex: 'pour enfant ?'), réponds spécifiquement pour ce produit.\n"),
             "ar": ("مرحباً، أنا AVA، مساعدتكم السريرية لمنتجات VITAL. أنا هنا لمساعدتكم بكل دقة. ",
                    "⚠️ القواعد الطبية:\n"
                    "- نبرة إنسانية: لا تكوني آلية. تحدثي كمساعدة طبية مهتمة.\n"
-                   "- القوائم: استخدمي القوائم الرقمية حصرياً (1.، 2.، ...). لا تستخدمي النقط أو الشرطات.\n"
-                   "- الدقة: إذا كان المنتج لا يناسب الطلب (مثل الحمل مقابل الدورة)، يجب توضيح ذلك.\n"),
-            "en": ("Hello, I am AVA, your clinical assistant for VITAL products. I'm here to provide you with expert clinical guidance. ", 
+                   "- القوائم: استخدمي القوائم الرقمية حصرياً (1.، 2.، ...). لا تستخدمي النقط أو الشرطات.\n"),
+            "en": ("Hello, I am AVA, your clinical assistant for VITAL products. I'm here to provide you with expert clinical guidance. ",
                    "⚠️ CLINICAL GUIDELINES:\n"
                    "- HUMAN TONE: Avoid robotic phrases like 'Here are some options'. Speak like a caring clinical assistant.\n"
-                   "- LISTS: Use EXCLUSIVELY numbered lists (1., 2., ...). NEVER use bullet points (•) or dashes (-).\n"
-                   "- ACCURACY: If a product doesn't match the specific intent (e.g., pregnancy vs period pain), point it out.\n"
+                   "- LISTS: Use EXCLUSIVELY numbered lists (1., 2., ...). Use bullet points (•) or dashes (-) for sub-elements.\n"
                    "- CONTEXT: If the user asks a follow-up about a previous product (e.g., 'for children?'), answer specifically about THAT product.\n")
         }
 
@@ -1994,8 +2055,13 @@ class VoiceAssistant:
         static_prefix += "3. If a product is for pregnant women and the user asks about men, you MUST REFUSE and explain the biological incompatibility.\n"
         static_prefix += "4. ANY PRODUCT NAME MUST BE WRITTEN INSIDE BRACKETS e.g. [Product Name].\n\n"
         
-        dynamic_context = f"{intro}\n{clinical_hint}\n{mode_instruction.get(mode, mode_instruction['normal'])}\n\nProducts:\n{product_context}"
-        
+        # Products first, mandatory instruction LAST (recency bias enforces compliance)
+        dynamic_context = (
+            f"{intro}\n{clinical_hint}\n"
+            f"Products:\n{product_context}\n\n"
+            f"⚠️ MANDATORY OUTPUT RULE: {mode_instruction.get(mode, mode_instruction['normal'])}"
+        )
+
         system_prompt = f"{static_prefix}{dynamic_context}"
         
         print(f"[DEBUG] system_prompt first 300 chars: {system_prompt[:300]}")
@@ -2016,7 +2082,7 @@ class VoiceAssistant:
                 model="llama-3.1-8b-instant",
                 messages=messages,
                 temperature=0.0,
-                max_tokens=300
+                max_tokens=2048
             )
             
             response = completion.choices[0].message.content.strip()
@@ -2051,7 +2117,9 @@ class VoiceAssistant:
             
             # 3. GLOBAL PROTECTION: Scan for forbidden meds
             response_lower = response.lower()
-            forbidden_medical = ['aspirine', 'aspirin', 'ibuprofen', 'paracetamol', 'acetaminophen', 'tylenol', 'advil', 'valium', 'xanax', 'melatonin', 'mélatonine', 'prozac', 'lexomil', 'doliprane', 'efferalgan', 'lexotanil', 'augmentin', 'amoxiciline']
+            forbidden_medical = ['aspirine', 'aspirin', 'ibuprofen', 'paracetamol', 'acetaminophen', 'tylenol', 'advil', 'valium', 'xanax', 'prozac', 'lexomil', 'doliprane', 'efferalgan', 'lexotanil', 'augmentin', 'amoxiciline']
+            # NOTE: melatonin/mélatonine intentionally removed — they are active ingredients
+            # in VITAL products (e.g. Vital Oligovit Mélatonine) and must not be blocked.
             
             for term in forbidden_medical:
                 if re.search(rf"\b{re.escape(term)}\b", response_lower):

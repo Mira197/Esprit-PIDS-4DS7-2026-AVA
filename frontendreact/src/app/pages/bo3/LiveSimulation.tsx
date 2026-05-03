@@ -23,6 +23,128 @@ import { apiService } from '../../services/api';
 const avaDoctorImage = new URL('../../../assets/avaDoctor.png', import.meta.url).href;
 const DOCTOR_VIDEO_PLACEHOLDER = avaDoctorImage;
 
+// Custom Premium Audio Player
+const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay }: { audioBase64: string, msgId: number, autoPlay: boolean }) => {
+  const [isPlaying, setIsPlaying] = useState(autoPlay);
+  const [progress, setProgress] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  useEffect(() => {
+    if (audioRef.current && autoPlay) {
+      audioRef.current.play().catch(() => setIsPlaying(false));
+    }
+  }, [autoPlay]);
+
+  const togglePlay = () => {
+    if (audioRef.current) {
+      if (isPlaying) {
+        audioRef.current.pause();
+      } else {
+        audioRef.current.play();
+      }
+      setIsPlaying(!isPlaying);
+    }
+  };
+
+  const handleTimeUpdate = () => {
+    if (audioRef.current) {
+      setProgress((audioRef.current.currentTime / audioRef.current.duration) * 100);
+    }
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (audioRef.current) {
+      const seekTime = (Number(e.target.value) / 100) * audioRef.current.duration;
+      audioRef.current.currentTime = seekTime;
+      setProgress(Number(e.target.value));
+    }
+  };
+
+  const changeSpeed = () => {
+    if (audioRef.current) {
+      const nextSpeed = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1;
+      audioRef.current.playbackRate = nextSpeed;
+      setSpeed(nextSpeed);
+    }
+  };
+
+  return (
+    <div className="mt-4 bg-white border border-[#20AA99]/20 rounded-2xl p-3 flex flex-col gap-2 shadow-[0_4px_12px_rgba(32,170,153,0.05)]">
+      <audio 
+        ref={audioRef}
+        src={`data:audio/mp3;base64,${audioBase64}`}
+        onTimeUpdate={handleTimeUpdate}
+        onEnded={() => setIsPlaying(false)}
+        className="hidden"
+      />
+      
+      <div className="flex items-center gap-4">
+        {/* Play/Pause Button */}
+        <button 
+          onClick={togglePlay}
+          className="w-9 h-9 rounded-full bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white flex items-center justify-center shadow-md hover:shadow-lg transition-all shrink-0"
+        >
+          {isPlaying ? (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          ) : (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          )}
+        </button>
+
+        {/* Progress Bar & Animated Visualizer */}
+        <div className="flex-1 flex flex-col gap-1 relative min-w-[120px]">
+          {/* Fake Visualizer */}
+          <div className="flex items-end gap-[3px] h-5 mb-1 overflow-hidden opacity-40 px-1">
+            {[...Array(16)].map((_, i) => (
+              <div 
+                key={i} 
+                className={`flex-1 bg-gradient-to-t from-[#20AA99] to-[#2F748E] rounded-t-sm transition-all duration-100`}
+                style={{ 
+                  height: isPlaying ? `${Math.random() * 80 + 20}%` : '20%',
+                  opacity: i < (progress / 100) * 16 ? 1 : 0.2
+                }}
+              />
+            ))}
+          </div>
+          
+          {/* Actual slider */}
+          <input 
+            type="range" 
+            min="0" 
+            max="100" 
+            value={progress || 0}
+            onChange={handleSeek}
+            className="absolute bottom-0 w-full h-1 bg-transparent appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:bg-[#20AA99] [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:shadow-md"
+            style={{ zIndex: 10 }}
+          />
+          {/* Slider Track */}
+          <div className="absolute bottom-1 w-full h-0.5 bg-slate-100 rounded-full pointer-events-none" />
+          <div className="absolute bottom-1 h-0.5 bg-[#20AA99] rounded-full pointer-events-none transition-all" style={{ width: `${progress}%` }} />
+        </div>
+
+        {/* Controls */}
+        <div className="flex items-center gap-2 shrink-0 border-l border-slate-100 pl-3">
+          <button 
+            onClick={changeSpeed}
+            className="px-2 py-1 bg-[#F4FBFF] hover:bg-[#E8F6FA] border border-[#20AA99]/10 rounded-md text-[10px] font-black text-[#2F748E] min-w-[36px] text-center transition-colors"
+          >
+            {speed}x
+          </button>
+          <a 
+            href={`data:audio/mp3;base64,${audioBase64}`}
+            download={`AVA_Voice_${msgId}.mp3`}
+            className="p-1.5 text-slate-300 hover:text-[#20AA99] hover:bg-[#F4FBFF] rounded-lg transition-all"
+            title="Download Audio"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export function LiveSimulation() {
   const navigate = useNavigate();
   const [messages, setMessages] = useState<any[]>([
@@ -155,13 +277,7 @@ export function LiveSimulation() {
         }
       }
 
-      // Play audio response if available
-      if (response.audio_base64) {
-        const audio = new Audio(`data:audio/mp3;base64,${response.audio_base64}`);
-        audio.play().catch(e => {
-          console.error("Audio auto-play failed:", e);
-        });
-      }
+      // Audio is now handled by the UI player in the chat message
 
     } catch (error) {
       console.error("Voice processing error:", error);
@@ -171,12 +287,10 @@ export function LiveSimulation() {
     }
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
+    const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim()) return;
 
-    // For text input, we would ideally have a text endpoint. 
-    // Since we only built a voice endpoint in FastAPI, we simulate text here or prompt user to use voice.
     const newMessage = { id: Date.now(), sender: 'user', text: inputText };
     setMessages([...messages, newMessage]);
     setInputText('');
@@ -184,6 +298,25 @@ export function LiveSimulation() {
     setTimeout(() => {
       setMessages(prev => [...prev, { id: Date.now() + 1, sender: 'bot', text: "Text search is currently handled on the other page. Please use the microphone for the voice assistant experience." }]);
     }, 1000);
+  };
+
+  const handleDownloadPrescription = async (product: any) => {
+    if (!product) return;
+    try {
+      const blob = await apiService.exportPrescription(product);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ordonnance_${product.name.replace(/\s+/g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      const utterance = new SpeechSynthesisUtterance(`Downloading prescription for ${product.name}`);
+      utterance.lang = 'en-US';
+      window.speechSynthesis.speak(utterance);
+    } catch (err) {
+      console.error('Prescription download failed', err);
+    }
   };
 
   const getModeColor = (mode: string) => {
@@ -334,15 +467,11 @@ export function LiveSimulation() {
                     </div>
                     
                     {msg.sender === 'bot' && msg.audio_base64 && (
-                      <button 
-                        onClick={() => {
-                          const audio = new Audio(`data:audio/mp3;base64,${msg.audio_base64}`);
-                          audio.play();
-                        }}
-                        className="mt-3 py-1.5 px-3 bg-white border border-slate-200 text-[#20AA99] rounded-lg transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest"
-                      >
-                        <Activity size={12} /> Play Response
-                      </button>
+                      <CustomAudioPlayer 
+                        audioBase64={msg.audio_base64} 
+                        msgId={msg.id} 
+                        autoPlay={msg.id === messages[messages.length - 1].id} 
+                      />
                     )}
                   </div>
                 </motion.div>
@@ -507,6 +636,19 @@ export function LiveSimulation() {
                         </>
                       )}
                     </div>
+
+                    {/* Doctor-only: Download Prescription */}
+                    {role?.toLowerCase() === 'doctor' && (
+                      <div className="pt-3 mt-3 border-t border-slate-50">
+                        <button
+                          onClick={() => handleDownloadPrescription(product)}
+                          className="w-full px-3 py-2.5 bg-[#2F748E]/5 hover:bg-[#2F748E]/10 border border-[#2F748E]/20 text-[#2F748E] text-[10px] font-black rounded-xl uppercase tracking-widest transition-all flex items-center justify-center gap-2"
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                          Download Prescription
+                        </button>
+                      </div>
+                    )}
                   </motion.div>
                 ))}
               </div>

@@ -1,3 +1,30 @@
 @import './fonts.css';
 @import './tailwind.css';
 @import './theme.css';
+
+/* Accessibility: Clear Focus Indicator */
+*:focus-visible {
+  outline: 2px solid var(--primary, #20AA99) !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 4px rgba(32, 170, 153, 0.2) !important;
+}
+
+/* Accessibility: Font Size Scaling */
+html.font-large {
+  font-size: 110%; /* Increase base font size by 10% */
+}
+
+html.font-xlarge {
+  font-size: 120%; /* Increase base font size by 20% */
+}
+
+/* Accessibility: High Contrast (Subtle change as requested) */
+html.high-contrast {
+  --background: #ffffff;
+  --foreground: #000000;
+  --muted-foreground: #333333;
+  filter: contrast(1.15) saturate(1.1); /* Subtle contrast enhancement */
+}
+html.high-contrast * {
+  border-color: rgba(0, 0, 0, 0.2) !important; /* Slightly more visible borders */
+}

@@ -36,6 +36,8 @@ export function DailyRecommendation() {
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
             onClick={() => setIsExpanded(true)}
+            aria-expanded={false}
+            aria-label="Open daily clinical insight"
             className="group relative flex items-center gap-3 bg-white border border-[#20AA99]/20 p-2 pl-4 rounded-full shadow-2xl hover:shadow-[#20AA99]/20 transition-all duration-500 overflow-hidden"
           >
             {/* Pulse Effect */}
@@ -76,6 +78,8 @@ export function DailyRecommendation() {
                 </div>
                 <button 
                   onClick={() => setIsExpanded(false)}
+                  aria-expanded={true}
+                  aria-label="Close daily clinical insight"
                   className="hover:bg-white/20 p-1 rounded-lg transition-colors"
                 >
                   <X size={18} />

@@ -87,10 +87,32 @@ export function SimulationConfig() {
       .catch(err => console.error("Failed to load stats", err));
   }, []);
 
+  // Auto-announce results (Standard TTS, no Screen Reader needed)
+  useEffect(() => {
+    if (results.length > 0 && !isLoading) {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(`Analysis complete. Found ${results.length} clinical matches. Top recommendation is ${results[0].name}.`);
+      utterance.lang = 'en-US';
+      window.speechSynthesis.speak(utterance);
+    } else if (results.length === 0 && query && !isLoading && !error) {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance("No clinical matches found.");
+      utterance.lang = 'en-US';
+      window.speechSynthesis.speak(utterance);
+    }
+  }, [results, isLoading, query, error]);
+
   const handleSearch = async () => {
     if (!query.trim()) return;
     setIsLoading(true);
     setError('');
+    
+    // Announce processing
+    window.speechSynthesis.cancel();
+    const processingUtterance = new SpeechSynthesisUtterance("Processing your search...");
+    processingUtterance.rate = 1.1;
+    window.speechSynthesis.speak(processingUtterance);
+
     try {
       const data = await apiService.searchProducts({ query, ...filters });
       setResults(data.results || []);
@@ -165,12 +187,12 @@ export function SimulationConfig() {
   };
 
   return (
-    <div className="space-y-6">
+    <main className="space-y-6" aria-label="Main Simulation Interface">
       {/* Header */}
-      <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg">
+      <section className="bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg" aria-labelledby="page-title">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-semibold text-[#2F748E] mb-1">AVA <span className="text-[#20AA99]">Clinical</span></h1>
+            <h1 id="page-title" className="text-2xl font-semibold text-[#2F748E] mb-1">AVA <span className="text-[#20AA99]">Clinical</span></h1>
             <p className="text-[#20AA99] font-medium text-sm">Medical Recommendation Engine</p>
           </div>
           
@@ -199,10 +221,10 @@ export function SimulationConfig() {
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Search & Global Controls */}
-      <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-[#20AA99]/10 shadow-lg">
+      <section className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-[#20AA99]/10 shadow-lg" aria-label="Search and Filters">
         <div className="flex flex-col gap-5">
           {/* Search Bar */}
           <div className="relative group">
@@ -342,12 +364,12 @@ export function SimulationConfig() {
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
 
 
       {/* Results Section */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      <section className="grid grid-cols-1 md:grid-cols-4 gap-6" aria-label="Quick Stats">
         {/* Quick Stats Summary */}
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-[#20AA99]/10 shadow-lg flex flex-col justify-center text-center">
           <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">Total Searches</p>
@@ -365,17 +387,17 @@ export function SimulationConfig() {
           <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">AI Accuracy</p>
           <p className="text-2xl font-bold text-[#8ABFA3]">96.5%</p>
         </div>
-      </div>
+        </section>
 
         {error && (
-          <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl flex items-center gap-2">
+          <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl flex items-center gap-2" role="alert">
             <AlertCircle size={18} />
             {error}
           </div>
         )}
 
         {/* Results */}
-        <div className="space-y-4">
+        <section className="space-y-4" aria-live="polite" aria-label="Search Results">
           {results.length > 0 && (
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-lg font-semibold text-[#2F748E]">Top Recommendations ({results.length})</h3>
@@ -497,7 +519,7 @@ export function SimulationConfig() {
               </div>
             </motion.div>
           ))}
-        </div>
+        </section>
 
         {/* DETAILS MODAL */}
         <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
@@ -589,6 +611,6 @@ export function SimulationConfig() {
           </DialogContent>
         </Dialog>
         <DailyRecommendation />
-      </div>
+      </main>
     );
 }

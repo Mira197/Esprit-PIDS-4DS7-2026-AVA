@@ -228,8 +228,10 @@ def process_voice(
         for p in prev_results:
             p_name_clean = clean_text(p.get('name', ''))
             p_parts = [part.strip() for part in p_name_clean.split() if len(part.strip()) > 3]
-            
-            if p_name_clean in clean_query or any(part in clean_query for part in p_parts):
+            # Use word-boundary match to avoid 'diab' matching 'diabetes' etc.
+            if p_name_clean in clean_query or any(
+                re.search(rf'\b{re.escape(part)}\b', clean_query) for part in p_parts
+            ):
                 mentioning_prev_product = True
                 print(f"[CONTEXT] Matched product: {p.get('name')}")
                 break
@@ -241,7 +243,7 @@ def process_voice(
                 print(f"[CONTEXT] Matched context word")
 
         # 3. Check for "Data Questions" (Composition, Price, etc.) - If results exist, these are usually follow-ups
-        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil"]
+        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil", "prescription", "ordonnance"]
         if any(kw in transcribed_lower for kw in data_keywords):
             # If we have results and ask a data question, it's a follow-up UNLESS a new search indicator is strong
             is_followup = True
@@ -251,9 +253,38 @@ def process_voice(
         is_new_search = False
         print(f"[INTENT] Forced Follow-up (Context/Name Detected)")
 
+    # Mode change always wins — switching modes resets to a fresh search
+    if extracted_params.get('mode') and any(
+        kw in transcribed_lower for kw in ['normal', 'flash', 'urgent']
+    ):
+        is_new_search = True
+        is_followup = False
+        mentioning_prev_product = False
+        print(f"[INTENT] Mode change detected → forced new search")
+
     # Disambiguate: Search vs Followup
     if is_new_search and is_followup:
-        strong_followup_terms = ["which", "lequel", "أيها", "price", "cost", "prix", "coût", "détails", "details", "dose", "posologie", "comment", "how", "side", "effet", "interaction", "advice", "conseil", "this product", "ce produit", "it"]
+        strong_followup_terms = [
+            "which", "lequel", "أيها",
+            "price", "cost", "prix", "coût",
+            "détails", "details",
+            "dose", "posologie",
+            "comment", "how",
+            "side", "effet",
+            "interaction",
+            "advice", "conseil",
+            "this product", "ce produit", "it",
+            # Data-query keywords - asking about a known product's clinical info
+            "counter", "contra", "contre", "contraindication", "counter-indication",
+            "indication", "composition", "ingredient", "ingredients",
+            "component", "composant",
+            # Ordinal references - "the first product", "the second one"
+            "the first", "the second", "the third", "first product", "second product",
+            "le premier", "la première", "le second", "le deuxième",
+            # Follow-up question starters
+            "what are", "what is", "tell me", "give me", "show me",
+            "for this", "about this", "for that", "about that",
+        ]
         if any(re.search(rf"\b{re.escape(term)}\b", transcribed_lower, re.I) for term in strong_followup_terms):
             is_new_search = False
             is_followup = True
@@ -287,8 +318,13 @@ def process_voice(
             'min_rating': None
         }
         
+        # Strip mode/role/param words so they don't pollute the clinical search
+        _noise = r'\b(flash|urgent|normal|mode|doctor|médecin|pharmacist|pharmacien|docteur|i\'m a|je suis|im a)\b'
+        search_query = re.sub(_noise, '', transcribed_text, flags=re.I).strip()
+        search_query = search_query or transcribed_text  # fallback to original if stripped empty
+
         results = engine.recommend(
-            query=transcribed_text,
+            query=search_query,
             role=detected_role.lower(),
             specialty=ui_filters.get('specialty') if ui_filters.get('specialty') != "All" else None,
             filters=voice_synced_filters,
@@ -305,22 +341,24 @@ def process_voice(
             except: pass
 
     # 4.5 PRODUCT FOCUSING (Refine results for followup)
-    if is_followup and not is_new_search and prev_results:
+    # Skip narrowing for prescription queries — keep all results in the drawer
+    is_prescription_query = any(kw in transcribed_lower for kw in ["prescription", "ordonnance", "download", "télécharger"])
+    if is_followup and not is_new_search and prev_results and not is_prescription_query:
         targeted_results = []
         for p in prev_results:
             p_name_clean = clean_text(p.get('name', ''))
             p_parts = [part.strip() for part in p_name_clean.split() if len(part.strip()) > 3]
-            
             if p_name_clean in clean_query or any(part in clean_query for part in p_parts):
                 targeted_results.append(p)
-        
         if targeted_results:
             results = targeted_results
             print(f"[FOCUS] Targeted {len(results)} specific products for follow-up")
         elif any(cw in transcribed_lower for cw in ["each", "all", "them", "every", "both", "tous", "chaque"]):
-            # If "each" is used, keep all previous results for the LLM to compare
             results = prev_results
             print(f"[FOCUS] Keeping all {len(results)} products for group comparison")
+    elif is_prescription_query and prev_results:
+        results = prev_results  # keep full result set for prescription queries
+        print(f"[FOCUS] Prescription query — keeping all {len(results)} products in drawer")
 
     # PHYSICAL LIMITING
     results = ava.limit_by_mode(results, current_mode)
@@ -333,11 +371,13 @@ def process_voice(
         mode=current_mode,
         force_lang=detected_lang,
         user_role=detected_role,
-        clinical_error=clinical_error
+        clinical_error=clinical_error,
+        is_new_search=is_new_search
     )
 
-    # 6. Text to Speech
-    tts_audio = ava.text_to_speech(ava_response, final_lang)
+    # 6. Text to Speech - clean text for TTS (strip [brackets] and TND → dinars)
+    tts_text = ava.clean_for_tts(ava_response)
+    tts_audio = ava.text_to_speech(tts_text, final_lang)
     import base64
     audio_b64 = base64.b64encode(tts_audio).decode('utf-8') if tts_audio else None
 
