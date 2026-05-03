@@ -18,13 +18,81 @@ html.font-xlarge {
   font-size: 120%; /* Increase base font size by 20% */
 }
 
-/* Accessibility: High Contrast (Subtle change as requested) */
-html.high-contrast {
-  --background: #ffffff;
-  --foreground: #000000;
-  --muted-foreground: #333333;
-  filter: contrast(1.15) saturate(1.1); /* Subtle contrast enhancement */
+/* ============================================================
+   ACCESSIBILITY: HIGH CONTRAST MODE (WCAG AA+ compliant)
+   Activated by adding 'high-contrast' class to <html>
+   ============================================================ */
+html.high-contrast,
+html.high-contrast body {
+  background: #000 !important;
+  color: #fff !important;
 }
-html.high-contrast * {
-  border-color: rgba(0, 0, 0, 0.2) !important; /* Slightly more visible borders */
+
+/* Force ALL elements: bg → black, text → white */
+html.high-contrast *,
+html.high-contrast *::before,
+html.high-contrast *::after {
+  background-color: #000 !important;
+  color: #fff !important;
+  border-color: #00ffff !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
 }
+
+/* Links */
+html.high-contrast a,
+html.high-contrast a * {
+  color: #ffff00 !important;
+  text-decoration: underline !important;
+}
+
+/* Buttons */
+html.high-contrast button,
+html.high-contrast [role="button"] {
+  background-color: #000 !important;
+  color: #ffff00 !important;
+  border: 2px solid #ffff00 !important;
+}
+html.high-contrast button:hover,
+html.high-contrast [role="button"]:hover {
+  background-color: #ffff00 !important;
+  color: #000 !important;
+}
+
+/* Form inputs */
+html.high-contrast input,
+html.high-contrast select,
+html.high-contrast textarea {
+  background-color: #000 !important;
+  color: #fff !important;
+  border: 2px solid #00ffff !important;
+}
+html.high-contrast input::placeholder,
+html.high-contrast textarea::placeholder {
+  color: #aaa !important;
+}
+
+/* Focus outlines */
+html.high-contrast *:focus,
+html.high-contrast *:focus-visible {
+  outline: 3px solid #00ffff !important;
+  outline-offset: 2px !important;
+}
+
+/* Images — keep visible */
+html.high-contrast img,
+html.high-contrast svg {
+  filter: brightness(1.1) contrast(1.2) !important;
+  background-color: transparent !important;
+}
+
+/* SVG icons — force white fill/stroke */
+html.high-contrast svg path,
+html.high-contrast svg circle,
+html.high-contrast svg rect,
+html.high-contrast svg line,
+html.high-contrast svg polyline {
+  stroke: #fff !important;
+  fill: none !important;
+}
+html.high-contrast svg[fill] path { fill: #fff !important; }

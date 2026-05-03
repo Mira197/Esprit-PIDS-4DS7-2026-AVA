@@ -56,21 +56,24 @@ export function SimulationConfig() {
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const { language, t } = useLanguage();
-  const [filters, setFilters] = useState<SearchFilters>({
+  const [filters, setFilters] = useState({
     role: 'Pharmacist',
-    specialty: 'All',
-    budget: 100,
-    form: 'All',
-    target: 'All',
-    rating: 'All',
     mode: 'normal',
+    budget: 50,
+    target: 'All',
+    form: 'All',
     language: language.toLowerCase()
   });
 
   // Sync with global language
   useEffect(() => {
     setFilters(prev => ({ ...prev, language: language.toLowerCase() }));
+    // Auto-refresh search results if there's an active query to get translated content
+    if (query.trim()) {
+      handleSearch();
+    }
   }, [language]);
+
 
   const [stats, setStats] = useState({
     total_searches: 0,
@@ -134,7 +137,8 @@ export function SimulationConfig() {
   const handleExportPDF = async () => {
     if (!results.length) return;
     try {
-      const blob = await apiService.exportPdf(results);
+      const blob = await apiService.exportPdf(results, language.toLowerCase());
+
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -150,7 +154,8 @@ export function SimulationConfig() {
   const handleDownloadPrescription = async (product: any) => {
     if (!product) return;
     try {
-      const blob = await apiService.exportPrescription(product);
+      const blob = await apiService.exportPrescription(product, language.toLowerCase());
+
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -332,26 +337,6 @@ export function SimulationConfig() {
               <span className="text-[10px] font-bold text-[#20AA99] min-w-[50px] text-right">{filters.budget} TND</span>
             </div>
 
-            {/* Specialty (If Doctor) */}
-            {filters.role === 'Doctor' && (
-              <div className="shrink-0 w-44">
-                <Select
-                  value={filters.specialty}
-                  onValueChange={(val) => setFilters({ ...filters, specialty: val })}
-                >
-                  <SelectTrigger className="h-10 bg-[#F4FBFF] border-[#20AA99]/10 rounded-xl font-bold text-[#2F748E]">
-                    <SelectValue placeholder={<div className="flex items-center gap-2"><Stethoscope size={14} className="text-[#20AA99]" /> {t('filter.specialty')}</div>} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="All"><Stethoscope size={14} className="mr-2 text-[#20AA99]" /> {t('filter.all_specialties')}</SelectItem>
-                    <SelectItem value="Cardiology"><Activity size={14} className="mr-2 text-[#20AA99]" /> {t('filter.cardiology')}</SelectItem>
-                    <SelectItem value="Dermatology"><Wind size={14} className="mr-2 text-[#20AA99]" /> {t('filter.dermatology')}</SelectItem>
-                    <SelectItem value="Pediatrics"><Baby size={14} className="mr-2 text-[#20AA99]" /> {t('filter.pediatrics')}</SelectItem>
-                    <SelectItem value="General Practice"><Activity size={14} className="mr-2 text-[#20AA99]" /> {t('filter.general_practice')}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
 
             {/* Action Buttons */}
             <div className="ml-auto flex items-center gap-2">

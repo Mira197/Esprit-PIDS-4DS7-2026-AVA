@@ -21,7 +21,61 @@ from reportlab.lib import colors
 from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
+
+import arabic_reshaper
+from bidi.algorithm import get_display
+
+def _reshape_arabic(text):
+    """
+    Robust Arabic reshaper.
+    Joins letters and reverses ONLY Arabic blocks to keep brands/numbers LTR.
+    """
+    if not text or not any('\u0600' <= c <= '\u06FF' for c in text):
+        return text
+
+    try:
+        import arabic_reshaper
+        import unicodedata
+        # Normalize to NFC
+        text = unicodedata.normalize('NFC', text)
+        # Join letters into presentation forms
+        reshaped = arabic_reshaper.reshape(text)
+        
+        # Reverse only the Arabic sequences (Presentation forms + Arabic script)
+        # This is the "Surgical Reversal" that worked for the Prescription
+        import re
+        def rv(m): return m.group(0)[::-1]
+        return re.sub(r'[\u0600-\u06FF\uFE70-\uFEFF\uFB50-\uFDFF]+', rv, reshaped)
+    except:
+        return text
+
+def _t_pdf(text, lang):
+    """Simple HTML-aware translation."""
+    if not text: return ""
+    text = str(text)
+    if lang == 'ar':
+        # Pharmaceutical translations
+        trans = {'gélule': 'كبسولة', 'Gélule': 'كبسولة', 'capsule': 'كبسولة', 'Capsules': 'كبسولات'}
+        for fr, ar in trans.items(): text = text.replace(fr, ar)
+
+        # Reshape content while protecting tags
+        import re
+        parts = re.split(r'(<[^>]+>)', text)
+        processed = [part if (part.startswith('<') and part.endswith('>')) else _reshape_arabic(part) for part in parts]
+        
+        # WE DO NOT REVERSE THE PARTS HERE - The Paragraph alignment handles the side
+        # and the _reshape_arabic handles the word joining.
+        return "".join(processed)
+    return text
+
+
+
+
+
+
+
+
 from sklearn.metrics.pairwise import cosine_similarity
 from rank_bm25 import BM25Okapi
 from functools import lru_cache
@@ -29,7 +83,7 @@ import groq
 import edge_tts
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 # Import Smart Detector
 try:
@@ -169,6 +223,10 @@ class MedicalRecommendationEngine:
 
         if self._initialized and self.model:
             print(f"[OK] AVATAR Engine ready: {len(self.products_db)} products, {len(self.scripts_db)} scripts")
+    
+
+
+
     
     def _load_products_json(self) -> Dict:
         """Load and index products from JSON"""
@@ -979,14 +1037,14 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
         return None
     
     def recommend(self, query: str, role: str = "pharmacist", filters: Dict = None, 
-                  specialty: str = None, urgent_mode: bool = False) -> List[Dict]:
+                  urgent_mode: bool = False) -> List[Dict]:
         """Main recommendation method"""
         filters = filters or {}
         
         # Phase 6: Formatting & Explainability
         # V4 CACHE BUSTING: Ensuring new category rules take effect immediately
-        cache_version = "v4_hard_block"
-        cache_key = f"{cache_version}_{query}_{role}_{json.dumps(filters, sort_keys=True)}_{specialty}_{urgent_mode}"
+        cache_version = "v13" # Bumped to invalidate old caches with specialty
+        cache_key = f"{cache_version}_{query}_{role}_{json.dumps(filters, sort_keys=True)}_{urgent_mode}"
         if cache_key in self._cache:
             print(f"[CACHE] Hit for '{query}' (Version: {cache_version})")
             return self._cache[cache_key]
@@ -1161,13 +1219,7 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
                     if filters.get('population').lower() not in ' '.join(product_targets):
                         continue
                 
-                # Specialty Filter
-                if specialty and specialty != "All":
-                    script = self.get_script_for_product(r['name'])
-                    if script:
-                        specialites = script.get('specialites', [])
-                        if specialty not in specialites:
-                            continue
+
                             
                 filtered_results.append(r)
             
@@ -1651,68 +1703,95 @@ class VoiceAssistant:
             return query
     
     def translate_product_descriptions(self, results, target_lang):
-        """Translate product details from French to target language (EN/AR)
-        
-        Translates name, indications, explanation and other clinical fields.
-        """
+        """Translate product details from French to target language (EN/AR) in batch"""
         if target_lang == "fr" or not results or not self.groq_client:
             return results
         
         try:
-            translated_results = []
             lang_name = {"en": "English", "ar": "Arabic"}.get(target_lang, target_lang)
+            print(f"[PRODUCT_TRANSLATE] Attempting to translate {len(results)} products to {lang_name}")
             
-            for product in results:
-                translated_product = product.copy()
-                
-                # Prepare fields for translation
-                fields_to_translate = {
-                    "name": product.get("name", ""),
-                    "indications": " ".join(product.get("indications", [])) if isinstance(product.get("indications"), list) else product.get("indications", ""),
-                    "explanation": product.get("explanation", ""),
-                    "benefits": " ".join(product.get("benefits", [])) if isinstance(product.get("benefits"), list) else product.get("benefits", ""),
-                    "advice": product.get("advice", ""),
-                    "posology": " ".join(product.get("posology", [])) if isinstance(product.get("posology"), list) else product.get("posology", ""),
-                    "target_population": " ".join(product.get("target_population", [])) if isinstance(product.get("target_population"), list) else product.get("target_population", "")
-                }
-                
-                # Filter out empty fields
-                fields_to_translate = {k: v for k, v in fields_to_translate.items() if v}
-                
-                if fields_to_translate:
-                    try:
-                        # Translate all fields in one LLM call for efficiency
-                        translation_prompt = (
-                            f"Translate the following medical product details from French to {lang_name}. "
-                            "Return ONLY a JSON object with the same keys. Do not include any explanation.\n\n"
-                            f"{json.dumps(fields_to_translate, ensure_ascii=False)}"
-                        )
-                        
-                        completion = self.groq_client.chat.completions.create(
-                            model="llama-3.1-8b-instant",
-                            messages=[{"role": "user", "content": translation_prompt}],
-                            temperature=0.1,
-                            response_format={"type": "json_object"}
-                        )
-                        
-                        translated_fields = json.loads(completion.choices[0].message.content)
-                        
-                        # Update product with translated fields
-                        for key, translated_val in translated_fields.items():
-                            if key in ["indications", "benefits", "posology", "target_population"] and isinstance(product.get(key), list):
-                                translated_product[key] = [translated_val]
-                            else:
-                                translated_product[key] = translated_val
-                    except Exception as e:
-                        print(f"[WARN] Translation failed for product {product.get('name')}: {e}")
-                
-                translated_results.append(translated_product)
+            # Group products to translate them in smaller batches (e.g. 3 at a time) to avoid token limits
+            batch_size = 3
+            translated_results = []
             
-            print(f"[PRODUCT_TRANSLATE] Translated {len(translated_results)} products to {lang_name}")
+            for i in range(0, len(results), batch_size):
+                batch = results[i:i+batch_size]
+                products_to_translate = []
+                
+                for product in batch:
+                    fields = {
+                        "name": product.get("name", ""),
+                        "indications": " ".join(product.get("indications", [])) if isinstance(product.get("indications"), list) else product.get("indications", ""),
+                        "explanation": product.get("explanation", ""),
+                        "benefits": " ".join(product.get("benefits", [])) if isinstance(product.get("benefits"), list) else product.get("benefits", ""),
+                        "advice": product.get("advice", ""),
+                        "posology": " ".join(product.get("posology", [])) if isinstance(product.get("posology"), list) else product.get("posology", ""),
+                        "target_population": " ".join(product.get("target_population", [])) if isinstance(product.get("target_population"), list) else product.get("target_population", ""),
+                        "compositions": ", ".join(product.get("compositions", [])) if isinstance(product.get("compositions"), list) else product.get("compositions", "")
+                    }
+
+                    products_to_translate.append({
+                        "id": i + batch.index(product),
+                        "fields": {k: v for k, v in fields.items() if v}
+                    })
+
+                if not products_to_translate:
+                    translated_results.extend(batch)
+                    continue
+
+                try:
+                    translation_prompt = (
+                        f"You are a professional medical translator. Translate the following product details from French to {lang_name}.\n"
+                        f"1. BRAND NAMES: Keep 'Vitonic', 'VITAL', 'Omevie', 'Fersang' exactly as they are.\n"
+                        f"2. PRODUCT NAMES: ALWAYS translate descriptive French words (e.g., 'Grossesse' MUST become '{'Pregnancy' if target_lang == 'en' else 'حمل'}', 'Fer' MUST become '{'Iron' if target_lang == 'en' else 'حديد'}').\n"
+                        f"3. NO LEAKAGE: No French words like 'Gélules' or 'Grossesse' should remain in {lang_name} mode.\n"
+                        "Return ONLY a JSON object where 'products' is an array of objects, each having the same 'id' and translated 'fields'.\n\n"
+                        f"{json.dumps({'products': products_to_translate}, ensure_ascii=False)}"
+                    )
+
+
+
+                    
+                    completion = self.groq_client.chat.completions.create(
+                        model="llama-3.1-8b-instant",
+                        messages=[{"role": "user", "content": translation_prompt}],
+                        temperature=0.0,
+                        response_format={"type": "json_object"},
+                        max_tokens=2048
+                    )
+                    
+                    raw_data = json.loads(completion.choices[0].message.content)
+                    translated_list = raw_data.get("products", [])
+                    
+                    # Map back to original products
+                    for product in batch:
+                        t_prod = product.copy()
+                        product_id = i + batch.index(product)
+                        match = next((item for item in translated_list if item.get('id') == product_id), None)
+                        if match and 'fields' in match:
+                            f = match['fields']
+                            for key, val in f.items():
+                                if key in ["indications", "benefits", "posology", "target_population", "compositions"] and isinstance(product.get(key), list):
+                                    t_prod[key] = [val]
+                                else:
+                                    t_prod[key] = val
+
+                            print(f"[PRODUCT_TRANSLATE] Success for {product.get('name')}")
+                        else:
+                            print(f"[PRODUCT_TRANSLATE] No match found for id {product_id} in LLM response")
+                        translated_results.append(t_prod)
+
+                except Exception as e:
+                    print(f"[WARN] Batch translation failed for batch {i}: {e}")
+                    translated_results.extend(batch)
+            
             return translated_results
         except Exception as e:
             print(f"[WARN] Global translation failed: {e}")
             return results
+
+
     
     def detect_urgency(self, text):
         """Detect urgency level from text"""
@@ -2000,7 +2079,8 @@ class VoiceAssistant:
                 "Use EXACTLY this format per line:\n"
                 "N. [Product Name] — [one sentence: what it treats]. Contre-indications: [from data or 'None known']. Price: [from data] dinars.\n"
                 "NO score. NO composition. NO extra paragraphs. NO 'please note'. NO hallucinated products. "
-                "Copy price and contre-indications exactly. Even weakly-matching products must be listed."
+                "Copy price and contre-indications exactly. Even weakly-matching products must be listed. "
+                "END with a short, professional follow-up question (max 10 words)."
             )
         else:  # pharmacist
             normal_instruction = (
@@ -2008,7 +2088,8 @@ class VoiceAssistant:
                 "Use EXACTLY this format per line:\n"
                 "N. [Product Name] — [one sentence: what it does and its main benefit]. Price: [from data] dinars.\n"
                 "NO score. NO composition. NO contre-indications. NO extra paragraphs. NO 'please note'. NO hallucinated products. "
-                "Copy the price exactly. Even weakly-matching products must be listed."
+                "Copy the price exactly. Even weakly-matching products must be listed. "
+                "END with a short, engaging follow-up question (max 10 words)."
             )
 
         mode_instruction = {
@@ -2022,23 +2103,26 @@ class VoiceAssistant:
             "pharmacist": "You are speaking to a PHARMACIST. Present the product's primary benefits and what it is used for. Do NOT include composition or contre-indications in this initial response.",
             None: "You are speaking to a HEALTH PROFESSIONAL. Balance clinical accuracy with practical information."
         }
-        
         lang_rules = {
             "fr": ("Bonjour, je suis AVA, votre assistante clinique experte des produits VITAL. Je suis là pour vous conseiller avec précision. ",
                    "⚠️ DIRECTIVES CLINIQUES :\n"
                    "- TONS HUMAIN : Ne sois pas robotique. Parle comme une assistante médicale attentionnée.\n"
+                   "- BRAND INTEGRITY: Gardez les noms de marques (Vitonic, Omevie, VITAL, Fersang) EXACTEMENT comme ils sont. Ne traduisez pas 'Vitonic Grossesse' en 'Prénatal'.\n"
                    "- LISTES : Utilise EXCLUSIVEMENT des listes numérotées (1., 2., ...). JAMAIS de points (•) ou tirets.\n"
                    "- CONTEXTE : Si l'utilisateur pose une question sur un produit précédent (ex: 'pour enfant ?'), réponds spécifiquement pour ce produit.\n"),
             "ar": ("مرحباً، أنا AVA، مساعدتكم السريرية لمنتجات VITAL. أنا هنا لمساعدتكم بكل دقة. ",
                    "⚠️ القواعد الطبية:\n"
                    "- نبرة إنسانية: لا تكوني آلية. تحدثي كمساعدة طبية مهتمة.\n"
+                   "- الحفاظ على العلامة التجارية: حافظي على أسماء الماركات (Vitonic, Omevie, VITAL) كما هي. لا تترجمي 'Vitonic Grossesse' إلى 'Prenatal'.\n"
                    "- القوائم: استخدمي القوائم الرقمية حصرياً (1.، 2.، ...). لا تستخدمي النقط أو الشرطات.\n"),
             "en": ("Hello, I am AVA, your clinical assistant for VITAL products. I'm here to provide you with expert clinical guidance. ",
                    "⚠️ CLINICAL GUIDELINES:\n"
                    "- HUMAN TONE: Avoid robotic phrases like 'Here are some options'. Speak like a caring clinical assistant.\n"
+                   "- BRAND INTEGRITY: Keep brand names (Vitonic, Omevie, VITAL, Fersang) EXACTLY as they are. Do NOT translate 'Vitonic Grossesse' to 'Prenatal'.\n"
                    "- LISTS: Use EXCLUSIVELY numbered lists (1., 2., ...). Use bullet points (•) or dashes (-) for sub-elements.\n"
                    "- CONTEXT: If the user asks a follow-up about a previous product (e.g., 'for children?'), answer specifically about THAT product.\n")
         }
+
 
         intro, rules = lang_rules.get(lang, lang_rules["en"])
         
@@ -2065,8 +2149,8 @@ class VoiceAssistant:
         # PERSONALITY FIX: Strictly forbid "Here are some options" and generic filler
         static_prefix = f"### CLINICAL SAFETY PROTOCOL\n{rules}\n{role_instruction.get(user_role, role_instruction[None])}\n"
         static_prefix += "CRITICAL RULES:\n"
-        static_prefix += "1. NEVER use generic phrases like 'Here are some options', 'I found some products', or 'How can I help'.\n"
-        static_prefix += "2. START your response directly with the clinical assessment or the product name.\n"
+        static_prefix += "1. HUMAN INTERACTION: Be conversational but concise. Use a brief clinical introduction if it helps the flow.\n"
+        static_prefix += "2. INTERACTIVITY: You MUST always end your response with a short question to keep the conversation going (e.g. 'Souhaitez-vous voir la composition ?' or 'Is there a specific symptom you want to address?').\n"
         static_prefix += "3. If a product is for pregnant women and the user asks about men, you MUST REFUSE and explain the biological incompatibility.\n"
         static_prefix += "4. ANY PRODUCT NAME MUST BE WRITTEN INSIDE BRACKETS e.g. [Product Name].\n\n"
         
@@ -2338,10 +2422,90 @@ ava = VoiceAssistant()
 # PDF GENERATION FUNCTIONS
 # ============================================================================
 
-def generate_prescription_pdf(product):
-    """Generate professional medical prescription PDF with Streamlit parity"""
+def generate_prescription_pdf(product, lang='fr'):
+    """Generate professional medical prescription PDF with localization support"""
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=0.5*inch, bottomMargin=0.5*inch)
+    
+    # Try to find a font that supports Arabic on Windows
+    font_paths = [
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "C:\\Windows\\Fonts\\tahoma.ttf",
+        "C:\\Windows\\Fonts\\times.ttf",
+        "C:\\Windows\\Fonts\\calibri.ttf"
+    ]
+    font_name = "Helvetica"
+    font_name_bold = "Helvetica-Bold"
+    
+    selected_font_path = None
+    for path in font_paths:
+        if os.path.exists(path):
+            selected_font_path = path
+            break
+            
+    if lang == 'ar' and selected_font_path:
+        try:
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.ttfonts import TTFont
+            pdfmetrics.registerFont(TTFont('Arabic', selected_font_path))
+            font_name = 'Arabic'
+            font_name_bold = 'Arabic'
+            print(f"[PDF] Using Arabic-capable font: {selected_font_path}")
+        except Exception as e:
+            print(f"[PDF] Font registration failed: {e}")
+
+
+    # Simple localization dictionary
+    PDF_TRANSLATIONS = {
+        'fr': {
+            'title': 'ORDONNANCE MÉDICALE AVATAR',
+            'info': 'INFORMATIONS PRODUIT',
+            'product': 'Produit',
+            'brand': 'Marque',
+            'form': 'Forme',
+            'content': 'Contenance',
+            'price': 'Prix Public',
+            'indications': 'INDICATIONS',
+            'composition': 'COMPOSITION',
+            'posology': 'POSOLOGIE',
+            'advice': "CONSEILS D'UTILISATION",
+            'contra': 'CONTRE-INDICATIONS',
+            'footer': "Ce document est une recommandation clinique générée par l'IA AVATAR. Vérifiez toujours la notice officielle avant administration."
+        },
+        'en': {
+            'title': 'AVATAR MEDICAL PRESCRIPTION',
+            'info': 'PRODUCT INFORMATION',
+            'product': 'Product',
+            'brand': 'Brand',
+            'form': 'Form',
+            'content': 'Content',
+            'price': 'Public Price',
+            'indications': 'INDICATIONS',
+            'composition': 'COMPOSITION',
+            'posology': 'POSOLOGY',
+            'advice': 'USAGE ADVICE',
+            'contra': 'CONTRAINDICATIONS',
+            'footer': "This document is a clinical recommendation generated by AVATAR AI. Always check the official leaflet before administration."
+        },
+        'ar': {
+            'title': 'وصفة طبية أفاتار',
+            'info': 'معلومات المنتج',
+            'product': 'المنتج',
+            'brand': 'العلامة التجارية',
+            'form': 'الشكل',
+            'content': 'المحتوى',
+            'price': 'السعر العام',
+            'indications': 'دواعي الاستعمال',
+            'composition': 'التركيبة',
+            'posology': 'الجرعة',
+            'advice': 'نصائح الاستخدام',
+            'contra': 'موانع الاستعمال',
+            'footer': "هذا المستند عبارة عن توصية سريرية تم إنشاؤها بواسطة AVATAR AI. تحقق دائماً من النشرة الرسمية قبل الاستخدام."
+        }
+    }
+    
+    # Default to French if language not supported
+    t = PDF_TRANSLATIONS.get(lang, PDF_TRANSLATIONS['fr'])
     
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
@@ -2350,8 +2514,8 @@ def generate_prescription_pdf(product):
         fontSize=18,
         textColor=colors.HexColor('#1a5490'),
         spaceAfter=15,
-        alignment=TA_CENTER,
-        fontName='Helvetica-Bold'
+        alignment=TA_CENTER if lang != 'ar' else TA_RIGHT,
+        fontName=font_name_bold
     )
     
     section_style = ParagraphStyle(
@@ -2361,132 +2525,230 @@ def generate_prescription_pdf(product):
         textColor=colors.HexColor('#1a5490'),
         spaceAfter=10,
         spaceBefore=15,
-        fontName='Helvetica-Bold',
-        borderPadding=(2, 0, 2, 0),
-        borderColor=colors.HexColor('#1a5490'),
-        borderWidth=0
+        fontName=font_name_bold,
+        alignment=TA_LEFT if lang != 'ar' else TA_RIGHT
     )
     
     normal_style = ParagraphStyle(
         'CustomNormal',
         parent=styles['Normal'],
         fontSize=11,
-        alignment=TA_JUSTIFY,
+        alignment=TA_JUSTIFY if lang != 'ar' else TA_RIGHT,
         spaceAfter=8,
-        leading=14
+        leading=14,
+        fontName=font_name
     )
     
     elements = []
     
     # 1. HEADER
-    elements.append(Paragraph("⚕️ ORDONNANCE MÉDICALE AVATAR", title_style))
+    elements.append(Paragraph(_t_pdf(t['title'], lang), title_style))
     elements.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor('#1a5490'), spaceAfter=15))
     
     # 2. PRODUCT INFO
-    elements.append(Paragraph("📋 INFORMATIONS PRODUIT", section_style))
-    product_data = [
-        ["Produit", product.get('name', 'N/A')],
-        ["Marque", product.get('brand', 'VITAL')],
-        ["Forme", product.get('form', 'N/A')],
-        ["Contenance", product.get('contenance', 'N/A')],
-        ["Prix Public", product.get('price', 'N/A')]
+    elements.append(Paragraph(_t_pdf(t['info'], lang), section_style))
+    
+    raw_product_data = [
+        [t['product'], product.get('name', 'N/A')],
+        [t['brand'], product.get('brand', 'VITAL')],
+        [t['form'], product.get('form', 'N/A')],
+        [t['content'], product.get('contenance', 'N/A')],
+        [t['price'], product.get('price', 'N/A')]
     ]
     
-    t = Table(product_data, colWidths=[1.5*inch, 4.5*inch])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#f0f4f8')),
+    # Reshape all table data
+    product_data = []
+    for row in raw_product_data:
+        product_data.append([_t_pdf(row[0], lang), _t_pdf(row[1], lang)])
+    
+    # RTL handling for table if needed
+    col_widths = [1.5*inch, 4.5*inch]
+    if lang == 'ar':
+        # Swap columns for RTL feel in table
+        product_data = [[row[1], row[0]] for row in product_data]
+        col_widths = [4.5*inch, 1.5*inch]
+
+    table = Table(product_data, colWidths=col_widths)
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#f0f4f8')) if lang != 'ar' else ('BACKGROUND', (1, 0), (1, -1), colors.HexColor('#f0f4f8')),
         ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
-        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-        ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+        ('ALIGN', (0, 0), (-1, -1), 'LEFT' if lang != 'ar' else 'RIGHT'),
+        ('FONTNAME', (0, 0), (-1, -1), font_name),
+        ('FONTNAME', (0, 0), (0, -1), font_name_bold) if lang != 'ar' else ('FONTNAME', (1, 0), (1, -1), font_name_bold),
         ('FONTSIZE', (0, 0), (-1, -1), 11),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
         ('TOPPADDING', (0, 0), (-1, -1), 10),
         ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
     ]))
-    elements.append(t)
+    elements.append(table)
     
     # 3. CLINICAL DATA
-    elements.append(Paragraph("🩺 INDICATIONS", section_style))
-    elements.append(Paragraph(", ".join(product.get('indications', ['Voir notice'])), normal_style))
+    elements.append(Paragraph(_t_pdf(t['indications'], lang), section_style))
+    inds = product.get('indications', [])
+    inds_text = ", ".join(inds) if isinstance(inds, list) else str(inds)
+    elements.append(Paragraph(_t_pdf(inds_text or "N/A", lang), normal_style))
     
-    elements.append(Paragraph("🧪 COMPOSITION", section_style))
-    elements.append(Paragraph(", ".join(product.get('compositions', ['Non spécifiée'])), normal_style))
+    elements.append(Paragraph(_t_pdf(t['composition'], lang), section_style))
+    comps = product.get('compositions', [])
+    comps_text = ", ".join(comps) if isinstance(comps, list) else str(comps)
+    elements.append(Paragraph(_t_pdf(comps_text or "N/A", lang), normal_style))
     
-    elements.append(Paragraph("💊 POSOLOGIE", section_style))
-    posology = product.get('posology', ['Selon avis médical'])
+    elements.append(Paragraph(_t_pdf(t['posology'], lang), section_style))
+    posology = product.get('posology', [])
     if isinstance(posology, list):
         for p in posology:
-            elements.append(Paragraph(f"• {p}", normal_style))
+            elements.append(Paragraph(f"- {_t_pdf(p, lang)}", normal_style))
     else:
-        elements.append(Paragraph(posology, normal_style))
+        elements.append(Paragraph(_t_pdf(str(posology), lang), normal_style))
         
-    elements.append(Paragraph("📌 CONSEILS D'UTILISATION", section_style))
-    elements.append(Paragraph(product.get('advice', 'Administrer selon la notice'), normal_style))
+    elements.append(Paragraph(_t_pdf(t['advice'], lang), section_style))
+    elements.append(Paragraph(_t_pdf(str(product.get('advice', 'N/A')), lang), normal_style))
     
-    elements.append(Paragraph("⚠️ CONTRE-INDICATIONS", section_style))
-    contra = product.get('contraindications', ['Aucune connue'])
-    contra_text = ", ".join(contra) if isinstance(contra, list) else contra
-    elements.append(Paragraph(f"<font color='red'><b>{contra_text}</b></font>", normal_style))
+    elements.append(Paragraph(_t_pdf(t['contra'], lang), section_style))
+    contra = product.get('contraindications', [])
+    contra_text = ", ".join(contra) if isinstance(contra, list) else str(contra)
+    elements.append(Paragraph(f"<font color='red'><b>{_t_pdf(contra_text or 'None known', lang)}</b></font>", normal_style))
+
+
+
     
     # 4. NOTES & FOOTER
     elements.append(Spacer(1, 0.4*inch))
     elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.grey))
     elements.append(Paragraph(
-        "<font size=9 color='grey'>Ce document est une recommandation clinique générée par l'IA AVATAR. "
-        "Vérifiez toujours la notice officielle avant administration.</font>",
-        ParagraphStyle('Footer', parent=styles['Normal'], alignment=TA_CENTER, spaceBefore=10)
+        f"<font size=9 color='grey'>{t['footer']}</font>",
+        ParagraphStyle('Footer', parent=styles['Normal'], alignment=TA_CENTER, spaceBefore=10, fontName=font_name)
     ))
     
     doc.build(elements)
     buffer.seek(0)
     return buffer
 
-def generate_results_pdf(results):
-    """Generate PDF with all search results"""
+
+
+def generate_results_pdf(results, lang='fr'):
+    """Generate PDF with all search results with localization support"""
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=0.5*inch, bottomMargin=0.5*inch)
     
+    # Try to find a font that supports Arabic on Windows
+    font_paths = [
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "C:\\Windows\\Fonts\\tahoma.ttf",
+        "C:\\Windows\\Fonts\\times.ttf",
+        "C:\\Windows\\Fonts\\calibri.ttf"
+    ]
+    font_name = "Helvetica"
+    font_name_bold = "Helvetica-Bold"
+    
+    selected_font_path = None
+    for path in font_paths:
+        if os.path.exists(path):
+            selected_font_path = path
+            break
+            
+    if lang == 'ar' and selected_font_path:
+        try:
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.ttfonts import TTFont
+            pdfmetrics.registerFont(TTFont('Arabic', selected_font_path))
+            font_name = 'Arabic'
+            font_name_bold = 'Arabic'
+            print(f"[PDF] Using Arabic-capable font: {selected_font_path}")
+        except Exception as e:
+            print(f"[PDF] Font registration failed: {e}")
+
+    # Localization for results list
+    TRANSLATIONS = {
+        'fr': {
+            'title': 'RÉSULTATS DE RECHERCHE AVATAR',
+            'generated': 'Généré le',
+            'score': 'Score',
+            'price': 'Prix',
+            'form': 'Forme',
+            'indications': 'Indications',
+            'components': 'Composants'
+        },
+        'en': {
+            'title': 'AVATAR SEARCH RESULTS',
+            'generated': 'Generated on',
+            'score': 'Score',
+            'price': 'Price',
+            'form': 'Form',
+            'indications': 'Indications',
+            'components': 'Components'
+        },
+        'ar': {
+            'title': 'نتائج بحث أفاتار',
+            'generated': 'تم الإنشاء في',
+            'score': 'النتيجة',
+            'price': 'السعر',
+            'form': 'الشكل',
+            'indications': 'دواعي الاستعمال',
+            'components': 'المكونات'
+        }
+    }
+    
+    t = TRANSLATIONS.get(lang, TRANSLATIONS['fr'])
+    
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
-        'CustomTitle',
-        parent=styles['Heading1'],
-        fontSize=16,
-        textColor=colors.HexColor('#1a5490'),
-        spaceAfter=12,
-        alignment=TA_CENTER,
-        fontName='Helvetica-Bold'
+        'CustomTitle', parent=styles['Heading1'], fontSize=16, textColor=colors.HexColor('#1a5490'),
+        spaceAfter=12, alignment=TA_CENTER if lang != 'ar' else TA_RIGHT, fontName=font_name_bold
     )
     
+    normal_style = ParagraphStyle(
+        'Normal', parent=styles['Normal'], fontSize=10, 
+        alignment=TA_LEFT if lang != 'ar' else TA_RIGHT, fontName=font_name
+    )
+
     elements = []
-    elements.append(Paragraph("📋 RÉSULTATS DE RECHERCHE AVATAR", title_style))
-    elements.append(Paragraph(f"Généré le {datetime.now().strftime('%d/%m/%Y à %H:%M')}", 
-                             ParagraphStyle('Subtitle', parent=styles['Normal'], fontSize=10, textColor=colors.grey, alignment=TA_CENTER)))
+    elements.append(Paragraph(_t_pdf(t['title'], lang), title_style))
+    elements.append(Paragraph(_t_pdf(f"{t['generated']} {datetime.now().strftime('%d/%m/%Y')}", lang), 
+                             ParagraphStyle('Subtitle', parent=styles['Normal'], fontSize=9, textColor=colors.grey, 
+                             alignment=TA_CENTER if lang != 'ar' else TA_RIGHT, fontName=font_name)))
     elements.append(Spacer(1, 0.2*inch))
     
     for i, product in enumerate(results, 1):
         # Product header
-        elements.append(Paragraph(f"<b>{i}. {product.get('name', 'Produit inconnu')}</b> — Score: {product.get('score', 0)}%", 
-                                 ParagraphStyle('ProductHeader', parent=styles['Heading2'], fontSize=11, textColor=colors.HexColor('#1a5490'))))
+        prod_data = product.get('product', product)
+        name = product.get('name', prod_data.get('name', 'N/A'))
+        score = product.get('score', 0)
+        if score < 1: score = score * 100 # Handle decimal scores
         
-        # Product details
-        details_text = f"<b>Prix:</b> {product.get('price', 'N/A')} | <b>Forme:</b> {product.get('form', 'N/A')}"
-        elements.append(Paragraph(details_text, styles['Normal']))
+        header_text = _t_pdf(f"<b>{i}. {name}</b> — {t['score']}: {score:.1f}%", lang)
+        elements.append(Paragraph(header_text, 
+                                 ParagraphStyle('ProductHeader', parent=styles['Heading2'], fontSize=11, 
+                                 textColor=colors.HexColor('#1a5490'), fontName=font_name_bold,
+                                 alignment=TA_LEFT if lang != 'ar' else TA_RIGHT)))
         
-        # Indications
-        indications = product.get('indications', [])
-        if indications:
-            elements.append(Paragraph(f"<b>Indications:</b> {', '.join(indications[:2])}", styles['Normal']))
+        # Details
+        price = prod_data.get('price', 'N/A')
+        form = prod_data.get('form', 'N/A')
+        details_txt = _t_pdf(f"<b>{t['price']}:</b> {price} | <b>{t['form']}:</b> {form}", lang)
+        elements.append(Paragraph(details_txt, normal_style))
         
-        # Composants
-        compositions = product.get('compositions', [])
-        if compositions:
-            elements.append(Paragraph(f"<b>Composants:</b> {', '.join(compositions[:2])}", styles['Normal']))
+        # Indications & Components
+        inds = prod_data.get('indications', [])
+        if inds:
+            inds_txt = ', '.join(inds[:2]) if isinstance(inds, list) else inds
+            elements.append(Paragraph(_t_pdf(f"<b>{t['indications']}:</b> {inds_txt}", lang), normal_style))
         
-        elements.append(Spacer(1, 0.1*inch))
-        if i < len(results):
-            elements.append(Spacer(1, 0.1*inch))
+        comps = prod_data.get('compositions', []) or prod_data.get('benefits', [])
+        if comps:
+            comps_txt = ', '.join(comps[:2]) if isinstance(comps, list) else comps
+            elements.append(Paragraph(_t_pdf(f"<b>{t['components']}:</b> {comps_txt}", lang), normal_style))
+
+
+
+
+
+        
+        elements.append(Spacer(1, 0.15*inch))
+
     
     doc.build(elements)
     buffer.seek(0)
     return buffer
+

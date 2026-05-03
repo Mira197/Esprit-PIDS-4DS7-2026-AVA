@@ -132,15 +132,61 @@ export function TopNav() {
         e.stopPropagation();
         clearTimeout(timeoutId);
         
-        timeoutId = setTimeout(() => {
+        timeoutId = setTimeout(async () => {
           window.speechSynthesis.cancel();
           lastSpokenTarget = readableTarget;
-          
-          // Global reference prevents Chrome garbage collection bug
+
+          const voices = window.speechSynthesis.getVoices();
+          const hasArabic = /[\u0600-\u06FF]/.test(textToRead);
+          const isArabicMode = language === 'AR' || hasArabic;
+          const arabicVoice = isArabicMode
+            ? voices.find(v => v.lang.toLowerCase().startsWith('ar') || v.name.toLowerCase().includes('arabic'))
+            : null;
+
+          // If Arabic mode but browser has no Arabic voice → use backend Edge TTS
+          if (isArabicMode && !arabicVoice) {
+            try {
+              const res = await fetch('http://localhost:8000/api/tts', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: textToRead, lang: 'ar' })
+              });
+              if (res.ok) {
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const audio = new Audio(url);
+                (window as any)._hoverAudio = audio;
+                audio.play();
+              }
+            } catch (err) {
+              console.warn('[HoverReader] Backend TTS failed:', err);
+            }
+            return;
+          }
+
+          // Browser TTS path (EN/FR or AR with a local voice)
           (window as any).currentUtterance = new SpeechSynthesisUtterance(textToRead);
-          (window as any).currentUtterance.lang = language === 'FR' ? 'fr-FR' : language === 'AR' ? 'ar-SA' : 'en-US';
-          (window as any).currentUtterance.rate = 1.0; 
-          window.speechSynthesis.speak((window as any).currentUtterance);
+          
+          const speak = () => {
+            const v2 = window.speechSynthesis.getVoices();
+            if (isArabicMode && arabicVoice) {
+              (window as any).currentUtterance.voice = arabicVoice;
+              (window as any).currentUtterance.lang = arabicVoice.lang;
+            } else if (language === 'FR') {
+              (window as any).currentUtterance.lang = 'fr-FR';
+              const frVoice = v2.find(v => v.lang.startsWith('fr'));
+              if (frVoice) (window as any).currentUtterance.voice = frVoice;
+            } else {
+              (window as any).currentUtterance.lang = 'en-US';
+            }
+            window.speechSynthesis.speak((window as any).currentUtterance);
+          };
+
+          if (window.speechSynthesis.getVoices().length === 0) {
+            window.speechSynthesis.onvoiceschanged = () => { speak(); window.speechSynthesis.onvoiceschanged = null; };
+          } else {
+            speak();
+          }
         }, 300);
       }
     };

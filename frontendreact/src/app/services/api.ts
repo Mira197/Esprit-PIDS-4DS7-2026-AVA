@@ -52,29 +52,27 @@ export const apiService = {
     return response.json();
   },
 
-  exportPdf: async (results: any[]) => {
+  exportPdf: async (results: any[], lang: string = 'fr') => {
     const response = await fetch(`${API_BASE_URL}/export/pdf`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ results }),
+      body: JSON.stringify({ results, lang }),
     });
+
 
     if (!response.ok) throw new Error('Export failed');
     return response.blob();
   },
 
-  exportPrescription: async (product: any) => {
-    const response = await fetch(`${API_BASE_URL}/export/prescription`, {
+  exportPrescription: async (product: any, lang: string = 'fr') => {
+    const response = await fetch(`${API_BASE_URL}/export-prescription`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ product }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ product, lang })
     });
-
-    if (!response.ok) throw new Error('Prescription export failed');
+    if (!response.ok) throw new Error('Failed to export prescription');
     return response.blob();
   },
 

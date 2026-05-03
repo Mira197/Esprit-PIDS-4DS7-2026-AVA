@@ -44,7 +44,6 @@ def get_daily_reco():
 class SearchRequest(BaseModel):
     query: str
     role: str = "Pharmacist"
-    specialty: str = "All"
     budget: float = 500.0
     form: str = "All"
     target: str = "All"
@@ -86,7 +85,6 @@ def search_products(request: SearchRequest):
         results = engine.recommend(
             query=request.query,
             role=request.role,
-            specialty=request.specialty,
             filters={
                 "budget_max": request.budget,
                 "form": request.form,
@@ -336,7 +334,6 @@ def process_voice(
         results = engine.recommend(
             query=search_query,
             role=detected_role.lower(),
-            specialty=ui_filters.get('specialty') if ui_filters.get('specialty') != "All" else None,
             filters=voice_synced_filters,
             urgent_mode=(current_mode == "urgent" or current_mode == "flash")
         )
@@ -460,28 +457,54 @@ def export_json(request: Dict[str, Any]):
 @app.post("/api/export/pdf")
 def export_pdf(request: Dict[str, Any]):
     results = request.get("results", [])
+    lang = request.get("lang", "fr")
     if not results: raise HTTPException(status_code=400, detail="No results provided")
     try:
-        pdf_buffer = generate_results_pdf(results)
+        pdf_buffer = generate_results_pdf(results, lang=lang)
         return Response(
             content=pdf_buffer.getvalue(),
             media_type="application/pdf",
-            headers={"Content-Disposition": "attachment; filename=avatar_results.pdf"}
+            headers={"Content-Disposition": f"attachment; filename=avatar_results_{lang}.pdf"}
         )
+
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/export/prescription")
-def export_prescription(request: Dict[str, Any]):
-    product = request.get("product")
-    if not product: raise HTTPException(status_code=400, detail="No product provided")
+@app.post("/api/export-prescription")
+def export_prescription(request: Dict):
     try:
-        pdf_buffer = generate_prescription_pdf(product)
-        return Response(
-            content=pdf_buffer.getvalue(),
+        product = request.get('product')
+        lang = request.get('lang', 'fr')
+        if not product:
+            raise HTTPException(status_code=400, detail="Product data missing")
+            
+        pdf_buffer = generate_prescription_pdf(product, lang=lang)
+        from fastapi.responses import StreamingResponse
+        return StreamingResponse(
+            pdf_buffer,
             media_type="application/pdf",
-            headers={"Content-Disposition": "attachment; filename=ordonnance_medicale.pdf"}
+            headers={"Content-Disposition": f"attachment; filename=ordonnance_{lang}.pdf"}
         )
+
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/tts")
+def tts_endpoint(request: Dict[str, Any]):
+    """Text-to-Speech endpoint — used by frontend hover reader for Arabic (Edge TTS)."""
+    text = request.get("text", "")
+    lang = request.get("lang", "fr")
+    if not text:
+        raise HTTPException(status_code=400, detail="No text provided")
+    try:
+        audio_bytes = ava.text_to_speech(text, lang)
+        if not audio_bytes:
+            raise HTTPException(status_code=500, detail="TTS generation failed")
+        return Response(
+            content=audio_bytes,
+            media_type="audio/mpeg",
+            headers={"Cache-Control": "no-cache"}
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
     import uvicorn

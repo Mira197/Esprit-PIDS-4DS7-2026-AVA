@@ -168,7 +168,6 @@ export function LiveSimulation() {
     form: 'All',
     target: 'All',
     rating: 'All',
-    specialty: 'All',
     language: language.toLowerCase()
   });
 
@@ -318,7 +317,8 @@ export function LiveSimulation() {
   const handleDownloadPrescription = async (product: any) => {
     if (!product) return;
     try {
-      const blob = await apiService.exportPrescription(product);
+      const blob = await apiService.exportPrescription(product, language.toLowerCase());
+
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -554,8 +554,8 @@ export function LiveSimulation() {
                 <button
                   onClick={toggleRecording}
                   className={`absolute right-2 top-1/2 -translate-y-1/2 p-3 rounded-xl transition-all ${isRecording
-                      ? 'bg-red-500 text-white shadow-lg animate-pulse'
-                      : 'bg-white text-slate-400 border border-slate-200 hover:text-[#20AA99]'
+                    ? 'bg-red-500 text-white shadow-lg animate-pulse'
+                    : 'bg-white text-slate-400 border border-slate-200 hover:text-[#20AA99]'
                     }`}
                 >
                   {isRecording ? <MicOff size={20} /> : <Mic size={20} />}
@@ -687,18 +687,17 @@ export function LiveSimulation() {
                       )}
                     </div>
 
-                    {/* Doctor-only: Download Prescription */}
-                    {role?.toLowerCase() === 'doctor' && (
-                      <div className="pt-3 mt-3 border-t border-slate-50">
-                        <button
-                          onClick={() => handleDownloadPrescription(product)}
-                          className="w-full px-3 py-2.5 bg-[#2F748E]/5 hover:bg-[#2F748E]/10 border border-[#2F748E]/20 text-[#2F748E] text-[10px] font-black rounded-xl uppercase tracking-widest transition-all flex items-center justify-center gap-2"
-                        >
-                          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
-                          {t('sim.download_prescription')}
-                        </button>
-                      </div>
-                    )}
+                    {/* Download Prescription */}
+                    <div className="pt-3 mt-3 border-t border-slate-50">
+                      <button
+                        onClick={() => handleDownloadPrescription(product)}
+                        className="w-full px-3 py-2.5 bg-[#2F748E]/5 hover:bg-[#2F748E]/10 border border-[#2F748E]/20 text-[#2F748E] text-[10px] font-black rounded-xl uppercase tracking-widest transition-all flex items-center justify-center gap-2"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                        {t('sim.download_prescription')}
+                      </button>
+                    </div>
+
                   </motion.div>
                 ))}
               </div>
