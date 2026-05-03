@@ -6,7 +6,9 @@ Cache local JSON pour éviter les appels répétés.
 
 Fonctions publiques :
     generate_flashcards(category, product, level, n, api_key, retriever_fn) -> list[dict]
+    generate_flashcards_simple(topic, api_key) -> list[dict]  # Version simplifiée pour l'API
     generate_quiz(quiz_type, topic, product, n, api_key, retriever_fn) -> list[dict]
+    generate_quiz_simple(quiz_type, n, api_key) -> list[dict]  # Version simplifiée pour l'API
 """
 
 import json
@@ -16,8 +18,16 @@ from pathlib import Path
 from groq import Groq
 
 # ── Cache ─────────────────────────────────────────────────────────────────────
-CACHE_DIR = Path(__file__).resolve().parents[3] / "cache" / "ai_generator"
+# NOTE: This project lives under D:\AVA\... (repo/workspace root).
+# Using parents[3] from ai_backend/training would resolve to the drive root (D:\),
+# which stores cache in D:\cache\ai_generator. We want it inside the repo:
+# D:\AVA\cache\ai_generator.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+CACHE_DIR = _REPO_ROOT / "cache" / "ai_generator"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Backward-compat: older versions wrote cache to the drive root.
+_OLD_CACHE_DIR = Path(__file__).resolve().parents[3] / "cache" / "ai_generator"
 CACHE_TTL_SECONDS = 24 * 3600  # 24 h
 
 GROQ_MODEL = "llama-3.3-70b-versatile"
@@ -28,26 +38,28 @@ def _cache_key(params: dict) -> str:
     return hashlib.md5(raw.encode()).hexdigest()
 
 
-def _cache_path(key: str) -> Path:
-    return CACHE_DIR / f"{key}.json"
+def _cache_path(key: str, base_dir: Path = CACHE_DIR) -> Path:
+    return base_dir / f"{key}.json"
 
 
 def _cache_read(key: str):
-    p = _cache_path(key)
-    if not p.exists():
-        return None
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        if time.time() - data.get("ts", 0) < CACHE_TTL_SECONDS:
-            return data.get("payload")
-    except Exception:
-        pass
+    # Prefer new cache location
+    for base in (CACHE_DIR, _OLD_CACHE_DIR):
+        p = _cache_path(key, base)
+        if not p.exists():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if time.time() - data.get("ts", 0) < CACHE_TTL_SECONDS:
+                return data.get("payload")
+        except Exception:
+            continue
     return None
 
 
 def _cache_write(key: str, payload) -> None:
     try:
-        _cache_path(key).write_text(
+        _cache_path(key, CACHE_DIR).write_text(
             json.dumps({"ts": time.time(), "payload": payload}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
@@ -123,6 +135,7 @@ def generate_flashcards(
     n: int,
     api_key: str,
     retriever_fn,
+    cache_mode: str = "use",
 ) -> list[dict]:
     """
     Génère n flashcards dynamiques via RAG + Groq.
@@ -139,9 +152,12 @@ def generate_flashcards(
     """
     params = {"type": "flashcard", "category": category, "product": product, "level": level, "n": n}
     key = _cache_key(params)
-    cached = _cache_read(key)
-    if cached:
-        return cached
+    if cache_mode != "refresh":
+        cached = _cache_read(key)
+        if cached:
+            return cached
+        if cache_mode == "only":
+            raise ValueError("Aucune flashcard en cache pour ces paramètres")
 
     # Construire la requête RAG selon la catégorie
     hint = _FLASHCARD_CATEGORY_HINTS.get(category, _FLASHCARD_CATEGORY_HINTS["all"])
@@ -190,6 +206,84 @@ Retourne UNIQUEMENT le tableau JSON."""
                  "back": f"Erreur : {e}", "level": level}]
 
 
+def generate_flashcards_simple(
+    topic: str,
+    api_key: str,
+) -> list[dict]:
+    """
+    Version simplifiée pour l'API.
+    
+    Args:
+        topic: "produits"|"objections"|"etapes"|"methodes"|"all"|"mixte"
+        api_key: clé Groq
+    
+    Returns:
+        Liste de flashcards générées par IA
+    """
+    from ai_backend.rag.query.query_bo1_medical import retrieve
+    
+    def retriever_fn(query, collections, n_results):
+        return retrieve(query, collections, n_results)
+    
+    # Normaliser le topic
+    if topic in ["mixte", "all", "toutes"]:
+        category = "all"
+    elif topic == "produit":
+        category = "produits"
+    elif topic == "objection":
+        category = "objections"
+    elif topic == "methode":
+        category = "methodes"
+    elif topic == "etape":
+        category = "etapes"
+    else:
+        category = topic
+    
+    return generate_flashcards(
+        category=category,
+        product="",
+        level="Junior",
+        n=8,
+        api_key=api_key,
+        retriever_fn=retriever_fn
+    )
+
+
+def generate_quiz_simple(
+    quiz_type: str,
+    n: int,
+    api_key: str,
+) -> list[dict]:
+    """
+    Version simplifiée pour l'API.
+    
+    Args:
+        quiz_type: "produit"|"situationnel"|"mixte"
+        n: nombre de questions
+        api_key: clé Groq
+    
+    Returns:
+        Liste de questions QCM générées par IA
+    """
+    from ai_backend.rag.query.query_bo1_medical import retrieve
+    
+    def retriever_fn(query, collections, n_results):
+        return retrieve(query, collections, n_results)
+    
+    # Déterminer le topic et le produit par défaut
+    topic = "Tous"
+    product = "Fersang"
+    
+    return generate_quiz(
+        quiz_type=quiz_type,
+        topic=topic,
+        product=product,
+        n=n,
+        api_key=api_key,
+        retriever_fn=retriever_fn
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # QUIZ DYNAMIQUES
 # ══════════════════════════════════════════════════════════════════════════════
@@ -228,6 +322,7 @@ def generate_quiz(
     n: int,
     api_key: str,
     retriever_fn,
+    cache_mode: str = "use",
 ) -> list[dict]:
     """
     Génère n questions de quiz dynamiques via RAG + Groq.
@@ -244,9 +339,12 @@ def generate_quiz(
     """
     params = {"type": "quiz", "quiz_type": quiz_type, "topic": topic, "product": product, "n": n}
     key = _cache_key(params)
-    cached = _cache_read(key)
-    if cached:
-        return cached
+    if cache_mode != "refresh":
+        cached = _cache_read(key)
+        if cached:
+            return cached
+        if cache_mode == "only":
+            raise ValueError("Aucun quiz en cache pour ces paramètres")
 
     hint = _QUIZ_TYPE_HINTS.get(quiz_type, _QUIZ_TYPE_HINTS["mixte"])
 

@@ -23,6 +23,8 @@ node_modules/
 # =========================
 
 venv/
+.venv/
+
 **pycache**/
 *.pyc
 *.pyo
@@ -112,3 +114,16 @@ build/
 
 frontendreact/node_modules/
 frontendreact/build/
+
+# Cache
+cache/
+cache_ai_generator/
+ai_backend/cache/
+*.cache
+
+# Progression / logs
+progression_store.json
+*.log
+logs/
+
+.env.local

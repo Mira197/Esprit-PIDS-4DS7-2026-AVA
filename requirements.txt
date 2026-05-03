@@ -12,6 +12,11 @@ torchvision
 edge-tts>=6.1.0
 elevenlabs
 
+# API layer (FastAPI) for React integration
+fastapi>=0.110.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+
 librosa
 numpy
 webrtcvad-wheels

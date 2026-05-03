@@ -245,24 +245,50 @@ CATEGORY_GENERATORS = {
 }
 
 
-def get_flashcards(category: str = "all", shuffle: bool = True) -> list[dict]:
+def get_flashcards(category: str = "all", topic: str = None, shuffle: bool = True) -> list[dict]:
     """
     Retourne les flashcards d'une catégorie.
     
     Args:
         category: "produits", "objections", "etapes", "methodes", ou "all"
+        topic: filtre optionnel (compatibilité avec l'API)
         shuffle: mélanger l'ordre
     
     Returns:
         Liste de dicts {category, front, back, tag}
     """
-    if category == "all":
+    # Si topic est fourni, l'utiliser comme catégorie prioritaire
+    effective_category = category
+    
+    if topic is not None:
+        # Normaliser le topic
+        topic_map = {
+            "produit": "produits",
+            "produits": "produits",
+            "objections": "objections",
+            "objection": "objections",
+            "methode": "methodes",
+            "methodes": "methodes",
+            "etapes": "etapes",
+            "etape": "etapes",
+            "all": "all",
+            "mixte": "all",
+        }
+        effective_category = topic_map.get(topic.lower(), category)
+    
+    # Générer les cartes selon la catégorie
+    if effective_category == "all":
         cards = []
         for gen in CATEGORY_GENERATORS.values():
             cards.extend(gen())
     else:
-        gen = CATEGORY_GENERATORS.get(category)
+        gen = CATEGORY_GENERATORS.get(effective_category)
         cards = gen() if gen else []
+        
+        # Si pas de cartes trouvées, prendre toutes les catégories
+        if not cards:
+            for gen in CATEGORY_GENERATORS.values():
+                cards.extend(gen())
 
     if shuffle and cards:
         random.shuffle(cards)
