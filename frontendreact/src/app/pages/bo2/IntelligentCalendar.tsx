@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import axios from 'axios';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
@@ -44,10 +44,72 @@ interface Insights {
   data_source: string;
 }
 
-// ─── API ────────────────────────────────────────────────────────────────────
+// ─── CONFIGURATION & ENVIRONMENT ────────────────────────────────────────────
 
-const API_BASE = 'http://localhost:5000/api/bo2-simulation';
-const MONGO_API = 'http://localhost:5000/api/bo2-visits/all';
+// ✅ Environment-based API URLs
+const API_BASE = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/bo2-simulation`;
+const MONGO_API = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/bo2-visits/all`;
+
+// ✅ Centralized configuration
+const CONFIG = {
+  WORKING_HOURS: {
+    start: '08:00',
+    end: '18:00',
+    days: [1, 2, 3, 4, 5], // Monday-Friday (0=Sunday, 6=Saturday)
+  },
+  COLORS: {
+    followUp: '#20AA99',
+    visit: '#2F748E',
+    highPriority: '#ef4444',
+    objection: '#f59e0b',
+    accent: '#20AA99',
+    accentDark: '#2F748E',
+    border: 'rgba(32,170,153,0.12)',
+  },
+  LABELS: {
+    followUp: 'Follow-up',
+    visitScheduled: 'Visite planifiée',
+    highPriority: 'Priorité haute',
+    allEvents: 'Tous les événements',
+    onlyAiEvents: 'Show only AI events',
+    onlyRealVisits: 'Show only real visits',
+    config: '⚙️ Configuration',
+    autoRefresh: 'Auto-refresh actif',
+    autoRefreshLoading: '⏳ Auto-refresh...',
+    doctorName: 'Nom du médecin',
+    specialty: 'Spécialité',
+    commercialStyle: 'Style commercial',
+    timePressure: 'Pression temps',
+    configHint: 'Le planning se met à jour automatiquement quand la configuration change.',
+    aiAdvice: '💡 Conseils IA',
+    nextVisitRecommended: 'Prochaine visite recommandée',
+    actualVisits: 'Visites Réelles',
+    visitRecorded: 'visite(s) enregistrée(s)',
+    noVisits: '📭 Aucune visite enregistrée — complétez une simulation pour en créer.',
+    daysBetweenVisits: 'Jours entre visites',
+    optimalFrequency: 'fréquence optimale',
+    aiConfidence: 'Confiance IA',
+    precisionLevel: 'niveau de précision',
+    bestTimeSlot: 'Meilleur créneau',
+    calendarTitle: 'Calendrier Intelligent',
+    calendarSubtitle: 'AVA · Planning de Visites Médicales',
+    exportIcs: '⬇️ Exporter en .ics (Google Calendar)',
+    exportJson: '📋 Exporter JSON',
+    calendarTabLabel: '📅 Calendrier Visuel',
+    tableTabLabel: '📋 Vue Tableau',
+    historyTabLabel: '🏥 Visites Réelles',
+    noScheduleData: 'Aucune donnée — rechargez le planning',
+    refresh: '🔄 Actualiser',
+    loadingMessage: '⏳ Chargement du planning intelligent…',
+    footer: '🧠 Calendrier Intelligent BO2 · AVA Medical Delegate · © ALIA',
+    friendlyStyle: 'Amical',
+    formalStyle: 'Formel',
+    directStyle: 'Direct',
+    lowTimePressure: 'Faible',
+    mediumTimePressure: 'Moyenne',
+    highTimePressure: 'Élevée',
+  },
+};
 
 type VisitResult = {
   interest_level?: 'high' | 'medium' | 'low';
@@ -66,6 +128,8 @@ type FollowUpDecision = {
   reason: string;
   reasonKey: 'refusal' | 'engagement' | 'objection' | 'interest' | 'default';
 };
+
+type EventFilterMode = 'all' | 'ai' | 'mongo';
 
 const parseVisitResult = (visit: Visit): VisitResult | null => {
   if (!visit.notes) return null;
@@ -163,7 +227,17 @@ const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
     for (const v of visits) {
       // ✅ Sanitize initial visit date (skip weekends)
       const sanitizedDate = sanitizeVisitDate(v.date).toISOString();
-      events.push({ title: `Visite — ${v.doctorName}`, start: sanitizedDate, color: '#2F748E' });
+      events.push({
+        title: `🏥 Visite réelle — ${v.doctorName}`,
+        start: sanitizedDate,
+        color: CONFIG.COLORS.visit,
+        extendedProps: {
+          source: 'mongo',
+          specialty: (v as Visit & { specialty?: string }).specialty ?? null,
+          style: (v as Visit & { style?: string }).style ?? null,
+          timePressure: (v as Visit & { timePressure?: string }).timePressure ?? null,
+        },
+      });
       const visitResult = parseVisitResult(v);
       const decision = computeNextVisitDays(visitResult);
       const scoreVisite = visitResult?.score_visite ?? visitResult?.score ?? null;
@@ -177,9 +251,9 @@ const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
         // ✅ Use business days helper (skips weekends)
         const followUpDate = addBusinessDays(visitDate, decision.days);
         events.push({
-          title: `${decision.reason} — ${v.doctorName}`,
+          title: `🤖 Follow-up — ${v.doctorName}`,
           start: followUpDate.toISOString(),
-          color: decision.reasonKey === 'engagement' ? '#20AA99' : decision.reasonKey === 'objection' ? '#f59e0b' : '#2F748E',
+          color: decision.reasonKey === 'engagement' ? CONFIG.COLORS.followUp : decision.reasonKey === 'objection' ? CONFIG.COLORS.objection : CONFIG.COLORS.visit,
           extendedProps: {
             followUpDays: decision.days,
             decisionReason: decision.reason,
@@ -189,6 +263,10 @@ const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
             objection: objectionText,
             engagement_obtained: Boolean(visitResult?.engagement_obtained),
             refusal: Boolean(visitResult?.refusal),
+            specialty: (v as Visit & { specialty?: string }).specialty ?? null,
+            style: (v as Visit & { style?: string }).style ?? null,
+            timePressure: (v as Visit & { timePressure?: string }).timePressure ?? null,
+            source: 'ai',
           },
         });
       }
@@ -242,6 +320,29 @@ const fetchICSFile = async (doctorName: string, schedule: Visit[]): Promise<stri
   return res.data.ics_content;
 };
 
+const getWorkingHoursForDoctor = (doctor: DoctorProfile) => {
+  if (doctor.timePressure === 'high') {
+    return { start: '09:00', end: '17:00', days: CONFIG.WORKING_HOURS.days };
+  }
+
+  if (doctor.timePressure === 'low') {
+    return { start: '08:00', end: '19:00', days: CONFIG.WORKING_HOURS.days };
+  }
+
+  return CONFIG.WORKING_HOURS;
+};
+
+const filterEventsByDoctor = (events: CalendarEvent[], mode: EventFilterMode) => {
+  if (mode === 'all') {
+    return events;
+  }
+
+  return events.filter((event) => {
+    const props = (event.extendedProps || {}) as Record<string, unknown>;
+    return (props.source as string | undefined) === mode;
+  });
+};
+
 // ─── COMPOSANT ──────────────────────────────────────────────────────────────
 
 const IntelligentCalendar: React.FC = () => {
@@ -258,6 +359,9 @@ const IntelligentCalendar: React.FC = () => {
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'calendar' | 'table' | 'history'>('calendar');
+  const [eventFilterMode, setEventFilterMode] = useState<EventFilterMode>('all');
+  const workingHours = getWorkingHoursForDoctor(doctor);
+  const displayedEvents = filterEventsByDoctor(calendarEvents, eventFilterMode);
 
   const loadAllData = useCallback(async () => {
     setLoading(true);
@@ -269,19 +373,25 @@ const IntelligentCalendar: React.FC = () => {
       ]);
       setInsights(insightsData);
       setSchedule(scheduleData);
+      const workingHours = getWorkingHoursForDoctor(doctor);
       const scheduleEvents = scheduleData.map((v) => ({
-        title: `Visite — ${doctor.name}`,
+        title: `🤖 Follow-up — ${doctor.name}`,
         start: combineDateAndTime(v.date, v.time) || v.date,
-        color: v.priority === 'HIGH' ? '#ef4444' : '#2F748E',
+        color: v.priority === 'HIGH' ? CONFIG.COLORS.highPriority : CONFIG.COLORS.visit,
         extendedProps: {
           week: v.week,
           time: normalizeTimeString(v.time) || v.time,
           duration: v.duration,
           priority: v.priority,
-          source: 'ai-schedule',
+          specialty: doctor.specialty,
+          style: doctor.style,
+          timePressure: doctor.timePressure,
+          source: 'ai',
+          workingHours,
         },
       }));
-      setCalendarEvents([...scheduleEvents, ...mongoEvents]);
+      const allEvents = [...scheduleEvents, ...mongoEvents];
+      setCalendarEvents(allEvents);
     } catch (e) {
       console.error(e);
     } finally {
@@ -314,8 +424,8 @@ const IntelligentCalendar: React.FC = () => {
   };
 
   const nextVisit = schedule.length > 0 ? schedule[0] : null;
-  const nextRecommendation = [...calendarEvents]
-    .filter((event) => event.title.includes('Follow-up'))
+  const nextRecommendation = [...displayedEvents]
+    .filter((event) => (event.extendedProps as Record<string, unknown> | undefined)?.source === 'ai' && event.title.startsWith('🤖 Follow-up'))
     .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())[0] || null;
 
   return (
@@ -329,17 +439,17 @@ const IntelligentCalendar: React.FC = () => {
 
         /* FullCalendar AVA overrides */
         .ava-cal .fc {
-          --fc-border-color: rgba(32,170,153,0.12);
+          --fc-border-color: ${CONFIG.COLORS.border};
           --fc-today-bg-color: rgba(32,170,153,0.06);
           --fc-page-bg-color: transparent;
           --fc-neutral-bg-color: rgba(244,251,255,0.5);
           --fc-list-event-hover-bg-color: rgba(32,170,153,0.08);
-          --fc-button-bg-color: #20AA99;
-          --fc-button-border-color: #20AA99;
-          --fc-button-hover-bg-color: #2F748E;
-          --fc-button-hover-border-color: #2F748E;
-          --fc-button-active-bg-color: #2F748E;
-          --fc-button-active-border-color: #2F748E;
+          --fc-button-bg-color: ${CONFIG.COLORS.followUp};
+          --fc-button-border-color: ${CONFIG.COLORS.followUp};
+          --fc-button-hover-bg-color: ${CONFIG.COLORS.accentDark};
+          --fc-button-hover-border-color: ${CONFIG.COLORS.accentDark};
+          --fc-button-active-bg-color: ${CONFIG.COLORS.accentDark};
+          --fc-button-active-border-color: ${CONFIG.COLORS.accentDark};
           --fc-event-border-color: transparent;
           font-family: 'Geist', sans-serif;
           font-size: 12px;
@@ -375,8 +485,8 @@ const IntelligentCalendar: React.FC = () => {
 
         .ava-cal .fc .fc-button-primary:not(:disabled):active,
         .ava-cal .fc .fc-button-primary:not(:disabled).fc-button-active {
-          background: #2F748E;
-          border-color: #2F748E;
+          background: ${CONFIG.COLORS.accentDark};
+          border-color: ${CONFIG.COLORS.accentDark};
         }
 
         .ava-cal .fc .fc-event {
@@ -388,7 +498,7 @@ const IntelligentCalendar: React.FC = () => {
         }
 
         .ava-cal .fc .fc-daygrid-event-dot {
-          border-color: #20AA99;
+          border-color: ${CONFIG.COLORS.followUp};
         }
 
         .ava-cal .fc th {
@@ -441,18 +551,18 @@ const IntelligentCalendar: React.FC = () => {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12,
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{ width: 42, height: 42, borderRadius: 12, background: 'linear-gradient(135deg,#20AA99,#2F748E)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>🧠</div>
+            <div style={{ width: 42, height: 42, borderRadius: 12, background: `linear-gradient(135deg,${CONFIG.COLORS.followUp},${CONFIG.COLORS.accentDark})`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>🧠</div>
             <div>
-              <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 22, color: '#1e293b', lineHeight: 1.1 }}>Calendrier Intelligent</div>
-              <div style={{ fontSize: 10, color: '#94a3b8', letterSpacing: '0.1em', textTransform: 'uppercase', marginTop: 2 }}>AVA · Planning de Visites Médicales</div>
+              <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 22, color: '#1e293b', lineHeight: 1.1 }}>{CONFIG.LABELS.calendarTitle}</div>
+              <div style={{ fontSize: 10, color: '#94a3b8', letterSpacing: '0.1em', textTransform: 'uppercase', marginTop: 2 }}>{CONFIG.LABELS.calendarSubtitle}</div>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {/* Legend */}
             {[
-              { color: '#20AA99', label: 'Follow-up' },
-              { color: '#2F748E', label: 'Visite planifiée' },
-              { color: '#ef4444', label: 'Priorité haute' },
+              { color: CONFIG.COLORS.followUp, label: CONFIG.LABELS.followUp },
+              { color: CONFIG.COLORS.visit, label: CONFIG.LABELS.visitScheduled },
+              { color: CONFIG.COLORS.highPriority, label: CONFIG.LABELS.highPriority },
             ].map(({ color, label }) => (
               <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 20, background: `${color}12`, border: `1px solid ${color}28` }}>
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
@@ -474,9 +584,9 @@ const IntelligentCalendar: React.FC = () => {
             {/* Sidebar header */}
             <div style={{ padding: '16px 18px 12px', borderBottom: '1px solid rgba(32,170,153,0.10)', background: 'rgba(244,251,255,0.8)' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#20AA99' }}>⚙️ Configuration</div>
-                <div style={{ fontSize: 10, fontWeight: 700, color: loading ? '#f59e0b' : '#20AA99' }}>
-                  {loading ? '⏳ Auto-refresh...' : '● Auto-refresh actif'}
+                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: CONFIG.COLORS.followUp }}>{CONFIG.LABELS.config}</div>
+                <div style={{ fontSize: 10, fontWeight: 700, color: loading ? CONFIG.COLORS.objection : CONFIG.COLORS.followUp }}>
+                  {loading ? CONFIG.LABELS.autoRefreshLoading : `● ${CONFIG.LABELS.autoRefresh}`}
                 </div>
               </div>
             </div>
@@ -484,13 +594,13 @@ const IntelligentCalendar: React.FC = () => {
             <div style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
               {/* Name */}
               <div>
-                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>Nom du médecin</label>
+                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>{CONFIG.LABELS.doctorName}</label>
                 <input className="ava-input" type="text" value={doctor.name} onChange={e => updateDoctor('name', e.target.value)} placeholder="Dr. Martinez" />
               </div>
 
               {/* Specialty */}
               <div>
-                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>Spécialité</label>
+                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>{CONFIG.LABELS.specialty}</label>
                 <select className="ava-input" value={doctor.specialty} onChange={e => updateDoctor('specialty', e.target.value)}>
                   <option>Cardiologist</option>
                   <option>Dermatologist</option>
@@ -502,33 +612,66 @@ const IntelligentCalendar: React.FC = () => {
 
               {/* Style */}
               <div>
-                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>Style commercial</label>
+                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>{CONFIG.LABELS.commercialStyle}</label>
                 <select className="ava-input" value={doctor.style} onChange={e => updateDoctor('style', e.target.value)}>
-                  <option value="friendly">Amical</option>
-                  <option value="formal">Formel</option>
-                  <option value="direct">Direct</option>
+                  <option value="friendly">{CONFIG.LABELS.friendlyStyle}</option>
+                  <option value="formal">{CONFIG.LABELS.formalStyle}</option>
+                  <option value="direct">{CONFIG.LABELS.directStyle}</option>
                 </select>
               </div>
 
               {/* Time pressure */}
               <div>
-                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>Pression temps</label>
+                <label style={{ fontSize: 10, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: 5 }}>{CONFIG.LABELS.timePressure}</label>
                 <select className="ava-input" value={doctor.timePressure} onChange={e => updateDoctor('timePressure', e.target.value)}>
-                  <option value="low">Faible</option>
-                  <option value="medium">Moyenne</option>
-                  <option value="high">Élevée</option>
+                  <option value="low">{CONFIG.LABELS.lowTimePressure}</option>
+                  <option value="medium">{CONFIG.LABELS.mediumTimePressure}</option>
+                  <option value="high">{CONFIG.LABELS.highTimePressure}</option>
                 </select>
               </div>
 
               <div style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(32,170,153,0.06)', border: '1px solid rgba(32,170,153,0.12)', color: '#475569', fontSize: 11, lineHeight: 1.5 }}>
-                Le planning se met à jour automatiquement quand la configuration change.
+                {CONFIG.LABELS.configHint}
+              </div>
+
+              <div>
+                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#64748b', marginBottom: 6 }}>Filtres d'événements</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {[
+                    { mode: 'all', label: CONFIG.LABELS.allEvents },
+                    { mode: 'ai', label: CONFIG.LABELS.onlyAiEvents },
+                    { mode: 'mongo', label: CONFIG.LABELS.onlyRealVisits },
+                  ].map(({ mode, label }) => {
+                    const isActive = eventFilterMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setEventFilterMode(mode as EventFilterMode)}
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          border: `1px solid ${isActive ? CONFIG.COLORS.followUp : 'rgba(32,170,153,0.14)'}`,
+                          background: isActive ? `${CONFIG.COLORS.followUp}12` : '#fff',
+                          color: isActive ? CONFIG.COLORS.followUp : '#475569',
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
             {/* Style tips */}
             {insights?.style_tips && insights.style_tips.length > 0 && (
               <div style={{ padding: '0 18px 16px' }}>
-                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#64748b', marginBottom: 8 }}>💡 Conseils IA</div>
+                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#64748b', marginBottom: 8 }}>{CONFIG.LABELS.aiAdvice}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   {insights.style_tips.map((tip, i) => (
                     <div key={i} style={{ padding: '7px 10px', borderRadius: 10, background: 'rgba(32,170,153,0.06)', border: '1px solid rgba(32,170,153,0.12)', fontSize: 10, color: '#475569', lineHeight: 1.5 }}>
@@ -547,25 +690,25 @@ const IntelligentCalendar: React.FC = () => {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
               {[
                 {
-                  label: 'Jours entre visites',
+                  label: CONFIG.LABELS.daysBetweenVisits,
                   value: insights?.frequency_days != null ? String(insights.frequency_days) : '—',
-                  sub: 'fréquence optimale',
+                  sub: CONFIG.LABELS.optimalFrequency,
                   icon: '📅',
-                  color: '#20AA99',
+                  color: CONFIG.COLORS.followUp,
                 },
                 {
-                  label: 'Confiance IA',
+                  label: CONFIG.LABELS.aiConfidence,
                   value: insights?.confidence != null ? `${Math.round(insights.confidence * 100)}%` : '—',
-                  sub: 'niveau de précision',
+                  sub: CONFIG.LABELS.precisionLevel,
                   icon: '🎯',
-                  color: '#2F748E',
+                  color: CONFIG.COLORS.accentDark,
                 },
                 {
-                  label: 'Meilleur créneau',
+                  label: CONFIG.LABELS.bestTimeSlot,
                   value: insights?.best_time ?? '—',
                   sub: insights?.optimal_duration ?? '',
                   icon: '⏰',
-                  color: '#20AA99',
+                  color: CONFIG.COLORS.followUp,
                 },
               ].map(({ label, value, sub, icon, color }) => (
                 <div key={label} style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: 16, border: '1px solid rgba(32,170,153,0.10)', boxShadow: '0 4px 20px rgba(0,0,0,0.04)', padding: '18px 20px' }}>
@@ -581,8 +724,8 @@ const IntelligentCalendar: React.FC = () => {
             {nextVisit && (
               <div style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: 16, border: '1px solid rgba(32,170,153,0.15)', boxShadow: '0 4px 20px rgba(0,0,0,0.04)', padding: '16px 20px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#20AA99', animation: 'avaPulse 1.5s infinite' }} />
-                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#20AA99' }}>Prochaine visite recommandée</span>
+                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: CONFIG.COLORS.followUp, animation: 'avaPulse 1.5s infinite' }} />
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: CONFIG.COLORS.followUp }}>{CONFIG.LABELS.nextVisitRecommended}</span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
                   {[
@@ -618,9 +761,9 @@ const IntelligentCalendar: React.FC = () => {
               {/* Tab bar */}
               <div style={{ display: 'flex', borderBottom: '1px solid rgba(32,170,153,0.10)', background: 'rgba(244,251,255,0.6)' }}>
                 {[
-                  { id: 'calendar', label: '📅 Calendrier Visuel' },
-                  { id: 'table',    label: '📋 Vue Tableau' },
-                  { id: 'history',  label: '🏥 Visites Réelles' },
+                  { id: 'calendar', label: CONFIG.LABELS.calendarTabLabel },
+                  { id: 'table',    label: CONFIG.LABELS.tableTabLabel },
+                  { id: 'history',  label: CONFIG.LABELS.historyTabLabel },
                 ].map(tab => (
                   <button
                     key={tab.id}
@@ -628,8 +771,8 @@ const IntelligentCalendar: React.FC = () => {
                     style={{
                       padding: '12px 20px', border: 'none', background: 'none', cursor: 'pointer',
                       fontSize: 12, fontWeight: activeTab === tab.id ? 700 : 500,
-                      color: activeTab === tab.id ? '#20AA99' : '#64748b',
-                      borderBottom: activeTab === tab.id ? '2px solid #20AA99' : '2px solid transparent',
+                      color: activeTab === tab.id ? CONFIG.COLORS.followUp : '#64748b',
+                      borderBottom: activeTab === tab.id ? `2px solid ${CONFIG.COLORS.followUp}` : '2px solid transparent',
                       fontFamily: "'Geist', sans-serif",
                       transition: 'color 0.2s, border-color 0.2s',
                     }}
@@ -652,26 +795,24 @@ const IntelligentCalendar: React.FC = () => {
                         center: 'title',
                         right: 'dayGridMonth,timeGridWeek,timeGridDay',
                       }}
-                      events={calendarEvents}
+                      events={displayedEvents}
                       height="100%"
                       locale={fr}
-                      eventColor="#2F748E"
                       eventTextColor="#fff"
                       buttonText={{ today: "Aujourd'hui", month: 'Mois', week: 'Semaine', day: 'Jour' }}
                       eventClassNames="ava-event"
+                      eventColor={CONFIG.COLORS.visit}
                       businessHours={{
-                        // Mon-Fri 08:00-18:00
-                        daysOfWeek: [1,2,3,4,5],
-                        startTime: '08:00',
-                        endTime: '18:00',
+                        daysOfWeek: workingHours.days,
+                        startTime: workingHours.start,
+                        endTime: workingHours.end,
                       }}
-                      slotMinTime="08:00:00"
-                      slotMaxTime="18:00:00"
+                      slotMinTime={`${workingHours.start}:00`}
+                      slotMaxTime={`${workingHours.end}:00`}
                       eventConstraint={{
-                        start: '08:00',
-                        end: '18:00',
-                        // constraint to business hours
-                        dow: [1,2,3,4,5]
+                        start: workingHours.start,
+                        end: workingHours.end,
+                        dow: workingHours.days
                       }}
                     />
                   </div>
@@ -691,17 +832,17 @@ const IntelligentCalendar: React.FC = () => {
                       <tbody>
                         {schedule.map((v, i) => (
                           <tr key={i} className="ava-tr" style={{ borderBottom: '1px solid rgba(32,170,153,0.06)', transition: 'background 0.15s' }}>
-                            <td style={{ padding: '10px 12px', fontWeight: 700, color: '#2F748E', fontFamily: 'monospace' }}>S{String(v.week).padStart(2,'0')}</td>
+                            <td style={{ padding: '10px 12px', fontWeight: 700, color: CONFIG.COLORS.accentDark, fontFamily: 'monospace' }}>S{String(v.week).padStart(2,'0')}</td>
                             <td style={{ padding: '10px 12px', color: '#1e293b', fontWeight: 500 }}>{v.date}</td>
                             <td style={{ padding: '10px 12px', color: '#475569' }}>{v.day_name}</td>
-                            <td style={{ padding: '10px 12px', color: '#20AA99', fontWeight: 600 }}>{normalizeTimeString(v.time) ?? v.time.split(' ')[0]}</td>
+                            <td style={{ padding: '10px 12px', color: CONFIG.COLORS.followUp, fontWeight: 600 }}>{normalizeTimeString(v.time) ?? v.time.split(' ')[0]}</td>
                             <td style={{ padding: '10px 12px', color: '#475569' }}>{v.duration}</td>
                             <td style={{ padding: '10px 12px' }}>
                               <span style={{
                                 padding: '3px 8px', borderRadius: 20, fontSize: 10, fontWeight: 700,
-                                background: v.priority === 'HIGH' ? 'rgba(239,68,68,0.1)' : 'rgba(32,170,153,0.1)',
-                                color: v.priority === 'HIGH' ? '#ef4444' : '#20AA99',
-                                border: `1px solid ${v.priority === 'HIGH' ? 'rgba(239,68,68,0.25)' : 'rgba(32,170,153,0.25)'}`,
+                                background: v.priority === 'HIGH' ? `${CONFIG.COLORS.highPriority}18` : `${CONFIG.COLORS.followUp}18`,
+                                color: v.priority === 'HIGH' ? CONFIG.COLORS.highPriority : CONFIG.COLORS.followUp,
+                                border: `1px solid ${v.priority === 'HIGH' ? `${CONFIG.COLORS.highPriority}40` : `${CONFIG.COLORS.followUp}40`}`,
                               }}>
                                 {v.priority === 'HIGH' ? '🔴 Haute' : '🟢 Normale'}
                               </span>
@@ -721,7 +862,7 @@ const IntelligentCalendar: React.FC = () => {
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
                       <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#64748b' }}>
-                        {calendarEvents.filter(e => e.title.includes('Visite —')).length} visite(s) enregistrée(s)
+                        {calendarEvents.filter(e => (e.extendedProps as Record<string, unknown> | undefined)?.source === 'mongo').length} {CONFIG.LABELS.visitRecorded}
                       </span>
                       <button
                         onClick={loadAllData}
@@ -732,12 +873,12 @@ const IntelligentCalendar: React.FC = () => {
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {calendarEvents
-                        .filter(e => e.title.includes('Visite —'))
+                        .filter(e => (e.extendedProps as Record<string, unknown> | undefined)?.source === 'mongo')
                         .map((ev, idx) => {
                           let dateStr = '—';
                           try { dateStr = format(parseISO(ev.start), 'dd/MM/yyyy HH:mm'); } catch {}
                           return (
-                            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 12, background: 'rgba(255,255,255,0.7)', border: '1px solid rgba(32,170,153,0.10)', borderLeft: '3px solid #2F748E' }}>
+                            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 12, background: 'rgba(255,255,255,0.7)', border: '1px solid rgba(32,170,153,0.10)', borderLeft: `3px solid ${CONFIG.COLORS.visit}` }}>
                               <div style={{ width: 32, height: 32, borderRadius: 10, background: 'rgba(47,116,142,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16 }}>🏥</div>
                               <div>
                                 <div style={{ fontSize: 12, fontWeight: 600, color: '#1e293b' }}>{ev.title}</div>
@@ -746,9 +887,9 @@ const IntelligentCalendar: React.FC = () => {
                             </div>
                           );
                         })}
-                      {calendarEvents.filter(e => e.title.includes('Visite —')).length === 0 && (
+                      {calendarEvents.filter(e => (e.extendedProps as Record<string, unknown> | undefined)?.source === 'mongo').length === 0 && (
                         <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
-                          📭 Aucune visite enregistrée — complétez une simulation pour en créer.
+                          {CONFIG.LABELS.noVisits}
                         </div>
                       )}
                     </div>
