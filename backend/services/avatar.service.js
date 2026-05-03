@@ -87,7 +87,7 @@ const fallbackUrl = lastPayload?.result_url;  if (fallbackUrl) {
   throw new Error("D-ID talk generation timed out before a video URL was available");
 }
 
-export async function createAvatarTalk({ text, lang = "fr", sourceUrl, presenterId }) {
+export async function createAvatarTalk({ text, lang, sourceUrl, presenterId }) {
   if (!text || !String(text).trim()) {
     throw new Error("Missing avatar text");
   }
@@ -100,8 +100,10 @@ export async function createAvatarTalk({ text, lang = "fr", sourceUrl, presenter
     ar: "ar-SA-ZariyahNeural",
   };
 
-  const detected = lang && String(lang).trim() ? String(lang).toLowerCase() : detectLanguage(text);
-  const voiceId = voices[detected] || voices.en;
+const detected = lang
+  ? String(lang).toLowerCase()
+  : detectLanguage(text);
+    const voiceId = voices[detected] || voices.en;
   
   // Map language codes to locales for D-ID API
   const locales = {
