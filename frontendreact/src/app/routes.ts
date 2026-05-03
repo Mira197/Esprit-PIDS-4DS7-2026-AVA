@@ -5,6 +5,7 @@ import { TrainingMode } from "./pages/TrainingMode";
 import { CommercialMode } from "./pages/CommercialMode";
 import { MarketingIntelligence } from "./pages//bo4/MarketingIntelligence";
 import { VisitIntelligence } from "./pages/VisitIntelligence";
+import { BO5 } from "./pages/BO5";
 import { Analytics } from "./pages/Analytics";
 import { CRMIntegration } from "./pages/CRMIntegration";
 import { Reports } from "./pages/Reports";
@@ -25,6 +26,10 @@ export const router = createBrowserRouter([
       { path: "commercial", Component: CommercialMode },
       { path: "marketing", Component: MarketingIntelligence },
       { path: "visit-intelligence", Component: VisitIntelligence },
+<<<<<<< HEAD
+=======
+      { path: "bo5", Component: BO5 },
+>>>>>>> origin/Mahdi
       { path: "analytics", Component: Analytics },
       { path: "crm", Component: CRMIntegration },
       { path: "reports", Component: Reports },

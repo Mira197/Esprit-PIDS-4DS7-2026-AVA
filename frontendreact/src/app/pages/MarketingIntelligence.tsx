@@ -5,7 +5,7 @@ const avaDoctorImage = new URL('../../assets/avaDoctor.png', import.meta.url).hr
 const campaignTargets = ['Doctor', 'Pharmacist', 'Specialist', 'Hospital Administrator'];
 const languages = ['English', 'French', 'Arabic'];
 
-export default function MarketingIntelligence() {
+export function MarketingIntelligence() {
   const [selectedTarget, setSelectedTarget] = useState('Doctor');
   const [selectedLanguage, setSelectedLanguage] = useState('English');
   const [generatedCaption, setGeneratedCaption] = useState('');
