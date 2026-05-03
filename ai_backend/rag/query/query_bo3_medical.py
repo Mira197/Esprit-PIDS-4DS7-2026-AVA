@@ -1651,13 +1651,12 @@ class VoiceAssistant:
             return query
     
     def translate_product_descriptions(self, results, target_lang):
-        """Translate product descriptions from French to target language (EN/AR)
+        """Translate product details from French to target language (EN/AR)
         
-        Products in database have French descriptions, but user response should be in their language.
-        This method translates ONLY the indications/medical uses, keeping product names in original French for authenticity.
+        Translates name, indications, explanation and other clinical fields.
         """
         if target_lang == "fr" or not results or not self.groq_client:
-            return results  # Return unchanged if French or no Groq
+            return results
         
         try:
             translated_results = []
@@ -1666,37 +1665,53 @@ class VoiceAssistant:
             for product in results:
                 translated_product = product.copy()
                 
-                # DO NOT translate name - keep original French product names for authenticity
-                # Only translate indications (medical uses)
+                # Prepare fields for translation
+                fields_to_translate = {
+                    "name": product.get("name", ""),
+                    "indications": " ".join(product.get("indications", [])) if isinstance(product.get("indications"), list) else product.get("indications", ""),
+                    "explanation": product.get("explanation", ""),
+                    "benefits": " ".join(product.get("benefits", [])) if isinstance(product.get("benefits"), list) else product.get("benefits", ""),
+                    "advice": product.get("advice", ""),
+                    "posology": " ".join(product.get("posology", [])) if isinstance(product.get("posology"), list) else product.get("posology", ""),
+                    "target_population": " ".join(product.get("target_population", [])) if isinstance(product.get("target_population"), list) else product.get("target_population", "")
+                }
                 
-                if 'indications' in product and product['indications']:
+                # Filter out empty fields
+                fields_to_translate = {k: v for k, v in fields_to_translate.items() if v}
+                
+                if fields_to_translate:
                     try:
-                        indications_text = " ".join(product['indications']) if isinstance(product['indications'], list) else product['indications']
-                        indications_translation = self.groq_client.chat.completions.create(
-                            model="llama-3.1-8b-instant",
-                            messages=[{"role": "user", "content": f"Translate these medical indications from French to {lang_name} ONLY:\n\n{indications_text}\n\nTranslation:"}],
-                            temperature=0.1,
-                            max_tokens=100
+                        # Translate all fields in one LLM call for efficiency
+                        translation_prompt = (
+                            f"Translate the following medical product details from French to {lang_name}. "
+                            "Return ONLY a JSON object with the same keys. Do not include any explanation.\n\n"
+                            f"{json.dumps(fields_to_translate, ensure_ascii=False)}"
                         )
-                        translated_text = indications_translation.choices[0].message.content.strip()
                         
-                        # CLEANUP COMMON LLM ARTIFACTS
-                        translated_text = translated_text.strip('"\'').strip()
-                        if translated_text.lower().startswith("translation:"):
-                            translated_text = translated_text[len("translation:"):].strip()
-                        if translated_text.lower().startswith("traduction:"):
-                            translated_text = translated_text[len("traduction:"):].strip()
-                            
-                        translated_product['indications'] = [translated_text] if isinstance(product['indications'], list) else translated_text
-                    except:
-                        pass  # Keep original if translation fails
+                        completion = self.groq_client.chat.completions.create(
+                            model="llama-3.1-8b-instant",
+                            messages=[{"role": "user", "content": translation_prompt}],
+                            temperature=0.1,
+                            response_format={"type": "json_object"}
+                        )
+                        
+                        translated_fields = json.loads(completion.choices[0].message.content)
+                        
+                        # Update product with translated fields
+                        for key, translated_val in translated_fields.items():
+                            if key in ["indications", "benefits", "posology", "target_population"] and isinstance(product.get(key), list):
+                                translated_product[key] = [translated_val]
+                            else:
+                                translated_product[key] = translated_val
+                    except Exception as e:
+                        print(f"[WARN] Translation failed for product {product.get('name')}: {e}")
                 
                 translated_results.append(translated_product)
             
-            print(f"[PRODUCT_TRANSLATE] Translated {len(translated_results)} product indications to {lang_name}")
+            print(f"[PRODUCT_TRANSLATE] Translated {len(translated_results)} products to {lang_name}")
             return translated_results
         except Exception as e:
-            print(f"[WARN] Product description translation failed: {e}. Returning original products.")
+            print(f"[WARN] Global translation failed: {e}")
             return results
     
     def detect_urgency(self, text):

@@ -13,51 +13,53 @@ import {
   Shield,
   Play,
 } from 'lucide-react';
-
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  {
-    name: 'AI Modes',
-    items: [
-      { name: 'Training & Simulation', href: '/training', icon: GraduationCap },
-      { name: 'Start New Simulation', href: '/simulation-config', icon: Play },
-      { name: 'Commercial Interaction', href: '/commercial', icon: Briefcase },
-      { name: 'Marketing AI', href: '/marketing', icon: Sparkles },
-      { name: 'Visit Intelligence', href: '/visit-intelligence', icon: FileText },
-    ],
-  },
-  {
-    name: 'Analytics & Reports',
-    items: [
-      { name: 'Performance Analytics', href: '/analytics', icon: BarChart3 },
-      { name: 'Reports', href: '/reports', icon: FileSpreadsheet },
-    ],
-  },
-  {
-    name: 'System',
-    items: [
-      { name: 'CRM Integration', href: '/crm', icon: Database },
-      { name: 'Knowledge Base', href: '/knowledge-base', icon: BookOpen },
-      { name: 'Settings', href: '/settings', icon: Settings },
-      { name: 'Admin Panel', href: '/admin', icon: Shield },
-    ],
-  },
-];
+import { useLanguage } from '../contexts/LanguageContext';
 
 export function Sidebar() {
   const location = useLocation();
+  const { t } = useLanguage();
+
+  const navigation = [
+    { name: t('nav.dashboard'), href: '/', icon: LayoutDashboard },
+    {
+      name: t('nav.ai_modes'),
+      items: [
+        { name: t('nav.training'), href: '/training', icon: GraduationCap },
+        { name: t('nav.start_sim'), href: '/simulation-config', icon: Play },
+        { name: t('nav.commercial'), href: '/commercial', icon: Briefcase },
+        { name: t('nav.marketing'), href: '/marketing', icon: Sparkles },
+        { name: t('nav.visit'), href: '/visit-intelligence', icon: FileText },
+      ],
+    },
+    {
+      name: t('nav.analytics_reports'),
+      items: [
+        { name: t('nav.analytics'), href: '/analytics', icon: BarChart3 },
+        { name: t('nav.reports'), href: '/reports', icon: FileSpreadsheet },
+      ],
+    },
+    {
+      name: t('nav.system'),
+      items: [
+        { name: t('nav.crm'), href: '/crm', icon: Database },
+        { name: t('nav.knowledge'), href: '/knowledge-base', icon: BookOpen },
+        { name: t('nav.settings'), href: '/settings', icon: Settings },
+        { name: t('nav.admin'), href: '/admin', icon: Shield },
+      ],
+    },
+  ];
 
   return (
-    <aside className="w-64 bg-white/80 backdrop-blur-xl border-r border-[#20AA99]/10 shadow-lg">
-      <div className="h-full flex flex-col">
+    <aside className="w-64 bg-white/80 backdrop-blur-xl border-r border-[#20AA99]/10 shadow-lg h-full overflow-hidden flex flex-col">
+      <div className="flex flex-col h-full">
         {/* Logo */}
         <div className="p-6 border-b border-[#20AA99]/10">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-lg">
-              <span className="text-white font-bold text-lg">A</span>
+              <span className="text-white font-bold text-xl">A</span>
             </div>
             <div>
-              <h1 className="font-semibold text-[#2F748E]">AVA</h1>
+              <h1 className="font-semibold text-[#2F748E]">{t('header.title')}</h1>
               <p className="text-xs text-[#20AA99]">Medical Excellence</p>
             </div>
           </div>
@@ -69,7 +71,7 @@ export function Sidebar() {
             <div key={index}>
               {section.items ? (
                 <div>
-                  <p className="text-xs font-semibold text-[#2F748E]/60 mb-2 px-4">
+                  <p className="text-xs font-semibold text-[#2F748E]/60 mb-2 px-4 uppercase tracking-wider">
                     {section.name}
                   </p>
                   <div className="space-y-1">
@@ -88,8 +90,8 @@ export function Sidebar() {
                             }
                           `}
                         >
-                          <item.icon className="w-5 h-5" />
-                          <span className="text-sm font-medium">{item.name}</span>
+                          <item.icon className="w-5 h-5 shrink-0" />
+                          <span className="text-sm font-medium whitespace-nowrap overflow-hidden text-ellipsis">{item.name}</span>
                         </Link>
                       );
                     })}
@@ -107,8 +109,8 @@ export function Sidebar() {
                     }
                   `}
                 >
-                  <section.icon className="w-5 h-5" />
-                  <span className="text-sm font-medium">{section.name}</span>
+                  <section.icon className="w-5 h-5 shrink-0" />
+                  <span className="text-sm font-medium whitespace-nowrap overflow-hidden text-ellipsis">{section.name}</span>
                 </Link>
               )}
             </div>
@@ -118,8 +120,8 @@ export function Sidebar() {
         {/* Bottom section */}
         <div className="p-4 border-t border-[#20AA99]/10">
           <div className="p-4 rounded-lg bg-gradient-to-br from-[#20AA99]/10 to-[#8ABFA3]/10 border border-[#20AA99]/20">
-            <p className="text-xs font-medium text-[#2F748E] mb-1">Need help?</p>
-            <p className="text-xs text-[#20AA99]">Contact support</p>
+            <p className="text-xs font-medium text-[#2F748E] mb-1">{t('nav.help')}</p>
+            <p className="text-xs text-[#20AA99]">{t('nav.support')}</p>
           </div>
         </div>
       </div>

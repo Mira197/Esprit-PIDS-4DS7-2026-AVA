@@ -19,6 +19,14 @@ import {
   ThumbsDown
 } from 'lucide-react';
 import { apiService } from '../../services/api';
+import { useLanguage } from '../../contexts/LanguageContext';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../components/ui/select";
 
 const avaDoctorImage = new URL('../../../assets/avaDoctor.png', import.meta.url).href;
 const DOCTOR_VIDEO_PLACEHOLDER = avaDoctorImage;
@@ -71,24 +79,24 @@ const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay }: { audioBase64: stri
 
   return (
     <div className="mt-4 bg-white border border-[#20AA99]/20 rounded-2xl p-3 flex flex-col gap-2 shadow-[0_4px_12px_rgba(32,170,153,0.05)]">
-      <audio 
+      <audio
         ref={audioRef}
         src={`data:audio/mp3;base64,${audioBase64}`}
         onTimeUpdate={handleTimeUpdate}
         onEnded={() => setIsPlaying(false)}
         className="hidden"
       />
-      
+
       <div className="flex items-center gap-4">
         {/* Play/Pause Button */}
-        <button 
+        <button
           onClick={togglePlay}
           className="w-9 h-9 rounded-full bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white flex items-center justify-center shadow-md hover:shadow-lg transition-all shrink-0"
         >
           {isPlaying ? (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></svg>
           ) : (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5"><polygon points="5 3 19 12 5 21 5 3" /></svg>
           )}
         </button>
 
@@ -97,22 +105,22 @@ const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay }: { audioBase64: stri
           {/* Fake Visualizer */}
           <div className="flex items-end gap-[3px] h-5 mb-1 overflow-hidden opacity-40 px-1">
             {[...Array(16)].map((_, i) => (
-              <div 
-                key={i} 
+              <div
+                key={i}
                 className={`flex-1 bg-gradient-to-t from-[#20AA99] to-[#2F748E] rounded-t-sm transition-all duration-100`}
-                style={{ 
+                style={{
                   height: isPlaying ? `${Math.random() * 80 + 20}%` : '20%',
                   opacity: i < (progress / 100) * 16 ? 1 : 0.2
                 }}
               />
             ))}
           </div>
-          
+
           {/* Actual slider */}
-          <input 
-            type="range" 
-            min="0" 
-            max="100" 
+          <input
+            type="range"
+            min="0"
+            max="100"
             value={progress || 0}
             onChange={handleSeek}
             className="absolute bottom-0 w-full h-1 bg-transparent appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:bg-[#20AA99] [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:shadow-md"
@@ -125,13 +133,13 @@ const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay }: { audioBase64: stri
 
         {/* Controls */}
         <div className="flex items-center gap-2 shrink-0 border-l border-slate-100 pl-3">
-          <button 
+          <button
             onClick={changeSpeed}
             className="px-2 py-1 bg-[#F4FBFF] hover:bg-[#E8F6FA] border border-[#20AA99]/10 rounded-md text-[10px] font-black text-[#2F748E] min-w-[36px] text-center transition-colors"
           >
             {speed}x
           </button>
-          <a 
+          <a
             href={`data:audio/mp3;base64,${audioBase64}`}
             download={`AVA_Voice_${msgId}.mp3`}
             className="p-1.5 text-slate-300 hover:text-[#20AA99] hover:bg-[#F4FBFF] rounded-lg transition-all"
@@ -147,8 +155,9 @@ const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay }: { audioBase64: stri
 
 export function LiveSimulation() {
   const navigate = useNavigate();
+  const { language, t } = useLanguage();
   const [messages, setMessages] = useState<any[]>([
-    { id: 1, sender: 'bot', text: "Hello, I am AVA, your clinical assistant. How can I help you today?" }
+    { id: 1, sender: 'bot', text: t('sim.greeting') }
   ]);
   const [isRecording, setIsRecording] = useState(false);
   const [inputText, setInputText] = useState('');
@@ -159,8 +168,14 @@ export function LiveSimulation() {
     form: 'All',
     target: 'All',
     rating: 'All',
-    specialty: 'All'
+    specialty: 'All',
+    language: language.toLowerCase()
   });
+
+  // Sync with global language
+  useEffect(() => {
+    setFilters(prev => ({ ...prev, language: language.toLowerCase() }));
+  }, [language]);
   const [results, setResults] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isResultsDrawerOpen, setIsResultsDrawerOpen] = useState(false);
@@ -239,11 +254,11 @@ export function LiveSimulation() {
         newMessages.push({ id: Date.now(), sender: 'user', text: response.user_text });
       }
       if (response.ava_text) {
-        newMessages.push({ 
-          id: Date.now() + 1, 
-          sender: 'bot', 
+        newMessages.push({
+          id: Date.now() + 1,
+          sender: 'bot',
           text: response.ava_text,
-          audio_base64: response.audio_base64 
+          audio_base64: response.audio_base64
         });
       }
 
@@ -259,18 +274,18 @@ export function LiveSimulation() {
       // SYNC FILTERS AUTOMATICALLY (Exact Streamlit logic)
       if (response.detected_params) {
         const { mode: detectedMode, role: detectedRole, budget: detectedBudget } = response.detected_params;
-        
+
         if (detectedMode && ['normal', 'urgent', 'flash'].includes(detectedMode)) {
           console.log("[SYNC] Mode updated to:", detectedMode);
           setVoiceMode(detectedMode);
         }
-        
+
         if (detectedRole) {
           const capitalizedRole = detectedRole.charAt(0).toUpperCase() + detectedRole.slice(1);
           console.log("[SYNC] Role updated to:", capitalizedRole);
           setRole(capitalizedRole);
         }
-        
+
         if (detectedBudget) {
           console.log("[SYNC] Budget updated to:", detectedBudget);
           setFilters(prev => ({ ...prev, budget: detectedBudget }));
@@ -287,7 +302,7 @@ export function LiveSimulation() {
     }
   };
 
-    const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim()) return;
 
@@ -332,57 +347,68 @@ export function LiveSimulation() {
         <div className="max-w-[1600px] mx-auto px-8 py-3 flex items-center justify-between">
           <div className="flex items-center gap-10">
             <div className="flex flex-col">
-              <span className="text-[9px] text-slate-400 uppercase tracking-[0.2em] font-black">AVA Intelligence Unit</span>
+              <span className="text-[9px] text-slate-400 uppercase tracking-[0.2em] font-black">{t('sim.intel_unit')}</span>
               <div className="flex items-center gap-2 mt-1">
                 <div className={`w-2 h-2 rounded-full ${isLoading ? 'bg-blue-500 animate-pulse' : 'bg-[#20AA99]'} shadow-[0_0_8px_rgba(32,170,153,0.4)]`} />
-                <span className="text-sm font-black text-slate-800 tracking-tight uppercase">System Synchronized</span>
+                <span className="text-sm font-black text-slate-800 tracking-tight uppercase">{t('sim.sys_sync')}</span>
               </div>
             </div>
-            
+
             <div className="h-10 w-px bg-slate-100 hidden md:block" />
-            
+
             {/* Detected Parameters Display - Premium Chips */}
             <div className="hidden lg:flex items-center gap-4">
               <div className="flex items-center gap-3 px-4 py-1.5 bg-slate-50 border border-slate-100 rounded-xl">
                 <User size={14} className="text-slate-400" />
                 <div className="flex flex-col">
-                  <span className="text-[8px] text-slate-400 uppercase tracking-widest font-black">Clinical Role</span>
-                  <span className="text-xs font-black text-[#2F748E] uppercase">{role}</span>
+                  <span className="text-[8px] text-slate-400 uppercase tracking-widest font-black">{t('sim.role')}</span>
+                  <span className="text-xs font-black text-[#2F748E] uppercase">{t(`sim.${role.toLowerCase()}`)}</span>
                 </div>
               </div>
 
               <div className="flex items-center gap-3 px-4 py-1.5 bg-amber-50/50 border border-amber-100 rounded-xl">
                 <Zap size={14} className="text-amber-500" />
                 <div className="flex flex-col">
-                  <span className="text-[8px] text-amber-600/60 uppercase tracking-widest font-black">Response Mode</span>
-                  <span className="text-xs font-black text-amber-600 uppercase">{voiceMode}</span>
+                  <span className="text-[8px] text-amber-600/60 uppercase tracking-widest font-black">{t('sim.mode')}</span>
+                  <span className="text-xs font-black text-amber-600 uppercase">{t(`mode.${voiceMode}`)}</span>
                 </div>
               </div>
 
               <div className="flex items-center gap-3 px-4 py-1.5 bg-[#F4FBFF] border border-[#20AA99]/10 rounded-xl">
                 <Activity size={14} className="text-[#20AA99]" />
                 <div className="flex flex-col">
-                  <span className="text-[8px] text-[#20AA99]/60 uppercase tracking-widest font-black">Budget Ceiling</span>
+                  <span className="text-[8px] text-[#20AA99]/60 uppercase tracking-widest font-black">{t('sim.budget')}</span>
                   <span className="text-xs font-black text-[#20AA99] uppercase">{filters.budget} TND</span>
+                </div>
+              </div>
+
+              {/* Restored Missing Chips */}
+              <div className="flex items-center gap-3 px-4 py-1.5 bg-slate-50 border border-slate-100 rounded-xl">
+                <ShieldCheck size={14} className="text-indigo-500" />
+                <div className="flex flex-col">
+                  <span className="text-[8px] text-slate-400 uppercase tracking-widest font-black">{t('filter.population')}</span>
+                  <span className="text-xs font-black text-slate-600 uppercase">{filters.target !== 'All' ? t(`filter.${filters.target.toLowerCase()}`) : t('filter.all_populations')}</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 px-4 py-1.5 bg-slate-50 border border-slate-100 rounded-xl">
+                <Pill size={14} className="text-emerald-500" />
+                <div className="flex flex-col">
+                  <span className="text-[8px] text-slate-400 uppercase tracking-widest font-black">{t('filter.form')}</span>
+                  <span className="text-xs font-black text-slate-600 uppercase">{filters.form !== 'All' ? t(`filter.${filters.form.toLowerCase()}`) : t('filter.all_forms')}</span>
                 </div>
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            {results.length > 0 && (
-              <button
-                onClick={() => setIsResultsDrawerOpen(true)}
-                className="px-4 py-2 bg-[#20AA99]/10 text-[#20AA99] border border-[#20AA99]/20 rounded-xl text-xs font-black tracking-widest uppercase transition-all flex items-center gap-2 animate-bounce-subtle"
-              >
-                <Pill size={14} /> {results.length} Matches Found
-              </button>
-            )}
+            {/* Language Selection - REMOVED since it's global now */}
+
             <button
               onClick={() => navigate('/simulation-config')}
               className="px-4 py-2 bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl text-xs font-black tracking-widest uppercase transition-all"
             >
-              Exit Voice
+              {t('sim.exit_voice')}
             </button>
           </div>
         </div>
@@ -397,7 +423,7 @@ export function LiveSimulation() {
               <div className="px-3 py-1.5 bg-white/80 backdrop-blur-md border border-slate-200 rounded-full flex items-center gap-2 shadow-sm">
                 <div className={`w-2 h-2 rounded-full ${isRecording ? 'bg-red-500 animate-pulse' : 'bg-[#20AA99]'}`} />
                 <span className="text-[10px] font-black text-slate-800 uppercase tracking-widest">
-                  {isRecording ? 'Listening...' : 'AVA Clinical Agent'}
+                  {isRecording ? t('sim.listening') : t('sim.agent')}
                 </span>
               </div>
             </div>
@@ -431,15 +457,40 @@ export function LiveSimulation() {
 
         {/* RIGHT SIDE - Conversation Panel */}
         <div className="lg:col-span-5 bg-white border-l border-slate-200 flex flex-col h-full min-h-0 relative z-10 shadow-lg">
+          {/* Matches Found Status Bar */}
+          <AnimatePresence>
+            {results.length > 0 && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                className="bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white overflow-hidden"
+              >
+                <div className="px-6 py-2.5 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                    <span className="text-[10px] font-black uppercase tracking-[0.15em]">{results.length} {t('sim.matches_found')}</span>
+                  </div>
+                  <button
+                    onClick={() => setIsResultsDrawerOpen(true)}
+                    className="text-[9px] font-black bg-white/20 hover:bg-white/30 px-3 py-1 rounded-lg transition-all uppercase tracking-widest"
+                  >
+                    {t('sim.view_details')}
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <div className="flex-1 flex flex-col min-h-0">
             <div className="p-6 border-b border-slate-100 flex items-center justify-between">
               <h3 className="font-black text-slate-800 text-sm uppercase tracking-widest flex items-center gap-3">
                 <MessageSquare size={18} className="text-[#20AA99]" />
-                Intelligence Log
+                {t('sim.intel_log')}
               </h3>
             </div>
 
-            <div 
+            <div
               ref={messagesContainerRef}
               className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-hide"
             >
@@ -451,12 +502,12 @@ export function LiveSimulation() {
                   className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   <div className={`max-w-[85%] rounded-2xl p-4 shadow-sm ${msg.sender === 'user'
-                      ? 'bg-[#20AA99] text-white rounded-br-none'
-                      : 'bg-slate-50 text-slate-800 rounded-bl-none border border-slate-200'
+                    ? 'bg-[#20AA99] text-white rounded-br-none'
+                    : 'bg-slate-50 text-slate-800 rounded-bl-none border border-slate-200'
                     }`}>
                     <div className="flex items-center gap-2 mb-1.5 opacity-60 text-[10px] font-black uppercase tracking-widest">
                       {msg.sender === 'user' ? <User size={12} /> : <Bot size={12} />}
-                      {msg.sender === 'user' ? 'You' : 'AVA'}
+                      {msg.sender === 'user' ? t('sim.you') : t('sim.ava')}
                     </div>
                     <div className="text-sm leading-relaxed font-medium space-y-2">
                       {msg.text.split(/(?=\d[\.\)]\s)/).map((part: string, i: number) => (
@@ -465,12 +516,12 @@ export function LiveSimulation() {
                         </p>
                       ))}
                     </div>
-                    
+
                     {msg.sender === 'bot' && msg.audio_base64 && (
-                      <CustomAudioPlayer 
-                        audioBase64={msg.audio_base64} 
-                        msgId={msg.id} 
-                        autoPlay={msg.id === messages[messages.length - 1].id} 
+                      <CustomAudioPlayer
+                        audioBase64={msg.audio_base64}
+                        msgId={msg.id}
+                        autoPlay={msg.id === messages[messages.length - 1].id}
                       />
                     )}
                   </div>
@@ -502,11 +553,10 @@ export function LiveSimulation() {
                 />
                 <button
                   onClick={toggleRecording}
-                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-3 rounded-xl transition-all ${
-                    isRecording 
-                    ? 'bg-red-500 text-white shadow-lg animate-pulse' 
-                    : 'bg-white text-slate-400 border border-slate-200 hover:text-[#20AA99]'
-                  }`}
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-3 rounded-xl transition-all ${isRecording
+                      ? 'bg-red-500 text-white shadow-lg animate-pulse'
+                      : 'bg-white text-slate-400 border border-slate-200 hover:text-[#20AA99]'
+                    }`}
                 >
                   {isRecording ? <MicOff size={20} /> : <Mic size={20} />}
                 </button>
@@ -546,7 +596,7 @@ export function LiveSimulation() {
                   <Pill size={20} className="text-[#20AA99]" />
                   Detected Solutions
                 </h3>
-                <button 
+                <button
                   onClick={() => setIsResultsDrawerOpen(false)}
                   className="p-2 hover:bg-slate-100 rounded-xl text-slate-400 transition-all"
                 >
@@ -578,7 +628,7 @@ export function LiveSimulation() {
 
                     <div className="bg-[#F4FBFF] border-l-4 border-[#20AA99] p-4 rounded-r-xl mb-4">
                       <div className="flex items-center gap-1.5 text-[#20AA99] font-black text-[9px] uppercase tracking-widest mb-1.5">
-                         <Brain size={12} /> AI Reasoning
+                        <Brain size={12} /> {t('sim.ai_reasoning')}
                       </div>
                       <p className="text-xs text-slate-600 leading-relaxed italic">"{product.explanation?.replace(/\*\*/g, '')}"</p>
                     </div>
@@ -588,7 +638,7 @@ export function LiveSimulation() {
                       {role?.toLowerCase() === 'doctor' ? (
                         <>
                           <div className="flex flex-col gap-1.5">
-                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Composition Glance</span>
+                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{t('sim.comp_glance')}</span>
                             <div className="space-y-3">
                               {product.compositions?.slice(0, 2).map((item: string, i: number) => (
                                 <div key={i} className="text-[10px] text-slate-600 font-medium flex items-start gap-2 leading-relaxed">
@@ -599,7 +649,7 @@ export function LiveSimulation() {
                             </div>
                           </div>
                           <div className="flex flex-col gap-2">
-                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Primary Indications</span>
+                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{t('sim.indications')}</span>
                             <div className="space-y-3">
                               {product.indications?.slice(0, 2).map((item: string, i: number) => (
                                 <div key={i} className="text-[10px] text-slate-600 font-medium flex items-start gap-2 leading-relaxed">
@@ -613,7 +663,7 @@ export function LiveSimulation() {
                       ) : (
                         <>
                           <div className="flex flex-col gap-2">
-                            <span className="text-[9px] font-black text-[#20AA99] uppercase tracking-widest">Key Benefits</span>
+                            <span className="text-[9px] font-black text-[#20AA99] uppercase tracking-widest">{t('sim.benefits')}</span>
                             <div className="space-y-3">
                               {product.benefits?.slice(0, 2).map((item: string, i: number) => (
                                 <div key={i} className="text-[10px] text-slate-600 font-medium flex items-start gap-2 leading-relaxed">
@@ -624,11 +674,11 @@ export function LiveSimulation() {
                             </div>
                           </div>
                           <div className="flex flex-col gap-2">
-                            <span className="text-[9px] font-black text-[#20AA99] uppercase tracking-widest">Usage Advice</span>
+                            <span className="text-[9px] font-black text-[#20AA99] uppercase tracking-widest">{t('sim.advice')}</span>
                             <div className="text-[10px] text-slate-600 font-medium italic pl-1 leading-relaxed">
-                              {typeof product.advice === 'string' 
-                                ? product.advice.replace(/\*\*/g, '') 
-                                : Array.isArray(product.advice) 
+                              {typeof product.advice === 'string'
+                                ? product.advice.replace(/\*\*/g, '')
+                                : Array.isArray(product.advice)
                                   ? product.advice.join(' ').replace(/\*\*/g, '')
                                   : 'Follow package instructions'}
                             </div>
@@ -644,8 +694,8 @@ export function LiveSimulation() {
                           onClick={() => handleDownloadPrescription(product)}
                           className="w-full px-3 py-2.5 bg-[#2F748E]/5 hover:bg-[#2F748E]/10 border border-[#2F748E]/20 text-[#2F748E] text-[10px] font-black rounded-xl uppercase tracking-widest transition-all flex items-center justify-center gap-2"
                         >
-                          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                          Download Prescription
+                          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                          {t('sim.download_prescription')}
                         </button>
                       </div>
                     )}

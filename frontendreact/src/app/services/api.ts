@@ -8,6 +8,7 @@ export interface SearchFilters {
   target: string;
   rating: string;
   mode: string;
+  language: string;
 }
 
 export interface SearchRequest extends SearchFilters {

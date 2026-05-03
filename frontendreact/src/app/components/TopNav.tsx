@@ -2,9 +2,10 @@ import { Search, Bell, User, Globe, Settings, Type, Eye, Mic, MicOff } from 'luc
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
+import { useLanguage } from '../contexts/LanguageContext';
 
 export function TopNav() {
-  const [language, setLanguage] = useState('EN');
+  const { language, setLanguage, t } = useLanguage();
   const [showA11y, setShowA11y] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [fontSize, setFontSize] = useState('normal');
@@ -169,8 +170,8 @@ export function TopNav() {
               <span className="text-white font-bold text-xl">A</span>
             </div>
             <div>
-              <h1 className="font-bold text-[#2F748E] text-lg">AVA</h1>
-              <p className="text-xs text-[#20AA99]">AI Medical Excellence Platform</p>
+              <h1 className="font-bold text-[#2F748E] text-lg">{t('header.title')}</h1>
+              <p className="text-xs text-[#20AA99]">{t('header.subtitle')}</p>
             </div>
           </div>
         </div>
@@ -181,8 +182,8 @@ export function TopNav() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#2F748E]/40" aria-hidden="true" />
             <input
               type="text"
-              placeholder="Search..."
-              aria-label="Global search"
+              placeholder={t('header.search')}
+              aria-label={t('header.search')}
               className="w-full pl-10 pr-4 py-2 rounded-lg bg-white border border-[#20AA99]/20 focus:outline-none focus:ring-2 focus:ring-[#20AA99] transition-all text-[#2F748E]"
             />
           </div>
@@ -288,7 +289,7 @@ export function TopNav() {
             <Globe className="w-4 h-4 text-[#20AA99]" aria-hidden="true" />
             <select
               value={language}
-              onChange={(e) => setLanguage(e.target.value)}
+              onChange={(e) => setLanguage(e.target.value as any)}
               aria-label="Select Language"
               className="bg-transparent text-sm text-[#2F748E] focus:outline-none cursor-pointer"
             >
@@ -318,7 +319,7 @@ export function TopNav() {
               <User className="w-5 h-5" />
             </div>
             <div className="text-sm">
-              <p className="font-medium">Medical Manager</p>
+              <p className="font-medium">{t('header.manager')}</p>
             </div>
           </div>
         </div>

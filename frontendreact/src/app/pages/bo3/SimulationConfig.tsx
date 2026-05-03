@@ -33,6 +33,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { apiService, SearchFilters } from '../../services/api';
+import { useLanguage } from '../../contexts/LanguageContext';
 import { DailyRecommendation } from '../../components/DailyRecommendation';
 import {
   Dialog,
@@ -54,6 +55,7 @@ export function SimulationConfig() {
   const [query, setQuery] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const { language, t } = useLanguage();
   const [filters, setFilters] = useState<SearchFilters>({
     role: 'Pharmacist',
     specialty: 'All',
@@ -61,8 +63,14 @@ export function SimulationConfig() {
     form: 'All',
     target: 'All',
     rating: 'All',
-    mode: 'normal'
+    mode: 'normal',
+    language: language.toLowerCase()
   });
+
+  // Sync with global language
+  useEffect(() => {
+    setFilters(prev => ({ ...prev, language: language.toLowerCase() }));
+  }, [language]);
 
   const [stats, setStats] = useState({
     total_searches: 0,
@@ -106,7 +114,7 @@ export function SimulationConfig() {
     if (!query.trim()) return;
     setIsLoading(true);
     setError('');
-    
+
     // Announce processing
     window.speechSynthesis.cancel();
     const processingUtterance = new SpeechSynthesisUtterance("Processing your search...");
@@ -170,8 +178,8 @@ export function SimulationConfig() {
   const handleExportData = async (format: 'csv' | 'json') => {
     if (!results.length) return;
     try {
-      const blob = format === 'csv' 
-        ? await apiService.exportCsv(results) 
+      const blob = format === 'csv'
+        ? await apiService.exportCsv(results)
         : await apiService.exportJson(results);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -193,16 +201,16 @@ export function SimulationConfig() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <h1 id="page-title" className="text-2xl font-semibold text-[#2F748E] mb-1">AVA <span className="text-[#20AA99]">Clinical</span></h1>
-            <p className="text-[#20AA99] font-medium text-sm">Medical Recommendation Engine</p>
+            <p className="text-[#20AA99] font-medium text-sm">{t('sim.medical_engine')}</p>
           </div>
-          
+
           <div className="flex items-center gap-3">
             <button
               onClick={() => navigate('/live-simulation')}
               className="px-4 py-2 bg-gradient-to-r from-[#20AA99]/10 to-[#2F748E]/10 border border-[#20AA99]/20 text-[#2F748E] font-medium rounded-xl hover:bg-[#F4FBFF] transition-all flex items-center gap-2"
             >
               <Brain size={16} className="text-[#20AA99]" />
-              <span className="text-sm">Voice Assistant</span>
+              <span className="text-sm">{t('sim.voice_assistant')}</span>
             </button>
 
             <div className="flex bg-[#F4FBFF] border border-[#20AA99]/10 rounded-xl p-1">
@@ -211,11 +219,11 @@ export function SimulationConfig() {
                   key={role}
                   onClick={() => setFilters({ ...filters, role })}
                   className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${filters.role === role
-                      ? 'bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white shadow-md'
-                      : 'text-[#2F748E]/60 hover:text-[#2F748E]'
+                    ? 'bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white shadow-md'
+                    : 'text-[#2F748E]/60 hover:text-[#2F748E]'
                     }`}
                 >
-                  {role.toUpperCase()}
+                  {t(`sim.${role.toLowerCase()}`)}
                 </button>
               ))}
             </div>
@@ -231,7 +239,7 @@ export function SimulationConfig() {
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-[#20AA99]/50 group-focus-within:text-[#20AA99] transition-colors" size={20} />
             <input
               type="text"
-              placeholder="Search symptoms, pathology, or product name..."
+              placeholder={t('sim.search_placeholder')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
@@ -243,7 +251,7 @@ export function SimulationConfig() {
               className="absolute right-2 top-1/2 -translate-y-1/2 bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white px-6 py-2.5 rounded-lg font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 disabled:opacity-50 text-xs tracking-wider"
             >
               {isLoading ? <Loader2 className="animate-spin" size={16} /> : <Brain size={16} />}
-              ANALYZE
+              {t('sim.analyze')}
             </button>
           </div>
 
@@ -258,12 +266,14 @@ export function SimulationConfig() {
                   className={`px-3 py-1.5 rounded-lg text-[10px] font-black transition-all ${filters.mode === m
                     ? 'bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white shadow-sm'
                     : 'text-[#2F748E]/50 hover:text-[#2F748E]'
-                  }`}
+                    }`}
                 >
-                  {m.toUpperCase()}
+                  {t(`mode.${m}`).toUpperCase()}
                 </button>
               ))}
             </div>
+
+            {/* Language Selection - REMOVED since it's now global */}
 
             {/* Target Selection */}
             <div className="shrink-0 w-44">
@@ -272,14 +282,14 @@ export function SimulationConfig() {
                 onValueChange={(val) => setFilters({ ...filters, target: val })}
               >
                 <SelectTrigger className="h-10 bg-[#F4FBFF] border-[#20AA99]/10 rounded-xl font-bold text-[#2F748E]">
-                  <SelectValue placeholder={<div className="flex items-center gap-2"><Users size={14} className="text-[#20AA99]" /> Population</div>} />
+                  <SelectValue placeholder={<div className="flex items-center gap-2"><Users size={14} className="text-[#20AA99]" /> {t('filter.population')}</div>} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="All"><Users size={14} className="mr-2 text-[#20AA99]" /> All Populations</SelectItem>
-                  <SelectItem value="Adult"><User size={14} className="mr-2 text-[#20AA99]" /> Adult</SelectItem>
-                  <SelectItem value="Child"><Baby size={14} className="mr-2 text-[#20AA99]" /> Child</SelectItem>
-                  <SelectItem value="Senior"><Accessibility size={14} className="mr-2 text-[#20AA99]" /> Senior</SelectItem>
-                  <SelectItem value="Pregnant"><Heart size={14} className="mr-2 text-[#20AA99]" /> Pregnant</SelectItem>
+                  <SelectItem value="All"><Users size={14} className="mr-2 text-[#20AA99]" /> {t('filter.all_populations')}</SelectItem>
+                  <SelectItem value="Adult"><User size={14} className="mr-2 text-[#20AA99]" /> {t('filter.adult')}</SelectItem>
+                  <SelectItem value="Child"><Baby size={14} className="mr-2 text-[#20AA99]" /> {t('filter.child')}</SelectItem>
+                  <SelectItem value="Senior"><Accessibility size={14} className="mr-2 text-[#20AA99]" /> {t('filter.senior')}</SelectItem>
+                  <SelectItem value="Pregnant"><Heart size={14} className="mr-2 text-[#20AA99]" /> {t('filter.pregnant')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -291,26 +301,26 @@ export function SimulationConfig() {
                 onValueChange={(val) => setFilters({ ...filters, form: val })}
               >
                 <SelectTrigger className="h-10 bg-[#F4FBFF] border-[#20AA99]/10 rounded-xl font-bold text-[#2F748E]">
-                  <SelectValue placeholder={<div className="flex items-center gap-2"><Grid size={14} className="text-[#20AA99]" /> Form</div>} />
+                  <SelectValue placeholder={<div className="flex items-center gap-2"><Grid size={14} className="text-[#20AA99]" /> {t('filter.form')}</div>} />
                 </SelectTrigger>
                 <SelectContent className="max-h-[300px]">
-                  <SelectItem value="All"><Grid size={14} className="mr-2 text-[#20AA99]" /> All Forms</SelectItem>
-                  <SelectItem value="syrup"><Droplets size={14} className="mr-2 text-[#20AA99]" /> Syrup</SelectItem>
-                  <SelectItem value="capsule"><Pill size={14} className="mr-2 text-[#20AA99]" /> Capsule</SelectItem>
-                  <SelectItem value="cream"><Wind size={14} className="mr-2 text-[#20AA99]" /> Cream</SelectItem>
-                  <SelectItem value="gel"><Waves size={14} className="mr-2 text-[#20AA99]" /> Gel</SelectItem>
-                  <SelectItem value="spray"><Cloud size={14} className="mr-2 text-[#20AA99]" /> Spray</SelectItem>
-                  <SelectItem value="oil"><Droplet size={14} className="mr-2 text-[#20AA99]" /> Oil</SelectItem>
-                  <SelectItem value="savon"><Sparkles size={14} className="mr-2 text-[#20AA99]" /> Savon</SelectItem>
-                  <SelectItem value="drops"><Droplets size={14} className="mr-2 text-[#20AA99]" /> Drops</SelectItem>
-                  <SelectItem value="sachet"><Package size={14} className="mr-2 text-[#20AA99]" /> Sachet</SelectItem>
+                  <SelectItem value="All"><Grid size={14} className="mr-2 text-[#20AA99]" /> {t('filter.all_forms')}</SelectItem>
+                  <SelectItem value="syrup"><Droplets size={14} className="mr-2 text-[#20AA99]" /> {t('filter.syrup')}</SelectItem>
+                  <SelectItem value="capsule"><Pill size={14} className="mr-2 text-[#20AA99]" /> {t('filter.capsule')}</SelectItem>
+                  <SelectItem value="cream"><Wind size={14} className="mr-2 text-[#20AA99]" /> {t('filter.cream')}</SelectItem>
+                  <SelectItem value="gel"><Waves size={14} className="mr-2 text-[#20AA99]" /> {t('filter.gel')}</SelectItem>
+                  <SelectItem value="spray"><Cloud size={14} className="mr-2 text-[#20AA99]" /> {t('filter.spray')}</SelectItem>
+                  <SelectItem value="oil"><Droplet size={14} className="mr-2 text-[#20AA99]" /> {t('filter.oil')}</SelectItem>
+                  <SelectItem value="savon"><Sparkles size={14} className="mr-2 text-[#20AA99]" /> {t('filter.savon')}</SelectItem>
+                  <SelectItem value="drops"><Droplets size={14} className="mr-2 text-[#20AA99]" /> {t('filter.drops')}</SelectItem>
+                  <SelectItem value="sachet"><Package size={14} className="mr-2 text-[#20AA99]" /> {t('filter.sachet')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             {/* Budget Slider (Premium) */}
             <div className="flex items-center gap-4 bg-[#F4FBFF] px-5 py-2 rounded-xl border border-[#20AA99]/10 min-w-[220px]">
-              <label className="text-[10px] font-black text-[#2F748E]/40 uppercase tracking-widest shrink-0">Budget</label>
+              <label className="text-[10px] font-black text-[#2F748E]/40 uppercase tracking-widest shrink-0">{t('filter.budget')}</label>
               <Slider
                 value={[filters.budget]}
                 onValueChange={(vals) => setFilters({ ...filters, budget: vals[0] })}
@@ -330,14 +340,14 @@ export function SimulationConfig() {
                   onValueChange={(val) => setFilters({ ...filters, specialty: val })}
                 >
                   <SelectTrigger className="h-10 bg-[#F4FBFF] border-[#20AA99]/10 rounded-xl font-bold text-[#2F748E]">
-                    <SelectValue placeholder={<div className="flex items-center gap-2"><Stethoscope size={14} className="text-[#20AA99]" /> Specialty</div>} />
+                    <SelectValue placeholder={<div className="flex items-center gap-2"><Stethoscope size={14} className="text-[#20AA99]" /> {t('filter.specialty')}</div>} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="All"><Stethoscope size={14} className="mr-2 text-[#20AA99]" /> All Specialties</SelectItem>
-                    <SelectItem value="Cardiology"><Activity size={14} className="mr-2 text-[#20AA99]" /> Cardiology</SelectItem>
-                    <SelectItem value="Dermatology"><Wind size={14} className="mr-2 text-[#20AA99]" /> Dermatology</SelectItem>
-                    <SelectItem value="Pediatrics"><Baby size={14} className="mr-2 text-[#20AA99]" /> Pediatrics</SelectItem>
-                    <SelectItem value="General Practice"><Activity size={14} className="mr-2 text-[#20AA99]" /> General Practice</SelectItem>
+                    <SelectItem value="All"><Stethoscope size={14} className="mr-2 text-[#20AA99]" /> {t('filter.all_specialties')}</SelectItem>
+                    <SelectItem value="Cardiology"><Activity size={14} className="mr-2 text-[#20AA99]" /> {t('filter.cardiology')}</SelectItem>
+                    <SelectItem value="Dermatology"><Wind size={14} className="mr-2 text-[#20AA99]" /> {t('filter.dermatology')}</SelectItem>
+                    <SelectItem value="Pediatrics"><Baby size={14} className="mr-2 text-[#20AA99]" /> {t('filter.pediatrics')}</SelectItem>
+                    <SelectItem value="General Practice"><Activity size={14} className="mr-2 text-[#20AA99]" /> {t('filter.general_practice')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -372,245 +382,245 @@ export function SimulationConfig() {
       <section className="grid grid-cols-1 md:grid-cols-4 gap-6" aria-label="Quick Stats">
         {/* Quick Stats Summary */}
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-[#20AA99]/10 shadow-lg flex flex-col justify-center text-center">
-          <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">Total Searches</p>
+          <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">{t('sim.total_searches')}</p>
           <p className="text-3xl font-bold text-[#2F748E]">{stats.total_searches}</p>
         </div>
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-[#20AA99]/10 shadow-lg flex flex-col justify-center text-center">
-          <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">Top Symptom</p>
+          <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">{t('sim.top_symptom')}</p>
           <p className="text-xl font-bold text-[#20AA99] capitalize">{stats.top_symptom}</p>
         </div>
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-[#20AA99]/10 shadow-lg flex flex-col justify-center text-center">
-          <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">Top Population</p>
+          <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">{t('sim.top_population')}</p>
           <p className="text-xl font-bold text-[#20AA99] capitalize">{stats.top_population}</p>
         </div>
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-[#20AA99]/10 shadow-lg flex flex-col justify-center text-center">
-          <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">AI Accuracy</p>
+          <p className="text-[10px] font-black text-[#2F748E]/60 uppercase tracking-widest mb-1">{t('sim.ai_accuracy')}</p>
           <p className="text-2xl font-bold text-[#8ABFA3]">96.5%</p>
         </div>
-        </section>
+      </section>
 
-        {error && (
-          <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl flex items-center gap-2" role="alert">
-            <AlertCircle size={18} />
-            {error}
+      {error && (
+        <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl flex items-center gap-2" role="alert">
+          <AlertCircle size={18} />
+          {error}
+        </div>
+      )}
+
+      {/* Results */}
+      <section className="space-y-4" aria-live="polite" aria-label="Search Results">
+        {results.length > 0 && (
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-lg font-semibold text-[#2F748E]">{t('sim.top_reco')} ({results.length})</h3>
+            <button
+              onClick={handleExportPDF}
+              className="text-xs font-bold text-[#20AA99] flex items-center gap-1.5 bg-[#20AA99]/10 px-3 py-1.5 rounded-lg border border-[#20AA99]/20 hover:bg-[#20AA99]/20 transition-all"
+            >
+              <Download size={14} /> {t('sim.export_pdf')}
+            </button>
           </div>
         )}
 
-        {/* Results */}
-        <section className="space-y-4" aria-live="polite" aria-label="Search Results">
-          {results.length > 0 && (
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-lg font-semibold text-[#2F748E]">Top Recommendations ({results.length})</h3>
-              <button
-                onClick={handleExportPDF}
-                className="text-xs font-bold text-[#20AA99] flex items-center gap-1.5 bg-[#20AA99]/10 px-3 py-1.5 rounded-lg border border-[#20AA99]/20 hover:bg-[#20AA99]/20 transition-all"
-              >
-                <Download size={14} /> EXPORT PDF
-              </button>
-            </div>
-          )}
+        {!isLoading && results.length === 0 && query && !error && (
+          <div className="text-center py-12 text-[#2F748E]/40 bg-white/50 rounded-2xl border border-dashed border-[#20AA99]/20">
+            <Pill size={48} className="mx-auto mb-4 opacity-10" />
+            <p className="font-medium">{t('sim.no_matches')}</p>
+          </div>
+        )}
 
-          {!isLoading && results.length === 0 && query && !error && (
-            <div className="text-center py-12 text-[#2F748E]/40 bg-white/50 rounded-2xl border border-dashed border-[#20AA99]/20">
-              <Pill size={48} className="mx-auto mb-4 opacity-10" />
-              <p className="font-medium">No clinical matches found.</p>
-            </div>
-          )}
-
-          {results.map((product, idx) => (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: idx * 0.1 }}
-              key={product.id || idx}
-              className="group relative overflow-hidden bg-white border border-[#20AA99]/10 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all mb-4"
-            >
-              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
-                <div className="flex-1">
-                  <div className="flex flex-wrap items-center gap-3 mb-3">
-                    <h4 className="text-xl font-bold text-[#2F748E]">{product.name}</h4>
-                    <div className="flex items-center shadow-sm">
-                      <span className={`px-3 py-1 text-white text-[11px] font-black rounded-full uppercase tracking-widest shadow-sm ${
-                        product.score >= 90 ? 'bg-[#20AA99]' : 
-                        product.score >= 70 ? 'bg-[#F59E0B]' : 
-                        'bg-[#EF4444]'
+        {results.map((product, idx) => (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: idx * 0.1 }}
+            key={product.id || idx}
+            className="group relative overflow-hidden bg-white border border-[#20AA99]/10 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all mb-4"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
+              <div className="flex-1">
+                <div className="flex flex-wrap items-center gap-3 mb-3">
+                  <h4 className="text-xl font-bold text-[#2F748E]">{product.name}</h4>
+                  <div className="flex items-center shadow-sm">
+                    <span className={`px-3 py-1 text-white text-[11px] font-black rounded-full uppercase tracking-widest shadow-sm ${product.score >= 90 ? 'bg-[#20AA99]' :
+                        product.score >= 70 ? 'bg-[#F59E0B]' :
+                          'bg-[#EF4444]'
                       }`}>
-                        {product.score}%
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3 text-sm mb-5">
-                    <span className="flex items-center gap-1.5 px-3 py-1 bg-[#F4FBFF] text-[#2F748E] rounded-full border border-[#20AA99]/10 text-xs font-bold">
-                      <Pill size={14} className="text-[#20AA99]" /> {product.form || 'N/A'}
+                      {product.score}%
                     </span>
-                    <span className="px-3 py-1 bg-white text-[#2F748E]/40 rounded-full border border-slate-100 text-xs font-medium uppercase tracking-wider">
-                      {product.brand || 'VITAL'}
-                    </span>
-                    <div className="flex items-center gap-1.5 px-3 py-1 bg-[#20AA99]/5 text-[#20AA99] rounded-full border border-[#20AA99]/10 text-xs font-black">
-                      <span className="text-[10px] opacity-60 uppercase">TND</span> {product.price || 'N/A'}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-sm mb-5">
+                  <span className="flex items-center gap-1.5 px-3 py-1 bg-[#F4FBFF] text-[#2F748E] rounded-full border border-[#20AA99]/10 text-xs font-bold">
+                    <Pill size={14} className="text-[#20AA99]" /> {product.form || 'N/A'}
+                  </span>
+                  <span className="px-3 py-1 bg-white text-[#2F748E]/40 rounded-full border border-slate-100 text-xs font-medium uppercase tracking-wider">
+                    {product.brand || 'VITAL'}
+                  </span>
+                  <div className="flex items-center gap-1.5 px-3 py-1 bg-[#20AA99]/5 text-[#20AA99] rounded-full border border-[#20AA99]/10 text-xs font-black">
+                    <span className="text-[10px] opacity-60 uppercase">TND</span> {product.price || 'N/A'}
+                  </div>
+                </div>
+
+                {/* AI Reasoning Box */}
+                <div className="bg-[#F4FBFF] border-l-4 border-[#20AA99] p-4 rounded-r-xl mb-5">
+                  <div className="flex items-center gap-2 text-[#20AA99] font-black text-[10px] uppercase tracking-widest mb-1.5">
+                    <Brain size={14} /> {t('sim.ai_analysis')}
+                  </div>
+                  <p className="text-sm text-[#2F748E] leading-relaxed italic opacity-80">
+                    "{product.explanation}"
+                  </p>
+                </div>
+
+                {/* Essential Clinical Data */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                    <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1 flex items-center gap-1">
+                      <Users size={12} className="text-indigo-500" /> {t('sim.target_pop')}
+                    </div>
+                    <div className="text-xs text-[#2F748E] font-bold">
+                      {Array.isArray(product.target_population) ? product.target_population.join(', ') : product.target_population || 'General'}
                     </div>
                   </div>
-
-                  {/* AI Reasoning Box */}
-                  <div className="bg-[#F4FBFF] border-l-4 border-[#20AA99] p-4 rounded-r-xl mb-5">
-                    <div className="flex items-center gap-2 text-[#20AA99] font-black text-[10px] uppercase tracking-widest mb-1.5">
-                      <Brain size={14} /> AI Analysis
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                    <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1 flex items-center gap-1">
+                      <Activity size={12} className="text-emerald-500" /> {t('sim.indications')}
                     </div>
-                    <p className="text-sm text-[#2F748E] leading-relaxed italic opacity-80">
-                      "{product.explanation}"
-                    </p>
-                  </div>
-
-                  {/* Essential Clinical Data */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                      <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1 flex items-center gap-1">
-                        <Users size={12} className="text-indigo-500" /> Target Population
-                      </div>
-                      <div className="text-xs text-[#2F748E] font-bold">
-                        {Array.isArray(product.target_population) ? product.target_population.join(', ') : product.target_population || 'General'}
-                      </div>
-                    </div>
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                      <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1 flex items-center gap-1">
-                        <Activity size={12} className="text-emerald-500" /> Primary Indications
-                      </div>
-                      <div className="text-xs text-[#2F748E] font-bold truncate">
-                        {Array.isArray(product.indications) ? product.indications.join(', ') : product.indications}
-                      </div>
+                    <div className="text-xs text-[#2F748E] font-bold truncate">
+                      {Array.isArray(product.indications) ? product.indications.join(', ') : product.indications}
                     </div>
                   </div>
                 </div>
-
-                <div className="shrink-0 flex md:flex-col gap-2 min-w-[160px] self-center">
-                  <button 
-                    onClick={() => {
-                      setSelectedProduct(product);
-                      setIsDetailsOpen(true);
-                    }}
-                    className="flex-1 px-4 py-2.5 bg-[#20AA99] text-white font-bold rounded-xl shadow-md hover:bg-[#2F748E] transition-all text-xs tracking-wider uppercase"
-                  >
-                    View Details
-                  </button>
-                  <div className="flex gap-2">
-                    <button 
-                      onClick={() => handleFeedback(product.name, true)}
-                      className="flex-1 p-2.5 bg-white border border-slate-200 text-slate-400 rounded-xl hover:bg-[#20AA99]/10 hover:text-[#20AA99] transition-all"
-                    >
-                      <ThumbsUp size={16} />
-                    </button>
-                    <button 
-                      onClick={() => handleFeedback(product.name, false)}
-                      className="flex-1 p-2.5 bg-white border border-slate-200 text-slate-400 rounded-xl hover:bg-red-50 hover:text-red-500 transition-all"
-                    >
-                      <ThumbsDown size={16} />
-                    </button>
-                  </div>
-                  {filters.role === 'Doctor' && (
-                    <button 
-                      onClick={() => handleDownloadPrescription(product)}
-                      className="px-4 py-2 bg-white border border-[#20AA99]/20 text-[#2F748E] font-bold rounded-xl hover:bg-[#F4FBFF] transition-all text-[10px] tracking-wider uppercase flex items-center justify-center gap-2"
-                    >
-                      <FileText size={14} className="text-[#20AA99]" /> Prescription
-                    </button>
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          ))}
-        </section>
-
-        {/* DETAILS MODAL */}
-        <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="text-2xl font-bold text-slate-900 flex items-center gap-3">
-                <Pill className="text-blue-600" />
-                {selectedProduct?.name}
-              </DialogTitle>
-            </DialogHeader>
-
-            <div className="space-y-6 py-4">
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Brand</div>
-                  <div className="text-sm font-semibold text-slate-800">{selectedProduct?.brand}</div>
-                </div>
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Price</div>
-                  <div className="text-sm font-semibold text-blue-600">{selectedProduct?.price}</div>
-                </div>
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">Format</div>
-                  <div className="text-sm font-semibold text-slate-800">{selectedProduct?.form}</div>
-                </div>
               </div>
 
-              <div>
-                <h4 className="text-sm font-bold text-slate-900 mb-2 flex items-center gap-2">
-                  <Activity size={16} className="text-blue-500" /> Indications Détaillées
-                </h4>
-                <div className="text-sm text-slate-600 bg-slate-50/50 p-4 rounded-xl border border-slate-100 leading-relaxed">
-                  {selectedProduct?.indications_detaillees?.length > 0 
-                    ? selectedProduct.indications_detaillees.join(', ')
-                    : selectedProduct?.indications?.join(', ') || 'N/A'}
-                </div>
-              </div>
-
-              <div>
-                <h4 className="text-sm font-bold text-slate-900 mb-2 flex items-center gap-2">
-                  <BriefcaseMedical size={16} className="text-emerald-500" /> Composition Complète
-                </h4>
-                <div className="text-sm text-slate-600 bg-emerald-50/20 p-4 rounded-xl border border-emerald-100/30 grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {selectedProduct?.compositions?.map((comp: string, i: number) => (
-                    <div key={i} className="flex items-center gap-2">• {comp}</div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <h4 className="text-sm font-bold text-red-600 mb-2 flex items-center gap-2">
-                    <AlertCircle size={16} /> Contre-indications
-                  </h4>
-                  <div className="text-xs text-red-700 bg-red-50/50 p-4 rounded-xl border border-red-100/50 leading-relaxed">
-                    {selectedProduct?.contraindications?.length > 0 
-                      ? selectedProduct.contraindications.join(', ')
-                      : 'Aucune contre-indication majeure connue.'}
-                  </div>
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-indigo-600 mb-2 flex items-center gap-2">
-                    <Sparkles size={16} /> Bienfaits & Conseils
-                  </h4>
-                  <div className="text-xs text-indigo-800 bg-indigo-50/50 p-4 rounded-xl border border-indigo-100/50 leading-relaxed">
-                    <p className="mb-2"><span className="font-bold">Bienfaits:</span> {selectedProduct?.benefits?.join(', ') || 'Optimise le bien-être général.'}</p>
-                    <p><span className="font-bold">Conseil:</span> {selectedProduct?.advice || 'Suivre la notice du produit.'}</p>
-                  </div>
-                </div>
-              </div>
-              
-              <div className="pt-4 border-t border-slate-100 flex justify-end gap-3">
-                <button 
-                  onClick={() => setIsDetailsOpen(false)}
-                  className="px-6 py-2 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors"
+              <div className="shrink-0 flex md:flex-col gap-2 min-w-[160px] self-center">
+                <button
+                  onClick={() => {
+                    setSelectedProduct(product);
+                    setIsDetailsOpen(true);
+                  }}
+                  className="flex-1 px-4 py-2.5 bg-[#20AA99] text-white font-bold rounded-xl shadow-md hover:bg-[#2F748E] transition-all text-xs tracking-wider uppercase"
                 >
-                  Close
+                  {t('sim.view_details')}
                 </button>
-                {filters.role === 'Doctor' && (
-                  <button 
-                    onClick={() => handleDownloadPrescription(selectedProduct)}
-                    className="px-6 py-2 bg-blue-600 text-white font-medium hover:bg-blue-700 rounded-xl shadow-lg shadow-blue-600/20 transition-all flex items-center gap-2"
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleFeedback(product.name, true)}
+                    className="flex-1 p-2.5 bg-white border border-slate-200 text-slate-400 rounded-xl hover:bg-[#20AA99]/10 hover:text-[#20AA99] transition-all"
                   >
-                    <Download size={18} /> Download Ordonnance
+                    <ThumbsUp size={16} />
+                  </button>
+                  <button
+                    onClick={() => handleFeedback(product.name, false)}
+                    className="flex-1 p-2.5 bg-white border border-slate-200 text-slate-400 rounded-xl hover:bg-red-50 hover:text-red-500 transition-all"
+                  >
+                    <ThumbsDown size={16} />
+                  </button>
+                </div>
+                {filters.role === 'Doctor' && (
+                  <button
+                    onClick={() => handleDownloadPrescription(product)}
+                    className="px-4 py-2 bg-white border border-[#20AA99]/20 text-[#2F748E] font-bold rounded-xl hover:bg-[#F4FBFF] transition-all text-[10px] tracking-wider uppercase flex items-center justify-center gap-2"
+                  >
+                    <FileText size={14} className="text-[#20AA99]" /> {t('sim.prescription')}
                   </button>
                 )}
               </div>
             </div>
-          </DialogContent>
-        </Dialog>
-        <DailyRecommendation />
-      </main>
-    );
+          </motion.div>
+        ))}
+      </section>
+
+      {/* DETAILS MODAL */}
+      <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-2xl font-bold text-slate-900 flex items-center gap-3">
+              <Pill className="text-blue-600" />
+              {selectedProduct?.name}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-6 py-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">{t('modal.brand')}</div>
+                <div className="text-sm font-semibold text-slate-800">{selectedProduct?.brand}</div>
+              </div>
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">{t('modal.price')}</div>
+                <div className="text-sm font-semibold text-blue-600">{selectedProduct?.price}</div>
+              </div>
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">{t('modal.format')}</div>
+                <div className="text-sm font-semibold text-slate-800">{selectedProduct?.form}</div>
+              </div>
+            </div>
+
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 mb-2 flex items-center gap-2">
+                <Activity size={16} className="text-blue-500" /> {t('modal.detailed_indications')}
+              </h4>
+              <div className="text-sm text-slate-600 bg-slate-50/50 p-4 rounded-xl border border-slate-100 leading-relaxed">
+                {selectedProduct?.indications_detaillees?.length > 0
+                  ? selectedProduct.indications_detaillees.join(', ')
+                  : selectedProduct?.indications?.join(', ') || 'N/A'}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 mb-2 flex items-center gap-2">
+                <BriefcaseMedical size={16} className="text-emerald-500" /> {t('modal.full_comp')}
+              </h4>
+              <div className="text-sm text-slate-600 bg-emerald-50/20 p-4 rounded-xl border border-emerald-100/30 grid grid-cols-1 md:grid-cols-2 gap-2">
+                {selectedProduct?.compositions?.map((comp: string, i: number) => (
+                  <div key={i} className="flex items-center gap-2">• {comp}</div>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <h4 className="text-sm font-bold text-red-600 mb-2 flex items-center gap-2">
+                  <AlertCircle size={16} /> {t('modal.contra')}
+                </h4>
+                <div className="text-xs text-red-700 bg-red-50/50 p-4 rounded-xl border border-red-100/50 leading-relaxed">
+                  {selectedProduct?.contraindications?.length > 0
+                    ? selectedProduct.contraindications.join(', ')
+                    : t('modal.no_contra')}
+                </div>
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-indigo-600 mb-2 flex items-center gap-2">
+                  <Sparkles size={16} /> {t('modal.benefits_advice')}
+                </h4>
+                <div className="text-xs text-indigo-800 bg-indigo-50/50 p-4 rounded-xl border border-indigo-100/50 leading-relaxed">
+                  <p className="mb-2"><span className="font-bold">{t('modal.benefits')}</span> {selectedProduct?.benefits?.join(', ') || 'Optimizes general well-being.'}</p>
+                  <p><span className="font-bold">{t('modal.advice')}</span> {selectedProduct?.advice || 'Follow the product leaflet.'}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 flex justify-end gap-3">
+              <button
+                onClick={() => setIsDetailsOpen(false)}
+                className="px-6 py-2 text-slate-600 font-medium hover:bg-slate-100 rounded-xl transition-colors"
+              >
+                {t('modal.close')}
+              </button>
+              {filters.role === 'Doctor' && (
+                <button
+                  onClick={() => handleDownloadPrescription(selectedProduct)}
+                  className="px-6 py-2 bg-blue-600 text-white font-medium hover:bg-blue-700 rounded-xl shadow-lg shadow-blue-600/20 transition-all flex items-center gap-2"
+                >
+                  <Download size={18} /> {t('modal.download_presc')}
+                </button>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <DailyRecommendation />
+    </main>
+  );
 }
+

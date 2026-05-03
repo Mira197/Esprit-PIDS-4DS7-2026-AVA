@@ -50,6 +50,7 @@ class SearchRequest(BaseModel):
     target: str = "All"
     rating: str = "All"
     mode: str = "normal"
+    language: str = "en"
 
 class FeedbackRequest(BaseModel):
     product_name: str
@@ -95,6 +96,12 @@ def search_products(request: SearchRequest):
         )
         # Apply clinical mode limits (Normal: 5, Urgent: 2, Flash: 1)
         results = ava.limit_by_mode(results, request.mode)
+        
+        # Translate products if language is not French
+        if results and request.language != "fr":
+            print(f"[SEARCH] Translating {len(results)} products to {request.language}")
+            results = ava.translate_product_descriptions(results, request.language)
+            
         return {"results": results}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -151,12 +158,12 @@ def process_voice(
     search_keywords = {
         "en": ["find", "product", "recommend", "need", "pain", "symptom", "problem", "medicine", "pregnant", "tired", "cream", "gel", "looking", "show", "what", "any", "children", "fatigue", "concentration", "focus", "memory", "stress", "sleep", "heavy", "legs", "pregnancy", "woman", "period"],
         "fr": ["cherche", "produit", "recommande", "besoin", "douleur", "symptôme", "problème", "médicament", "enceinte", "fatigue", "crème", "gel", "chercher", "trouvez", "avoir", "quoi", "enfants", "surmenage", "concentration", "examen", "mémoire", "stress", "sommeil", "jambes", "grossesse", "femme", "adulte", "règles"],
-        "ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض", "دواء", "حامل", "تعب", "كريم", "جل", "أريد", "اطلب", "ماذا", "للأطفال", "للحامل", "تركيز", "ارهاق", "نوم", "ضغط", "ثقل", "أرجل", "حمل", "امرأة", "عادة"]
+        "ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض", "دواء", "حامل", "تعب", "كريم", "جل", "أريد", "اطلب", "ماذا", "للأطفال", "للحامل", "تركيز", "ارهاق", "نوم", "ضغط", "ثقل", "أرجل", "حمل", "امرأة", "عادة", "دورة", "شهرية", "وجع", "مغص", "رأس", "ظهر", "مفاصل", "عضلات"]
     }
     followup_keywords = {
         "en": ["effect", "side", "dose", "how", "price", "cost", "more", "another", "details", "explain", "tell", "about", "dosage", "interaction", "under", "over", "cheaper", "expensive", "best", "recommend", "suitable", "safe", "dinars", "tnd", "counter-indications", "contraindications", "composition", "ingredients", "indications"],
         "fr": ["effet", "côté", "dose", "comment", "prix", "coût", "plus", "autre", "détails", "explique", "raconte", "sur", "posologie", "interaction", "sous", "moins", "cher", "meilleur", "recommande", "adapté", "sûr", "dinars", "tnd", "contre-indications", "composition", "ingrédients", "indications"],
-        "ar": ["تأثير", "جانب", "جرعة", "كيف", "السعر", "التكلفة", "المزيد", "آخر", "التفاصيل", "اشرح", "عن", "الجرعة", "التفاعل", "تحت", "أقل", "أرخص", "أفضل", "مناسب", "دينار", "موانع الاستعمال", "تركيبة", "مكونات"]
+        "ar": ["تأثير", "جانب", "جرعة", "كيف", "السعر", "التكلفة", "المزيد", "آخر", "التفاصيل", "اشرح", "عن", "الجرعة", "التفاعل", "تحت", "أقل", "أرخص", "أفضل", "مناسب", "دينار", "موانع الاستعمال", "تركيبة", "مكونات", "دواعي", "استعمال", "استخدام", "نصيحة", "طريقة", "كيفية", "أعراض", "جانبية", "أضرار", "فوائد"]
     }
     
     # Initialize with base detection
@@ -168,7 +175,7 @@ def process_voice(
     followup_patterns = {
         "en": [r"can i use", r"for children", r"for kids", r"suitable for", r"dosage", r"side effect", r"is it safe", r"pregnant women"],
         "fr": [r"puis-je", r"pour enfant", r"pour les petits", r"est-ce adapté", r"posologie", r"effet secondaire", r"est-ce sûr"],
-        "ar": [r"هل يمكن", r"للأطفال", r"مناسب ل", r"الجرعة", r"آثار جانبية"]
+        "ar": [r"هل يمكن", r"للأطفال", r"مناسب ل", r"الجرعة", r"آثار جانبية", r"هل هو آمن", r"للحامل", r"للرضع", r"كيف أستعمل", r"ما هي فوائد"]
     }
     
     fp_lang = detected_lang if detected_lang in followup_patterns else "en"
@@ -182,7 +189,7 @@ def process_voice(
     search_indicators = {
         "en": [r"i want (?:a |some )?products? for", r"search for", r"give me (?:a |some )?products? for", r"find", r"looking for", r"show me (?:a |some )?products? for"],
         "fr": [r"je veux (?:des |un )?produits? pour", r"cherche (?:des |un )?produits? pour", r"donne-moi (?:des |un )?produits? pour", r"montre-moi", r"trouve", r"besoin de"],
-        "ar": [r"أريد منتجات لـ", r"ابحث عن", r"أعطني", r"محتاج", r"وريني"]
+        "ar": [r"أريد منتجات لـ", r"ابحث عن", r"أعطني", r"محتاج", r"وريني", r"فتش على", r"لوج على", r"حاجتي بـ"]
     }
     
     si_lang = detected_lang if detected_lang in search_indicators else "en"
@@ -213,13 +220,14 @@ def process_voice(
 
     # 3.5 CONTEXT-AWARE FOLLOWUP (Improved Fuzzy Matching)
     mentioning_prev_product = False
-    context_words = ["this product", "that product", "it", "ce produit", "celui-ci", "celui ci", "le produit", "each", "all", "them", "every", "both", "these", "those", "tous", "chaque", "chacun"]
+    context_words = ["this product", "that product", "it", "ce produit", "celui-ci", "celui ci", "le produit", "each", "all", "them", "every", "both", "these", "those", "tous", "chaque", "chacun", "هذا المنتج", "ذلك المنتج", "هو", "هي", "إياه", "كلهم", "جميعهم", "هذين", "هذان"]
     
     def clean_text(text):
         # Basic accent removal and punctuation cleanup
         import unicodedata
         text = "".join(c for c in unicodedata.normalize('NFD', text) if unicodedata.category(c) != 'Mn')
-        return re.sub(r'[^a-z0-9 ]', ' ', text.lower())
+        # SUPPORT ARABIC: Preserve Arabic Unicode block (0600-06FF)
+        return re.sub(r'[^a-z0-9\u0600-\u06FF ]', ' ', text.lower())
 
     clean_query = clean_text(transcribed_text)
     
@@ -243,7 +251,7 @@ def process_voice(
                 print(f"[CONTEXT] Matched context word")
 
         # 3. Check for "Data Questions" (Composition, Price, etc.) - If results exist, these are usually follow-ups
-        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil", "prescription", "ordonnance"]
+        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil", "prescription", "ordonnance", "مكونات", "تركيبة", "عناصر", "دواعي", "استعمال", "موانع", "أعراض", "جانبية", "سعر", "ثمن", "تكلفة", "جرعة", "كيفية", "نصيحة", "وصفة"]
         if any(kw in transcribed_lower for kw in data_keywords):
             # If we have results and ask a data question, it's a follow-up UNLESS a new search indicator is strong
             is_followup = True
@@ -284,6 +292,8 @@ def process_voice(
             # Follow-up question starters
             "what are", "what is", "tell me", "give me", "show me",
             "for this", "about this", "for that", "about that",
+            # Arabic strong followup terms
+            "أي واحد", "أيهما", "الأول", "الثاني", "الثالث", "المكونات", "السعر", "الثمن", "الجرعة", "الفوائد", "الأعراض", "كيف", "هذا", "ذلك"
         ]
         if any(re.search(rf"\b{re.escape(term)}\b", transcribed_lower, re.I) for term in strong_followup_terms):
             is_new_search = False
@@ -362,6 +372,12 @@ def process_voice(
 
     # PHYSICAL LIMITING
     results = ava.limit_by_mode(results, current_mode)
+
+    # 4.7 UI-LANGUAGE TRANSLATION: Translate products to the selected UI language
+    ui_lang = ui_filters.get('language', 'en')
+    if results and ui_lang != "fr":
+        print(f"[VOICE] Translating {len(results)} products to UI language: {ui_lang}")
+        results = ava.translate_product_descriptions(results, ui_lang)
 
     # 5. Generate Response
     ava_response, final_lang = ava.generate_llm_response(
