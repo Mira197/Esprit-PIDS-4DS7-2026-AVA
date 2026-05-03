@@ -26,10 +26,7 @@ export const router = createBrowserRouter([
       { path: "commercial", Component: CommercialMode },
       { path: "marketing", Component: MarketingIntelligence },
       { path: "visit-intelligence", Component: VisitIntelligence },
-<<<<<<< HEAD
-=======
       { path: "bo5", Component: BO5 },
->>>>>>> origin/Mahdi
       { path: "analytics", Component: Analytics },
       { path: "crm", Component: CRMIntegration },
       { path: "reports", Component: Reports },
