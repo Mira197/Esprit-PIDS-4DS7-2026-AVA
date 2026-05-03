@@ -19,21 +19,30 @@ def generate_email_content(
     if not api_key:
         return "❌ API key Groq manquante."
 
+    lang_instruction = {
+        "français":  "IMPORTANT: Rédige EXCLUSIVEMENT en français. Chaque mot doit être en français.",
+        "english":   "IMPORTANT: Write EXCLUSIVELY in English. Every single word must be in English.",
+        "العربية":   "مهم جداً: اكتب البريد الإلكتروني بالكامل باللغة العربية فقط.",
+    }.get(language, f"IMPORTANT: Rédige EXCLUSIVEMENT en {language}.")
+
     prompt = f"""Tu es un expert marketing pharmaceutique de la marque VITAL SA.
+
+{lang_instruction}
 
 Rédige un email professionnel destiné à un(e) {target} pour présenter le produit suivant :
 
 Produit: {product_name}
-Langue: {language}
+Langue cible: {language}
 
 L'email doit :
-- Avoir une salutation formelle adaptée (ex: "Madame, Monsieur le Docteur,")
+- Avoir une salutation formelle adaptée à la langue {language}
 - Être professionnel et concis (5-8 lignes)
 - Présenter brièvement le produit et ses bénéfices clés
-- Inclure un appel à l'action clair (ex: demander une réunion, consulter la fiche produit)
+- Inclure un appel à l'action clair
 - Se terminer par une formule de politesse professionnelle
 - Utiliser un ton formel
 
+{lang_instruction}
 Réponds UNIQUEMENT avec le contenu de l'email, sans introduction ni explication.
 """
 
@@ -44,10 +53,7 @@ Réponds UNIQUEMENT avec le contenu de l'email, sans introduction ni explication
             messages=[
                 {
                     "role": "system",
-                    "content": (
-                        "Tu es un expert marketing pharmaceutique. "
-                        "Tu rédiges des emails professionnels clairs et percutants."
-                    ),
+                    "content": f"Tu es un expert marketing pharmaceutique. Tu rédiges des emails professionnels clairs et percutants. Tu réponds TOUJOURS dans la langue demandée : {language}.",
                 },
                 {"role": "user", "content": prompt},
             ],

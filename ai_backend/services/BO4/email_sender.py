@@ -1,3 +1,4 @@
+# ai_backend/services/BO4/email_sender.py
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -8,48 +9,44 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-def send_email(to_email, subject, body, attachment_path=None):
+def send_email(to_email: str, subject: str, body: str,
+               attachment_path: str = None, cc_emails: list = None) -> bool | str:
 
-    sender_email = os.getenv("EMAIL_SENDER")
+    sender_email    = os.getenv("EMAIL_SENDER")
     sender_password = os.getenv("EMAIL_PASSWORD")
 
     if not sender_email or not sender_password:
         return "❌ Email config manquante (.env)"
 
+    cc_emails = cc_emails or []
+
     msg = MIMEMultipart()
     msg["Subject"] = subject
-    msg["From"] = sender_email
-    msg["To"] = to_email
+    msg["From"]    = sender_email
+    msg["To"]      = to_email
+    if cc_emails:
+        msg["Cc"]  = ", ".join(cc_emails)
 
-    # ✉️ contenu texte
-    msg.attach(MIMEText(body, "plain"))
+    msg.attach(MIMEText(body, "plain", "utf-8"))
 
-    # 📎 pièce jointe
     if attachment_path and os.path.exists(attachment_path):
         try:
             with open(attachment_path, "rb") as f:
                 part = MIMEBase("application", "octet-stream")
                 part.set_payload(f.read())
-
             encoders.encode_base64(part)
-            part.add_header(
-                "Content-Disposition",
-                f"attachment; filename={os.path.basename(attachment_path)}"
-            )
-
+            part.add_header("Content-Disposition", f"attachment; filename={os.path.basename(attachment_path)}")
             msg.attach(part)
-
         except Exception as e:
             return f"❌ erreur fichier: {str(e)}"
 
     try:
+        all_recipients = [to_email] + cc_emails
         server = smtplib.SMTP("smtp.gmail.com", 587)
         server.starttls()
         server.login(sender_email, sender_password)
-        server.send_message(msg)
+        server.sendmail(sender_email, all_recipients, msg.as_string())
         server.quit()
-
         return True
-
     except Exception as e:
-        return f"❌ erreur: {str(e)}"
+        return f"❌ erreur SMTP: {str(e)}"

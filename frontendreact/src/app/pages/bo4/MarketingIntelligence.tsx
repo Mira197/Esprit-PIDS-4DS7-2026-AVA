@@ -1,10 +1,12 @@
-import { Sparkles, Image as ImageIcon, Users, CheckCircle2, Globe, FileText, Mail, Copy, Loader2, Wand2, SendHorizonal } from 'lucide-react';
-import { useState } from 'react';
+import { Sparkles, Image as ImageIcon, Users, CheckCircle2, Globe, FileText, Mail, Copy, Loader2, Wand2, SendHorizonal, ChevronDown, UserCheck } from 'lucide-react';
+import { useState, useEffect } from 'react';
 
 const campaignTargets = ['Doctor', 'Pharmacist', 'Specialist', 'Hospital Administrator'];
 const languages = ['English', 'French', 'Arabic'];
 const tones = ['Professionnel & inspirant', 'Chaleureux & bienveillant', 'Dynamique & motivant'];
 const langMap: Record<string, string> = { English: 'english', French: 'français', Arabic: 'العربية' };
+const langFlag: Record<string, string> = { English: '🇬🇧', French: '🇫🇷', Arabic: '🇸🇦' };
+const langLabel: Record<string, string> = { English: 'English', French: 'Français', Arabic: 'عربي' };
 
 // ✅ Use relative path → Vite proxy forwards to Express :3001
 const API_BASE = "/api/bo4";
@@ -65,6 +67,38 @@ export function MarketingIntelligence() {
   const [sendLoading, setSendLoading]           = useState(false);
   const [sendSuccess, setSendSuccess]           = useState(false);
   const [sendError, setSendError]               = useState('');
+
+  // ── Doctor selector from MongoDB ─────────────────────────────────────────
+  const [specialties, setSpecialties]           = useState<string[]>([]);
+  const [selectedSpecialty, setSelectedSpecialty] = useState('');
+  const [doctors, setDoctors]                   = useState<{name:string,email:string,specialty:string}[]>([]);
+  const [selectedDoctors, setSelectedDoctors]   = useState<string[]>([]); // CC emails
+  const [doctorsLoading, setDoctorsLoading]     = useState(false);
+
+  // Load specialties on mount
+  useEffect(() => {
+    fetch('/api/doctors/specialties')
+      .then(r => r.json())
+      .then(d => { if (d.success) setSpecialties(d.specialties); })
+      .catch(() => {});
+  }, []);
+
+  // Load doctors when specialty changes
+  useEffect(() => {
+    if (!selectedSpecialty) { setDoctors([]); setSelectedDoctors([]); return; }
+    setDoctorsLoading(true);
+    fetch(`/api/doctors?specialty=${encodeURIComponent(selectedSpecialty)}`)
+      .then(r => r.json())
+      .then(d => { if (d.success) setDoctors(d.doctors); setSelectedDoctors([]); })
+      .catch(() => {})
+      .finally(() => setDoctorsLoading(false));
+  }, [selectedSpecialty]);
+
+  const toggleDoctor = (email: string) => {
+    setSelectedDoctors(prev =>
+      prev.includes(email) ? prev.filter(e => e !== email) : [...prev, email]
+    );
+  };
 
   const handleGenerateCaption = async () => {
     if (!productName.trim()) return;
@@ -142,8 +176,12 @@ export function MarketingIntelligence() {
 
   // ── Envoi manuel déclenché par le bouton "Envoyer" ──────────────────────────
   const handleSendEmail = async () => {
-    if (!doctorEmail.trim()) { setSendError("Veuillez saisir l'adresse email du docteur."); return; }
+    const primaryEmail = doctorEmail.trim() || selectedDoctors[0] || '';
+    const ccEmails     = selectedDoctors.filter(e => e !== primaryEmail);
+
+    if (!primaryEmail) { setSendError("Veuillez saisir ou sélectionner un email."); return; }
     if (!generatedEmail.trim()) { setSendError("Veuillez d'abord générer un email."); return; }
+
     setSendLoading(true); setSendError(''); setSendSuccess(false);
     try {
       const data = await safeFetch(`${API_BASE}/email`, {
@@ -153,8 +191,8 @@ export function MarketingIntelligence() {
           product:     emailProduct.trim(),
           target:      selectedTarget,
           language:    langMap[selectedLanguage] || 'français',
-          doctorEmail: doctorEmail.trim(),
-          // On envoie le contenu édité par l'utilisateur
+          doctorEmail: primaryEmail,
+          ccEmails:    ccEmails,          // ← CC list
           emailBody:   generatedEmail.trim(),
         }),
       });
@@ -223,7 +261,7 @@ export function MarketingIntelligence() {
             <div className="flex items-center gap-2 mb-4"><Globe className="w-5 h-5 text-[#20AA99]" /><h3 className="text-lg font-semibold text-[#2F748E]">Language</h3></div>
             <div className="space-y-2">
               {languages.map(l => (
-                <button key={l} onClick={() => setSelectedLanguage(l)} className={`w-full p-3 rounded-lg text-left transition-all font-medium ${selectedLanguage===l?'bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white shadow-lg':'bg-[#F4FBFF] text-[#2F748E] hover:bg-white'}`}>{l}</button>
+                <button key={l} onClick={() => setSelectedLanguage(l)} className={`w-full p-3 rounded-lg text-left transition-all font-medium ${selectedLanguage===l?'bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white shadow-lg':'bg-[#F4FBFF] text-[#2F748E] hover:bg-white'}`}>{langFlag[l]} {langLabel[l]}</button>
               ))}
             </div>
           </div>
@@ -300,14 +338,111 @@ export function MarketingIntelligence() {
             <div className={card}>
               <div className="flex items-center gap-2 mb-4"><Mail className="w-5 h-5 text-[#20AA99]" /><h3 className="text-lg font-semibold text-[#2F748E]">Email Marketing</h3></div>
               <div className="space-y-4 mb-4">
+
+                {/* Product */}
                 <div>
                   <label className="block text-sm font-medium text-[#2F748E] mb-2">Product Name</label>
                   <input type="text" value={emailProduct} onChange={e=>setEmailProduct(e.target.value)} placeholder="Enter product name..." className={inputCls}/>
                 </div>
+
+                {/* Specialty selector */}
                 <div>
-                  <label className="block text-sm font-medium text-[#2F748E] mb-2">Doctor's Email <span className="text-[#2F748E]/40 font-normal">(optional)</span></label>
-                  <input type="email" value={doctorEmail} onChange={e=>setDoctorEmail(e.target.value)} placeholder="doctor@example.com" className={inputCls}/>
+                  <label className="block text-sm font-medium text-[#2F748E] mb-2">
+                    <UserCheck className="w-4 h-4 inline mr-1 text-[#20AA99]" />
+                    Filter by Specialty
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={selectedSpecialty}
+                      onChange={e => setSelectedSpecialty(e.target.value)}
+                      className={`${inputCls} appearance-none pr-10`}
+                    >
+                      <option value="">-- Select specialty --</option>
+                      {specialties.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                    <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2F748E]/40 pointer-events-none" />
+                  </div>
                 </div>
+
+                {/* Doctor list with checkboxes */}
+                {selectedSpecialty && (
+                  <div>
+                    <label className="block text-sm font-medium text-[#2F748E] mb-2">
+                      Select Recipients
+                      {selectedDoctors.length > 0 && (
+                        <span className="ml-2 text-xs bg-[#20AA99]/20 text-[#20AA99] px-2 py-0.5 rounded-full">{selectedDoctors.length} selected</span>
+                      )}
+                    </label>
+                    {doctorsLoading ? (
+                      <div className="flex items-center gap-2 text-sm text-[#2F748E]/60 p-3">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#20AA99]" /> Loading doctors...
+                      </div>
+                    ) : doctors.length === 0 ? (
+                      <p className="text-sm text-[#2F748E]/50 p-3 bg-[#F4FBFF] rounded-lg">No doctors found for this specialty.</p>
+                    ) : (
+                      <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                        {/* Select all */}
+                        <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-[#F4FBFF] cursor-pointer border border-[#20AA99]/20">
+                          <input
+                            type="checkbox"
+                            checked={selectedDoctors.length === doctors.length && doctors.length > 0}
+                            onChange={() => setSelectedDoctors(
+                              selectedDoctors.length === doctors.length ? [] : doctors.map(d => d.email)
+                            )}
+                            className="w-4 h-4 accent-[#20AA99]"
+                          />
+                          <span className="text-xs font-semibold text-[#20AA99]">Select All ({doctors.length})</span>
+                        </label>
+                        {/* Individual doctors */}
+                        {doctors.map(doc => (
+                          <label key={doc.email} className={`flex items-center gap-3 p-2.5 rounded-lg cursor-pointer border transition-all ${selectedDoctors.includes(doc.email)?'bg-[#20AA99]/10 border-[#20AA99]/40':'hover:bg-[#F4FBFF] border-transparent'}`}>
+                            <input
+                              type="checkbox"
+                              checked={selectedDoctors.includes(doc.email)}
+                              onChange={() => toggleDoctor(doc.email)}
+                              className="w-4 h-4 accent-[#20AA99]"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-medium text-[#2F748E] truncate">{doc.name}</p>
+                              <p className="text-xs text-[#2F748E]/50 truncate">{doc.email}</p>
+                            </div>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TO: primary email */}
+                <div>
+                  <label className="block text-sm font-medium text-[#2F748E] mb-2">
+                    To: <span className="text-[#2F748E]/40 font-normal">(or type manually)</span>
+                  </label>
+                  <input
+                    type="email"
+                    value={doctorEmail}
+                    onChange={e=>setDoctorEmail(e.target.value)}
+                    placeholder="doctor@example.com"
+                    className={inputCls}
+                  />
+                </div>
+
+                {/* CC preview */}
+                {selectedDoctors.length > 0 && (
+                  <div className="p-3 rounded-lg bg-[#F4FBFF] border border-[#20AA99]/20">
+                    <p className="text-xs font-medium text-[#2F748E] mb-1">
+                      CC: <span className="text-[#20AA99]">{selectedDoctors.length} doctor(s)</span>
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {selectedDoctors.map(email => (
+                        <span key={email} className="text-xs bg-[#20AA99]/10 text-[#2F748E] px-2 py-0.5 rounded-full border border-[#20AA99]/20">
+                          {doctors.find(d=>d.email===email)?.name || email}
+                          <button onClick={() => toggleDoctor(email)} className="ml-1 text-[#20AA99]/60 hover:text-red-400">×</button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               {emailError && (
               <div className={`mb-4 p-3 rounded-lg text-sm break-all border ${
