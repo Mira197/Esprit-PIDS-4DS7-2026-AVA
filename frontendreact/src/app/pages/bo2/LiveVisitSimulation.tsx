@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, type FormEvent, type ReactNode } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Mic, MicOff, MessageSquare, ShieldCheck, Zap,
@@ -7,6 +8,7 @@ import {
   CheckCircle, ChevronDown, ChevronUp, Download, X, Menu
 } from 'lucide-react';
 import avaDoctorImage from '../../../assets/avaDoctor.png';
+import { requestAvatarTalk } from '../../services/avatarService';
 // ─── CONSTANTS ──────────────────────────────────────────────────────────────
 
 type Stage = { key: string; label: string; short: string };
@@ -50,8 +52,8 @@ function getObjectionInfo(o: string): ObjectionInfo {
 
 const KPI_DATA = [
   { label: 'Précision Scient.', value: 92, color: '#20AA99', textColor: 'text-teal-600' },
-  { label: 'Argumentation Sales', value: 78, color: '#3b82f6', textColor: 'text-blue-600' },
-  { label: 'Engagement', value: 85, color: '#8b5cf6', textColor: 'text-purple-600' },
+  { label: 'Gestion Objections (A-C-R-V)', value: 75, color: '#ef4444' },
+  { label: 'Adaptation Médecin (SONCAS)', value: 80, color: '#6366f1' },
 ];
 
 const AI_SUGGESTIONS = [
@@ -60,12 +62,8 @@ const AI_SUGGESTIONS = [
   "Soulignez le taux de sécurité de 98,5% spécifiquement chez les patients de plus de 75 ans.",
 ];
 
-// Prefer the Node backend proxy, then fall back to the Python bridge.
-// This avoids a hard dependency on the browser reaching 127.0.0.1:8001 directly.
-const API_BASES = [
-  import.meta.env.VITE_BO2_API_BASE || 'http://127.0.0.1:5000/api/bo2-simulation',
-  'http://127.0.0.1:8001/bo2',
-];
+// Use the Node backend proxy only. It already forwards to the Python bridge.
+const API_BASE = import.meta.env.VITE_BO2_API_BASE || 'http://127.0.0.1:5000/api/bo2-simulation';
 
 // Grid columns helper based on sidebar collapse state and screen size
 function getGridColumns(sidebarCollapsed: boolean): string {
@@ -82,32 +80,21 @@ const ELEVENLABS_VOICE_IDS: Record<string, string> = {
   AR: 'EXAVITQu4vr4xnSDxMaL', // fallback — swap for Arabic voice ID if available
 };
 
+const ENABLE_ELEVENLABS = import.meta.env.VITE_ENABLE_ELEVENLABS === 'true';
+
 async function apiPost<T>(path: string, body: unknown): Promise<T> {
-  let lastError: unknown = null;
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
 
-  for (const base of API_BASES) {
-    try {
-      const res = await fetch(`${base}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body ?? {}),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || data?.detail || 'API error');
-      }
-
-      return data as T;
-    } catch (err) {
-      lastError = err;
-      if (base !== API_BASES[API_BASES.length - 1]) {
-        continue;
-      }
-    }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || data?.detail || 'API error');
   }
 
-  throw lastError instanceof Error ? lastError : new Error('API error');
+  return data as T;
 }
 
 // ─── STT — Groq Whisper ──────────────────────────────────────────────────────
@@ -173,7 +160,7 @@ async function synthesizeElevenLabs(
 // gTTS fallback: call the backend bridge which reuses the Python gTTS logic
 async function synthesizeGTTS(text: string, lang: string): Promise<ArrayBuffer | null> {
   try {
-    const res = await fetch(`${API_BASES[0]}/tts`, {
+    const res = await fetch(`${API_BASE}/tts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, language: lang }),
@@ -212,12 +199,15 @@ async function speak(
   let usedMethod = '';
 
   // 1. Try ElevenLabs
-  if (elevenLabsKey) {
+  if (ENABLE_ELEVENLABS && elevenLabsKey) {
     try {
       buffer = await synthesizeElevenLabs(text, lang, elevenLabsKey);
       usedMethod = 'ElevenLabs';
     } catch (e) {
-      console.warn('ElevenLabs TTS failed, falling back to gTTS:', e);
+      const message = e instanceof Error ? e.message : String(e);
+      if (!message.includes('missing_permissions')) {
+        console.warn('ElevenLabs TTS failed, falling back to gTTS:', e);
+      }
     }
   }
 
@@ -330,6 +320,134 @@ export default function LiveVisitSimulation() {
     sentiment_score?: number | null;
     patient_segment?: string | null;
   };
+
+  // Helper: ensure visits are not scheduled on Sundays (day 0)
+  function getNextValidVisitDate(date: Date): Date {
+    const d = new Date(date);
+    if (d.getDay() === 0) {
+      // If Sunday, move to Monday
+      d.setDate(d.getDate() + 1);
+    }
+    return d;
+  }
+
+  // Helper: add days to a date while skipping Sundays
+  function addDaysSkippingSunday(startDate: Date, daysToAdd: number): Date {
+    const date = new Date(startDate);
+    date.setDate(date.getDate() + daysToAdd);
+
+    // Si dimanche → passer à lundi
+    if (date.getDay() === 0) {
+      date.setDate(date.getDate() + 1);
+    }
+
+    return date;
+  }
+
+  // Compute real duration (minutes) from message timestamps
+  function computeRealDuration(messages: { ts: string }[]) {
+    if (!messages || messages.length < 2) return 0;
+    const parse = (t: string) => {
+      const [h, m] = t.split(':').map(Number);
+      return h * 60 + m;
+    };
+    const start = parse(messages[0].ts);
+    const end = parse(messages[messages.length - 1].ts);
+    return Math.max(0, end - start);
+  }
+
+  // Compute start/end time range from messages
+  function computeTimeRange(messages: { ts: string }[]) {
+    if (!messages.length) return { start: null as string | null, end: null as string | null };
+    return { start: messages[0].ts, end: messages[messages.length - 1].ts };
+  }
+
+  // Download CRM as JSON and also export a compact CRM PDF summary
+  const downloadCrmData = async () => {
+    try {
+      const crm = {
+        sessionId,
+        doctorName,
+        currentStage,
+        score,
+        engagementObtained,
+        visitFinished,
+        objections,
+        profile: {
+          specialty, need, timePressure, style, patientSegment,
+        },
+        productInfo,
+        sentimentScore,
+        messages,
+        generatedAt: new Date().toISOString(),
+      };
+
+      // Download JSON
+      const blob = new Blob([JSON.stringify(crm, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `AVA_CRM_${sessionId || 'session'}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      // Also create a compact PDF summary
+      try {
+        const jsPDFModule = await import('jspdf');
+        const jsPDF = jsPDFModule?.jsPDF || jsPDFModule?.default || jsPDFModule;
+        const html2canvas = (await import('html2canvas')).default;
+
+        const wrap = document.createElement('div');
+        wrap.style.width = '760px';
+        wrap.style.padding = '20px';
+        wrap.style.boxSizing = 'border-box';
+        wrap.style.background = '#ffffff';
+        wrap.style.fontFamily = "Inter, 'Helvetica Neue', Arial, sans-serif";
+        wrap.style.color = '#0f172a';
+        wrap.style.border = '1px solid #eef2ff';
+        wrap.style.borderRadius = '8px';
+
+        wrap.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+            <div>
+              <div style="font-weight:800;font-size:18px">CRM · AVA</div>
+              <div style="font-size:12px;color:#6b7280">${new Date().toLocaleString()}</div>
+            </div>
+            <div style="text-align:right;font-size:12px;color:#6b7280">Médecin: ${doctorName}</div>
+          </div>
+          <div style="margin-top:8px;font-size:13px">
+            <div><strong>Session:</strong> ${sessionId || '—'}</div>
+            <div><strong>Étape:</strong> ${currentStage}</div>
+            <div><strong>Score:</strong> ${score.toFixed?.(1) ?? score}</div>
+            <div><strong>Engagement obtenu:</strong> ${engagementObtained ? 'Oui' : 'Non'}</div>
+            <div style="margin-top:8px"><strong>Profil:</strong></div>
+            <div style="margin-left:10px;font-size:12px;color:#374151">Spécialité: ${specialty || '—'}</div>
+            <div style="margin-left:10px;font-size:12px;color:#374151">Besoin: ${need || '—'}</div>
+            <div style="margin-left:10px;font-size:12px;color:#374151">Segment patient: ${patientSegment || '—'}</div>
+            <div style="margin-top:8px"><strong>Objections:</strong></div>
+            <div style="margin-left:10px;font-size:12px;color:#374151">${objections && objections.length ? objections.join(', ') : '—'}</div>
+          </div>
+        `;
+
+        document.body.appendChild(wrap);
+        const canvas = await html2canvas(wrap, { scale: 2 });
+        const imgData = canvas.toDataURL('image/png');
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const pdfWidth = pdf.internal.pageSize.getWidth();
+        const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+        pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+        pdf.save(`AVA_CRM_${sessionId || 'session'}.pdf`);
+        document.body.removeChild(wrap);
+      } catch (e) {
+        console.warn('CRM PDF generation failed:', e);
+      }
+    } catch (err) {
+      console.error('CRM download error:', err);
+      alert('Erreur lors du téléchargement CRM. Voir la console.');
+    }
+  };
   type BridgeProductInfo = { product_name?: string | null; key_benefits?: string | null };
   type BridgeState = {
     stage: string; score: number; engagement_obtained: boolean; visit_finished: boolean;
@@ -356,6 +474,12 @@ export default function LiveVisitSimulation() {
   const [completedStages, setCompletedStages] = useState<Set<string>>(new Set());
   const [language, setLanguage] = useState<string>('FR');
   const [sessionTime, setSessionTime] = useState<number>(0);
+  const [visitDuration, setVisitDuration] = useState<number>(90 * 60); // seconds, default 90 minutes
+  const [visitStartTime, setVisitStartTime] = useState<string | null>(null); // HH:MM
+  const [visitEndTime, setVisitEndTime] = useState<string | null>(null); // HH:MM
+  const [sessionStartDate, setSessionStartDate] = useState<Date | null>(null); // ✅ Real session date
+  const [nextVisit, setNextVisit] = useState<string | null>(null);
+  const [visitDate, setVisitDate] = useState<string>(() => getNextValidVisitDate(new Date()).toLocaleDateString('fr-FR'));
   const [score, setScore] = useState<number>(0);
   const [engagementObtained, setEngagement] = useState<boolean>(false);
   const [visitFinished, setVisitFinished] = useState<boolean>(false);
@@ -375,6 +499,10 @@ export default function LiveVisitSimulation() {
   const [waveHeights, setWaveHeights] = useState<number[]>(Array.from({ length: 20 }, () => 10));
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [didSourceUrl, setDidSourceUrl] = useState<string>('');
+  const [avatarVideoUrl, setAvatarVideoUrl] = useState<string | null>(null);
+  const [avatarLoading, setAvatarLoading] = useState<boolean>(false);
+  const [avatarStatus, setAvatarStatus] = useState<string>('Avatar prêt');
 
   // ── NEW: API Keys + STT/TTS state ─────────────────────────────────────────
   const [groqApiKey, setGroqApiKey] = useState<string>('');
@@ -390,6 +518,7 @@ export default function LiveVisitSimulation() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const avatarVideoRef = useRef<HTMLVideoElement | null>(null);
   const sidebarRef = useRef<HTMLDivElement | null>(null);
   const touchStartX = useRef<number | null>(null); // pour le swipe
 
@@ -418,9 +547,10 @@ export default function LiveVisitSimulation() {
 
   // ── Timers + animations ────────────────────────────────────────────────────
   useEffect(() => {
+    if (visitFinished) return;
     const t = setInterval(() => setSessionTime(s => s + 1), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [visitFinished]);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -433,6 +563,32 @@ export default function LiveVisitSimulation() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
+
+  // Auto-update visit duration and time range from actual messages
+  useEffect(() => {
+    if (!messages.length || !sessionStartDate) return;
+
+    const range = computeTimeRange(messages);
+
+    // ✅ Date FIXE (pas recalculée à chaque fois)
+    const validDate = getNextValidVisitDate(sessionStartDate);
+
+    setVisitDate(validDate.toLocaleDateString('fr-FR'));
+
+    setVisitStartTime(range.start);
+    setVisitEndTime(range.end);
+
+    // durée réelle (chrono)
+    setVisitDuration(sessionTime);
+  }, [messages, sessionTime, sessionStartDate]);
+
+  useEffect(() => {
+    if (!avatarVideoUrl) return;
+    const video = avatarVideoRef.current;
+    if (!video) return;
+    video.load();
+    video.play().catch(() => undefined);
+  }, [avatarVideoUrl]);
 
   useEffect(() => {
     const t = setInterval(() => setSuggestionIdx(i => (i + 1) % AI_SUGGESTIONS.length), 8000);
@@ -472,10 +628,56 @@ export default function LiveVisitSimulation() {
     });
   };
 
+  const triggerAvatarTalk = async (text: string) => {
+    const cleaned = text.trim();
+    if (!cleaned) return;
+
+    setAvatarLoading(true);
+    setAvatarStatus("Génération avatar...");
+
+    try {
+      const res = await fetch("http://127.0.0.1:5000/avatar/talk", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ text: cleaned })
+      });
+
+      const data = await res.json();
+
+      console.log("🎥 VIDEO RESPONSE =", data);
+
+      if (data.video_url) {
+        // 🎥 Use backend proxy to bypass CORS
+        const s3Url = data.video_url;
+        const proxyUrl = `http://127.0.0.1:5000/avatar/video-proxy?url=${encodeURIComponent(s3Url)}`;
+
+        setAvatarVideoUrl(proxyUrl);
+
+        setTimeout(() => {
+          avatarVideoRef.current?.load();
+          avatarVideoRef.current?.play().catch(e => console.warn("Play failed:", e));
+        }, 100);
+
+        setAvatarStatus("Avatar prêt");
+      } else {
+        setAvatarStatus("Pas de vidéo");
+      }
+
+    } catch (e) {
+      console.error(e);
+      setAvatarStatus("Erreur avatar");
+    } finally {
+      setAvatarLoading(false);
+    }
+  };
+
   // ── Load API Keys from .env.local on component mount ─────────────────────
   useEffect(() => {
     const groqKey = import.meta.env.VITE_GROQ_API_KEY_BO2;
     const elevenLabsKey = import.meta.env.VITE_ELEVENLABS_API_KEY_BO2;
+    const didSource = import.meta.env.VITE_DID_SOURCE_URL;
     if (groqKey) {
       setGroqApiKey(groqKey);
       console.log('✅ Groq Whisper API key loaded');
@@ -487,6 +689,12 @@ export default function LiveVisitSimulation() {
       console.log('✅ ElevenLabs API key loaded');
     } else {
       console.warn('⚠️ VITE_ELEVENLABS_API_KEY_BO2 not found in .env.local');
+    }
+    if (didSource) {
+      setDidSourceUrl(didSource);
+      console.log('✅ D-ID source URL loaded');
+    } else {
+      console.warn('⚠️ VITE_DID_SOURCE_URL not found in .env.local, using public fallback source');
     }
   }, []);
 
@@ -581,7 +789,14 @@ export default function LiveVisitSimulation() {
     if (!outgoing.trim() || isTyping || visitFinished || !sessionId) return;
     const ts = nowTs();
     const newMsg: Message = { id: Date.now(), sender: 'rep', text: outgoing, stage: currentStage, ts };
-    setMessages(m => [...m, newMsg]);
+    setMessages(m => {
+      const updated = [...m, newMsg];
+      // ✅ Initialize session date on first message
+      if (updated.length === 1 && !sessionStartDate) {
+        setSessionStartDate(new Date());
+      }
+      return updated;
+    });
     setInputText('');
     setIsTyping(true);
     try {
@@ -591,12 +806,10 @@ export default function LiveVisitSimulation() {
       console.log('✅ Chat response:', data);
       const assistantMsg = assistantToMessage(data.assistant_message);
       setMessages(m => [...m, assistantMsg]);
+      // parsing removed; we'll compute real duration and times from messages in an effect
       applyServerState(data.state);
       setSentiment(prev => Math.min(1, prev + 0.02));
-      // TTS: ElevenLabs → gTTS fallback (mirrors Streamlit tts_gen + autoplay)
-      const ttsLang = (data.state.profile?.language || language).toUpperCase();
-      speak(assistantMsg.text, ttsLang, elevenLabsKey, isMuted, audioCtxRef)
-        .then(() => setTtsStatus(elevenLabsKey ? 'ElevenLabs' : 'gTTS'));
+      void triggerAvatarTalk(assistantMsg.text);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error('❌ Chat error:', msg);
@@ -629,11 +842,187 @@ export default function LiveVisitSimulation() {
       const assistantMsg = assistantToMessage(data.assistant_message);
       setMessages(m => [...m, assistantMsg]);
       applyServerState(data.state);
-      speak(assistantMsg.text, language, elevenLabsKey, isMuted, audioCtxRef);
+      void triggerAvatarTalk(assistantMsg.text);
     } catch (e) {
       setApiError(e instanceof Error ? e.message : String(e));
     } finally {
       setIsTyping(false);
+    }
+  };
+
+  // Generate a modern, polished PDF of the conversation
+  const downloadConversationPDF = async () => {
+    if (!messages || messages.length === 0) return;
+    try {
+      const jsPDFModule = await import('jspdf');
+      const jsPDF = jsPDFModule?.jsPDF || jsPDFModule?.default || jsPDFModule;
+      const html2canvas = (await import('html2canvas')).default;
+
+      // Build a printable container off-DOM with modern styles
+      const wrap = document.createElement('div');
+      wrap.style.width = '900px';
+      wrap.style.padding = '0';
+      wrap.style.boxSizing = 'border-box';
+      wrap.style.background = '#f8fafc';
+      wrap.style.fontFamily = "Inter, 'Helvetica Neue', Arial, sans-serif";
+      wrap.style.color = '#0f172a';
+      wrap.style.borderRadius = '12px';
+      wrap.style.overflow = 'hidden';
+
+      // Inner card
+      const card = document.createElement('div');
+      card.style.margin = '28px auto';
+      card.style.width = 'calc(100% - 56px)';
+      card.style.background = '#ffffff';
+      card.style.borderRadius = '10px';
+      card.style.boxShadow = '0 8px 30px rgba(15,23,42,0.06)';
+      card.style.overflow = 'hidden';
+
+      // Top bar with gradient and logo
+      const topBar = document.createElement('div');
+      topBar.style.display = 'flex';
+      topBar.style.justifyContent = 'space-between';
+      topBar.style.alignItems = 'center';
+      topBar.style.padding = '18px 22px';
+      topBar.style.background = 'linear-gradient(90deg,#0ea5a4,#3b82f6)';
+      topBar.style.color = '#fff';
+
+      const left = document.createElement('div');
+      left.style.display = 'flex';
+      left.style.alignItems = 'center';
+      left.style.gap = '12px';
+
+      const logo = document.createElement('img');
+      logo.src = avaDoctorImage;
+      logo.style.width = '48px';
+      logo.style.height = '48px';
+      logo.style.borderRadius = '8px';
+      logo.style.objectFit = 'cover';
+      logo.alt = 'AVA';
+
+      const titleWrap = document.createElement('div');
+      titleWrap.innerHTML = `<div style="font-size:18px;font-weight:800;line-height:1">Conversation AVA</div><div style="font-size:12px;opacity:0.92">Visite médicale · ${new Date().toLocaleString()}</div>`;
+
+      left.appendChild(logo);
+      left.appendChild(titleWrap);
+
+      const right = document.createElement('div');
+      right.style.textAlign = 'right';
+      right.innerHTML = `<div style="font-size:13px;font-weight:700">Dr. ${doctorName}</div><div style="font-size:12px;opacity:0.9">Session: ${sessionId || '—'}</div>`;
+
+      topBar.appendChild(left);
+      topBar.appendChild(right);
+
+      // Content area
+      const content = document.createElement('div');
+      content.style.padding = '22px';
+      content.style.display = 'flex';
+      content.style.flexDirection = 'column';
+      content.style.gap = '14px';
+
+      // Add a short summary row
+      const summary = document.createElement('div');
+      summary.style.display = 'flex';
+      summary.style.gap = '12px';
+      summary.style.alignItems = 'center';
+
+      const badge = (text: string, bg: string) => {
+        const b = document.createElement('div');
+        b.style.padding = '6px 10px';
+        b.style.borderRadius = '999px';
+        b.style.background = bg;
+        b.style.color = '#012';
+        b.style.fontSize = '12px';
+        b.style.fontWeight = '700';
+        b.innerText = text;
+        return b;
+      };
+
+      summary.appendChild(badge(`Score ${Math.round((score/10)*100)}%`, '#ecfeff'));
+      summary.appendChild(badge(engagementObtained ? 'Engagement obtenu' : 'Pas d’engagement', '#fff7ed'));
+      summary.appendChild(badge(`Objections: ${objections.length}`, '#eef2ff'));
+      content.appendChild(summary);
+
+      // Conversation list
+      const conv = document.createElement('div');
+      conv.style.display = 'flex';
+      conv.style.flexDirection = 'column';
+      conv.style.gap = '12px';
+
+      messages.forEach(m => {
+        const row = document.createElement('div');
+        row.style.display = 'flex';
+        row.style.gap = '12px';
+        row.style.alignItems = 'flex-start';
+
+        const avatar = document.createElement('div');
+        avatar.style.width = '40px';
+        avatar.style.height = '40px';
+        avatar.style.borderRadius = '10px';
+        avatar.style.display = 'flex';
+        avatar.style.alignItems = 'center';
+        avatar.style.justifyContent = 'center';
+        avatar.style.fontWeight = '800';
+        avatar.style.color = '#fff';
+        avatar.style.flexShrink = '0';
+        if (m.sender === 'rep') {
+          avatar.style.background = '#10b981';
+          avatar.innerText = (doctorName || 'Dr').split(' ')[0].slice(0,2).toUpperCase();
+        } else {
+          avatar.style.background = '#3b82f6';
+          avatar.innerText = 'AVA';
+        }
+
+        const bubble = document.createElement('div');
+        bubble.style.padding = '12px 14px';
+        bubble.style.borderRadius = '12px';
+        bubble.style.maxWidth = '760px';
+        bubble.style.fontSize = '13px';
+        bubble.style.lineHeight = '1.5';
+        bubble.style.boxShadow = '0 6px 20px rgba(2,6,23,0.06)';
+        bubble.style.background = m.sender === 'rep' ? '#ecfdf5' : '#eff6ff';
+        bubble.style.border = '1px solid rgba(15,23,42,0.04)';
+        bubble.style.color = '#0f172a';
+        bubble.innerText = m.text;
+
+        const meta = document.createElement('div');
+        meta.style.fontSize = '11px';
+        meta.style.color = '#6b7280';
+        meta.style.marginTop = '6px';
+        meta.innerText = `${m.sender === 'rep' ? doctorName : 'AVA'} · ${m.ts}`;
+
+        const col = document.createElement('div');
+        col.style.display = 'flex';
+        col.style.flexDirection = 'column';
+        col.appendChild(bubble);
+        col.appendChild(meta);
+
+        row.appendChild(avatar);
+        row.appendChild(col);
+        conv.appendChild(row);
+      });
+
+      content.appendChild(conv);
+      card.appendChild(topBar);
+      card.appendChild(content);
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+
+      // Render to canvas and export PDF (fit width)
+      const canvas = await html2canvas(wrap, { scale: 2 });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+      pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+      const filename = `AVA_Conversation_${new Date().toISOString().replace(/[:.]/g, '-')}.pdf`;
+      pdf.save(filename);
+
+      // Cleanup
+      document.body.removeChild(wrap);
+    } catch (err) {
+      console.error('PDF generation error:', err);
+      alert('Erreur lors de la génération du PDF. Voir la console.');
     }
   };
 
@@ -960,12 +1349,32 @@ export default function LiveVisitSimulation() {
                   <SidebarPanel title="Calendrier Intelligent" defaultOpen={false}>
                     <div style={{ background: 'rgba(255,255,255,0.7)', border: '1px solid rgba(32,170,153,0.10)', borderRadius: 14, padding: 12 }}>
                       <div style={{ fontSize: 10, color: '#20AA99', fontWeight: 600, marginBottom: 6 }}>📅 Prochaine visite optimale</div>
-                      {[['Date', 'Mar 06/05/2025'], ['Horaire', '09h00 – 10h30'], ['Durée', '90 min'], ['Confiance', '85%']].map(([l, v]) => (
-                        <div key={l} className="hover-row" style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(32,170,153,0.10)', fontSize: 10 }}>
-                          <span style={{ color: '#475569' }}>{l}</span>
-                          <span style={{ color: '#2F748E', fontWeight: 600 }}>{v}</span>
-                        </div>
-                      ))}
+                      {
+                        (() => {
+                          const dateLabel = visitDate || new Date().toLocaleDateString('fr-FR');
+                          const horaire = visitStartTime ? (visitEndTime ? `${visitStartTime} – ${visitEndTime}` : `${visitStartTime}`) : '—';
+                          const formatDuration = (s: number) => {
+                            const mins = Math.floor(s / 60);
+                            const secs = Math.floor(s % 60);
+                            return `${mins} min ${secs} sec`;
+                          };
+                          const duree = visitDuration ? formatDuration(visitDuration) : '—';
+                          const confiancePct = typeof sentimentScore === 'number' ? Math.round(Math.min(1, Math.max(-1, sentimentScore)) * 100) : 85;
+                          const confiance = `${Math.max(0, Math.min(100, confiancePct))}%`;
+                          const rows: [string, string][] = [
+                            ['Date', dateLabel],
+                            ['Horaire', horaire],
+                            ['Durée', duree],
+                            ['Confiance', confiance],
+                          ];
+                          return rows.map(([l, v]) => (
+                            <div key={l} className="hover-row" style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(32,170,153,0.10)', fontSize: 10 }}>
+                              <span style={{ color: '#475569' }}>{l}</span>
+                              <span style={{ color: '#2F748E', fontWeight: 600 }}>{v}</span>
+                            </div>
+                          ));
+                        })()
+                      }
                     </div>
                   </SidebarPanel>
 
@@ -1025,13 +1434,49 @@ export default function LiveVisitSimulation() {
               <div style={{ background: 'linear-gradient(180deg,#1e3a4a,#0d2030)', aspectRatio: '16/9', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden' }}>
                 <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.15)', backdropFilter: 'blur(1px)', zIndex: 1 }} />
                 <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0 }}>
-                  <div style={{ width: 160, height: 160, borderRadius: '50%', background: 'linear-gradient(135deg,rgba(32,170,153,0.3),rgba(47,116,142,0.2))', border: '2px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 90, position: 'relative', boxShadow: '0 0 0 12px rgba(32,170,153,0.08)' }}>
-                    <img
-                      src={avaDoctorImage}
-                      alt="Dr. Martinez"
-                      style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }}
+                  <div style={{ width: 220, height: 220, borderRadius: '50%', background: 'linear-gradient(135deg,rgba(32,170,153,0.3),rgba(47,116,142,0.2))', border: '2px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', boxShadow: '0 0 0 12px rgba(32,170,153,0.08)', overflow: 'hidden' }}>
+                    <video
+                      ref={avatarVideoRef}
+                      key={avatarVideoUrl}
+                      src={avatarVideoUrl || undefined}
+                      autoPlay
+                      playsInline
+                      muted={isMuted}
+                      controls={true}
+                      crossOrigin="anonymous"
+                      onError={(e) => {
+                        // e is a React SyntheticEvent; extract the underlying HTMLMediaElement error
+                        const videoEl = e.currentTarget as HTMLVideoElement | null;
+                        const mediaErr = videoEl?.error ?? null;
+                        console.error("🎥 Video load error:", mediaErr || e);
+                        if (mediaErr) {
+                          // MediaError codes: 1=MEDIA_ERR_ABORTED,2=MEDIA_ERR_NETWORK,3=MEDIA_ERR_DECODE,4=MEDIA_ERR_SRC_NOT_SUPPORTED
+                          const code = (mediaErr as any).code ?? 'unknown';
+                          setAvatarStatus(`Erreur chargement vidéo (code ${code})`);
+                        } else {
+                          setAvatarStatus("Erreur chargement vidéo");
+                        }
+                      }}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "cover",
+                        background: "#000"
+                      }}
+                      
                     />
-                    <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: 'radial-gradient(circle at 40% 20%,rgba(255,255,255,0.1),transparent 60%)' }} />
+                    {!avatarVideoUrl && (
+                      <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 40% 20%,rgba(255,255,255,0.1),transparent 60%)', color: '#fff' }}>
+                        <div style={{ fontSize: 54, fontWeight: 700, opacity: 0.95 }}>AVA</div>
+                      </div>
+                    )}
+                    {avatarLoading && (
+                      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'rgba(15,23,42,0.34)', color: '#fff' }}>
+                        <div style={{ width: 24, height: 24, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.35)', borderTopColor: '#fff', animation: 'livePulse 1s linear infinite' }} />
+                        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>D-ID en cours…</div>
+                      </div>
+                    )}
+                    <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: 'radial-gradient(circle at 40% 20%,rgba(255,255,255,0.1),transparent 60%)', pointerEvents: 'none' }} />
                   </div>
                 </div>
                 {/* Waveform */}
@@ -1067,6 +1512,10 @@ export default function LiveVisitSimulation() {
               <div style={{ position: 'absolute', top: 14, right: 14, zIndex: 30, background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(8px)', borderRadius: 12, padding: '6px 12px' }}>
                 <div style={{ fontSize: 8, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Score</div>
                 <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 22, color: '#20AA99', lineHeight: 1.1 }}>{score.toFixed(1)}</div>
+              </div>
+
+              <div style={{ position: 'absolute', bottom: 110, left: 14, zIndex: 30, background: 'rgba(15,23,42,0.65)', backdropFilter: 'blur(8px)', borderRadius: 12, padding: '6px 10px', color: '#fff', fontSize: 10, fontWeight: 600 }}>
+                {avatarStatus}
               </div>
             </div>
 
@@ -1275,10 +1724,10 @@ export default function LiveVisitSimulation() {
 
               {visitFinished && (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 12 }}>
-                  <button style={{ padding: '8px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#f8fafc', color: '#374151', fontSize: 11, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                  <button type="button" onClick={downloadConversationPDF} style={{ padding: '8px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#f8fafc', color: '#374151', fontSize: 11, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
                     <Download size={12} /> Conversation PDF
                   </button>
-                  <button style={{ padding: '8px', borderRadius: 8, border: '1px solid rgba(32,170,153,0.3)', background: 'rgba(32,170,153,0.08)', color: '#20AA99', fontSize: 11, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                  <button type="button" onClick={downloadCrmData} style={{ padding: '8px', borderRadius: 8, border: '1px solid rgba(32,170,153,0.3)', background: 'rgba(32,170,153,0.08)', color: '#20AA99', fontSize: 11, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
                     <Download size={12} /> CRM JSON / PDF
                   </button>
                 </div>

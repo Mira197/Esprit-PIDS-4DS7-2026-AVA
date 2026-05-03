@@ -124,13 +124,46 @@ const computeNextVisitDays = (result?: VisitResult | null): FollowUpDecision => 
   return { days: 14, reason: 'Follow-up (Default)', reasonKey: 'default' };
 };
 
+// ✅ Helper: add business days (skip weekends: Saturday=6, Sunday=0)
+function addBusinessDays(date: Date, days: number): Date {
+  const result = new Date(date);
+  let added = 0;
+
+  while (added < days) {
+    result.setDate(result.getDate() + 1);
+    const day = result.getDay();
+
+    // Skip weekend (Saturday = 6, Sunday = 0)
+    if (day !== 0 && day !== 6) {
+      added++;
+    }
+  }
+
+  return result;
+}
+
+// ✅ Helper: sanitize date to ensure it's not on weekend
+function sanitizeVisitDate(dateStr: string | Date): Date {
+  const date = typeof dateStr === 'string' ? parseISO(dateStr) : new Date(dateStr);
+  // If Sunday (0), move to Monday; if Saturday (6), move to Monday
+  const day = date.getDay();
+  if (day === 0) {
+    date.setDate(date.getDate() + 1);
+  } else if (day === 6) {
+    date.setDate(date.getDate() + 2);
+  }
+  return date;
+}
+
 const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
   try {
     const res = await axios.get(MONGO_API);
     const visits = res.data;
     const events: CalendarEvent[] = [];
     for (const v of visits) {
-      events.push({ title: `Visite — ${v.doctorName}`, start: v.date, color: '#2F748E' });
+      // ✅ Sanitize initial visit date (skip weekends)
+      const sanitizedDate = sanitizeVisitDate(v.date).toISOString();
+      events.push({ title: `Visite — ${v.doctorName}`, start: sanitizedDate, color: '#2F748E' });
       const visitResult = parseVisitResult(v);
       const decision = computeNextVisitDays(visitResult);
       const scoreVisite = visitResult?.score_visite ?? visitResult?.score ?? null;
@@ -139,9 +172,10 @@ const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
         : (visitResult?.objections ?? visitResult?.objection ?? null);
 
       if (decision.days !== null) {
-        const visitDate = parseISO(v.date);
-        const followUpDate = new Date(visitDate);
-        followUpDate.setDate(visitDate.getDate() + decision.days);
+        // ✅ Sanitize backend date to skip weekends
+        const visitDate = sanitizeVisitDate(v.date);
+        // ✅ Use business days helper (skips weekends)
+        const followUpDate = addBusinessDays(visitDate, decision.days);
         events.push({
           title: `${decision.reason} — ${v.doctorName}`,
           start: followUpDate.toISOString(),
