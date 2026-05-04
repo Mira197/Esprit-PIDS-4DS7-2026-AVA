@@ -1,6 +1,11 @@
 import React, { useMemo, useState, useEffect } from "react";
-import { motion } from "motion/react";
-import { Download, Trophy, TrendingUp, AlertTriangle, CheckCircle, Award, Star, Target } from "lucide-react";
+import { motion, AnimatePresence } from "motion/react";
+import { 
+  Download, Trophy, TrendingUp, AlertTriangle, CheckCircle, 
+  Award, Star, Target, ChevronRight, FileText, BarChart3, 
+  Lightbulb, ArrowUpRight, LayoutDashboard, Share2,
+  Zap
+} from "lucide-react";
 import { Link } from "react-router";
 import { bo1Api, bo1Storage, ensureUserId } from "../../services/bo1Api";
 
@@ -75,114 +80,192 @@ export function BO1PerformanceReport() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-slate-100 p-8 pb-20">
-      <div className="max-w-7xl mx-auto">
-        <header className="flex flex-col md:flex-row items-start md:items-center justify-between mb-8 gap-4">
-          <div>
-            <h1 className="text-3xl font-bold bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent flex items-center gap-3">
-              <Trophy className="text-yellow-500" />
-              Rapport de performance
-            </h1>
-            <p className="text-muted-foreground mt-1">Analyse détaillée de votre simulation</p>
+    <div className="min-h-screen bg-[#F8FAFC] p-4 md:p-8 pb-20 font-sans selection:bg-primary/20">
+      <div className="max-w-6xl mx-auto">
+        {/* Modern Header */}
+        <header className="flex flex-col md:flex-row items-start md:items-center justify-between mb-10 gap-6">
+          <div className="flex items-center gap-5">
+            <div className="w-14 h-14 bg-white rounded-2xl shadow-xl shadow-primary/10 flex items-center justify-center border border-primary/10">
+               <Trophy className="text-amber-500" size={28} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                 <span className="text-[10px] font-black uppercase tracking-[0.2em] text-primary/60">Analyse de Simulation</span>
+                 <div className="h-[1px] w-8 bg-primary/20" />
+              </div>
+              <h1 className="text-3xl font-black text-slate-800 tracking-tight">
+                Rapport de Performance
+              </h1>
+            </div>
           </div>
-          <button
-            disabled={!sessionId || isDownloading}
-            onClick={downloadPdf}
-            className="flex items-center gap-2 px-4 py-2 border border-border bg-white rounded-xl hover:bg-slate-50 transition-colors disabled:opacity-60 shadow-sm"
-          >
-            <Download size={18} />
-            {isDownloading ? "Génération..." : "Exporter PDF"}
-          </button>
+          
+          <div className="flex items-center gap-3 w-full md:w-auto">
+            <button
+              disabled={!sessionId || isDownloading}
+              onClick={downloadPdf}
+              className="flex-1 md:flex-none flex items-center justify-center gap-2 px-6 py-3 bg-white border border-slate-200 text-slate-700 rounded-xl font-bold hover:bg-slate-50 hover:border-slate-300 transition-all shadow-sm active:scale-95 disabled:opacity-50"
+            >
+              <Share2 size={18} className="text-slate-400" />
+              Partager
+            </button>
+            <button
+              disabled={!sessionId || isDownloading}
+              onClick={downloadPdf}
+              className="flex-1 md:flex-none flex items-center justify-center gap-2 px-6 py-3 bg-primary text-white rounded-xl font-bold hover:bg-primary/90 transition-all shadow-lg shadow-primary/20 active:scale-95 disabled:opacity-50"
+            >
+              <Download size={18} />
+              {isDownloading ? "Génération..." : "Exporter PDF"}
+            </button>
+          </div>
         </header>
 
         {!evaluation && (
-          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-sm">
-            <div className="text-slate-500 mb-4">Aucune évaluation trouvée pour cette session.</div>
-            <Link to="/bo1/simulation-config" className="text-primary font-medium hover:underline">
-              Démarrer une nouvelle simulation
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white rounded-3xl border border-slate-100 p-12 text-center shadow-2xl shadow-slate-200/50"
+          >
+            <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-6">
+               <FileText className="text-slate-300" size={32} />
+            </div>
+            <h2 className="text-xl font-bold text-slate-800 mb-2">Aucune évaluation disponible</h2>
+            <p className="text-slate-500 mb-8 max-w-sm mx-auto selection:bg-primary/10">
+              Il semblerait que vous n'ayez pas encore terminé de simulation. Commencez une session pour obtenir votre analyse.
+            </p>
+            <Link 
+              to="/bo1/simulation-config" 
+              className="inline-flex items-center gap-2 bg-primary text-white px-8 py-4 rounded-2xl font-bold shadow-xl shadow-primary/20 hover:scale-105 transition-transform"
+            >
+              Démarrer une simulation
+              <ChevronRight size={18} />
             </Link>
-          </div>
+          </motion.div>
         )}
 
         {evaluation && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            {/* Left Column - Score & Level */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            
+            {/* LEFT SIDEBAR - General Stats */}
             <div className="lg:col-span-4 space-y-6">
+              
+              {/* Hero Score Card */}
               <motion.div 
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                className={`bg-white rounded-2xl shadow-sm border p-8 text-center relative overflow-hidden ${getScoreBackground(scoreGlobal || 0)}`}
+                initial={{ opacity: 0, x: -20 }}
+                animate={{ opacity: 1, x: 0 }}
+                className={`group relative bg-white rounded-[2rem] shadow-2xl shadow-slate-200/60 border border-white p-8 text-center overflow-hidden`}
               >
-                <div className="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-primary to-accent" />
-                <h3 className="text-sm font-medium text-slate-500 mb-4 uppercase tracking-wider">Score Global</h3>
-                <div className={`text-6xl font-bold ${getScoreColor(scoreGlobal || 0)}`}>
-                  {scoreGlobal ?? "—"}
+                {/* Visual Accent */}
+                <div className="absolute -top-24 -right-24 w-48 h-48 bg-primary/5 rounded-full blur-3xl group-hover:bg-primary/10 transition-colors" />
+                
+                <h3 className="text-[10px] font-black text-slate-400 mb-8 uppercase tracking-[0.25em]">Score Global</h3>
+                
+                <div className="relative inline-block mb-6">
+                  <svg className="w-32 h-32 transform -rotate-90">
+                    <circle 
+                      cx="64" cy="64" r="58" 
+                      className="stroke-slate-100" strokeWidth="8" fill="transparent" 
+                    />
+                    <motion.circle 
+                      cx="64" cy="64" r="58" 
+                      stroke="currentColor" strokeWidth="10" fill="transparent"
+                      strokeDasharray={364.4}
+                      initial={{ strokeDashoffset: 364.4 }}
+                      animate={{ strokeDashoffset: 364.4 - (364.4 * (scoreGlobal || 0)) / 10 }}
+                      transition={{ duration: 1.5, ease: "easeOut" }}
+                      className={`${getScoreColor(scoreGlobal || 0)}`}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className={`text-4xl font-black ${getScoreColor(scoreGlobal || 0)}`}>{scoreGlobal ?? "—"}</span>
+                    <span className="text-[10px] font-bold text-slate-300">/ 10</span>
+                  </div>
                 </div>
-                <div className="text-sm text-slate-500 mt-1">/10</div>
-                
-                {niveauDetecte && (
-                  <div className="mt-4 inline-flex items-center gap-2 px-3 py-1.5 bg-white/80 rounded-full text-sm">
-                    <Award size={16} className="text-primary" />
-                    <span className="font-medium">Niveau: {niveauDetecte}</span>
-                  </div>
-                )}
-                
-                {engagementObtenu && (
-                  <div className="mt-2 inline-flex items-center gap-2 px-3 py-1.5 bg-green-50 text-green-700 rounded-full text-sm">
-                    <CheckCircle size={16} />
-                    <span>Engagement obtenu</span>
-                  </div>
-                )}
+
+                <div className="space-y-4 relative z-10">
+                  {niveauDetecte && (
+                    <div className="flex items-center justify-center gap-2 py-2 px-4 bg-slate-50 rounded-2xl border border-slate-100">
+                      <Award size={16} className="text-primary" />
+                      <span className="text-sm font-bold text-slate-700">Niveau {niveauDetecte}</span>
+                    </div>
+                  )}
+                  
+                  {engagementObtenu && (
+                    <div className="flex items-center justify-center gap-2 py-2 px-4 bg-emerald-50 text-emerald-700 rounded-2xl border border-emerald-100">
+                      <CheckCircle size={16} className="fill-emerald-500/20" />
+                      <span className="text-sm font-bold uppercase tracking-tight">Vente Validée</span>
+                    </div>
+                  )}
+                </div>
               </motion.div>
 
+              {/* Progression Tracker */}
               {progression?.summary?.level && (
-                <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}
-                  className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-                  <h3 className="font-semibold text-slate-800 mb-3 flex items-center gap-2">
-                    <TrendingUp size={18} className="text-primary" />
-                    Progression générale
-                  </h3>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm text-slate-600">Niveau actuel</span>
-                    <span className="font-bold text-primary">
-                      {progression.summary.level.current.icon} {progression.summary.level.current.name}
-                    </span>
+                <motion.div 
+                  initial={{ opacity: 0, x: -20 }} 
+                  animate={{ opacity: 1, x: 0 }} 
+                  transition={{ delay: 0.1 }}
+                  className="bg-white rounded-3xl shadow-xl shadow-slate-200/40 border border-slate-100 p-6 overflow-hidden relative"
+                >
+                  <div className="flex items-center justify-between mb-6">
+                    <h3 className="font-bold text-slate-800 flex items-center gap-2 text-sm">
+                      <TrendingUp size={18} className="text-primary" />
+                      Maîtrise Globale
+                    </h3>
                   </div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm text-slate-600">Points totaux</span>
-                    <span className="font-bold">{progression.summary.level.points}</span>
+                  
+                  <div className="flex items-center gap-4 mb-6 p-4 bg-slate-50 rounded-2xl border border-slate-100">
+                     <span className="text-2xl">{progression.summary.level.current.icon}</span>
+                     <div>
+                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Niveau Actuel</p>
+                        <p className="font-black text-slate-800 uppercase italic tracking-tighter">{progression.summary.level.current.name}</p>
+                     </div>
                   </div>
-                  <div className="mt-3">
-                    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div 
-                        className="h-full bg-gradient-to-r from-primary to-accent rounded-full transition-all"
-                        style={{ width: `${progression.summary.level.progress_pct}%` }}
+
+                  <div className="space-y-2">
+                    <div className="flex justify-between text-xs font-bold mb-1">
+                      <span className="text-slate-400 uppercase tracking-tighter">Progression</span>
+                      <span className="text-primary">{progression.summary.level.progress_pct}%</span>
+                    </div>
+                    <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden p-0.5">
+                      <motion.div 
+                        initial={{ width: 0 }}
+                        animate={{ width: `${progression.summary.level.progress_pct}%` }}
+                        transition={{ duration: 1, delay: 0.5 }}
+                        className="h-full bg-gradient-to-r from-primary to-accent rounded-full shadow-[0_0_10px_rgba(32,170,153,0.3)]"
                       />
                     </div>
-                    <p className="text-xs text-slate-500 mt-1 text-center">
-                      {progression.summary.level.progress_pct}% vers {progression.summary.level.next?.name}
+                    <p className="text-[10px] text-slate-400 mt-3 text-center leading-relaxed">
+                      Plus que <span className="text-slate-600 font-bold">{100 - progression.summary.level.progress_pct}%</span> pour atteindre <span className="text-primary font-bold uppercase">{progression.summary.level.next?.name}</span>
                     </p>
                   </div>
                 </motion.div>
               )}
 
+              {/* Smart Recommendations */}
               {evaluation.recommendations?.length > 0 && (
-                <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}
-                  className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-                  <h3 className="font-semibold text-slate-800 mb-4 flex items-center gap-2">
-                    <Target size={18} className="text-accent" />
-                    Exercices recommandés
+                <motion.div 
+                  initial={{ opacity: 0, x: -20 }} 
+                  animate={{ opacity: 1, x: 0 }} 
+                  transition={{ delay: 0.2 }}
+                  className="bg-slate-900 rounded-3xl shadow-2xl p-6 text-white overflow-hidden relative"
+                >
+                  <div className="absolute top-0 right-0 p-4 opacity-10">
+                     <Target size={80} />
+                  </div>
+                  <h3 className="font-bold mb-6 flex items-center gap-2 text-sm relative z-10 uppercase tracking-widest">
+                    <Lightbulb size={18} className="text-amber-400" />
+                    Exercices Recommandés
                   </h3>
-                  <div className="space-y-3">
+                  <div className="space-y-4 relative z-10">
                     {evaluation.recommendations.map((r, idx) => (
-                      <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                        <div className="font-medium text-slate-800 flex items-center gap-2">
-                          {r.icon} {r.label || "Exercice"}
+                      <div key={idx} className="group p-4 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors cursor-pointer capitalize">
+                        <div className="font-bold flex items-center gap-3 text-sm mb-1">
+                          <span className="text-xl">{r.icon}</span>
+                          {r.label || "Exercice"}
+                          <ArrowUpRight size={14} className="ml-auto opacity-0 group-hover:opacity-100 transition-opacity text-primary" />
                         </div>
-                        <div className="text-sm text-slate-500 mt-1">{r.description || ""}</div>
-                        {r.score && (
-                          <div className="text-xs text-slate-400 mt-2">Score: {r.score}/10</div>
-                        )}
+                        <p className="text-[11px] text-white/50 leading-relaxed font-medium lowercase first-letter:uppercase">{r.description || ""}</p>
                       </div>
                     ))}
                   </div>
@@ -190,89 +273,137 @@ export function BO1PerformanceReport() {
               )}
             </div>
 
-            {/* Right Column - Detailed Scores */}
-            <div className="lg:col-span-8 space-y-6">
-              <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-                className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="p-5 border-b border-slate-100 bg-slate-50">
-                  <h3 className="font-semibold text-slate-800">Scores détaillés - 14 critères</h3>
+            {/* MAIN CONTENT - Detailed breakdown */}
+            <div className="lg:col-span-8 space-y-8">
+              
+              {/* Score Grid */}
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }} 
+                animate={{ opacity: 1, y: 0 }}
+                className="bg-white rounded-[2rem] shadow-xl shadow-slate-200/40 border border-slate-100 overflow-hidden"
+              >
+                <div className="px-8 py-6 border-b border-slate-50 flex items-center justify-between">
+                  <h3 className="font-black text-slate-800 flex items-center gap-3 text-sm uppercase tracking-widest">
+                    <BarChart3 size={18} className="text-primary" />
+                    Matrice de Compétences
+                  </h3>
+                  <span className="text-[10px] font-bold text-slate-400 bg-slate-50 px-3 py-1 rounded-full border border-slate-100">14 CRITÈRES ANALYSÉS</span>
                 </div>
-                <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {Object.entries(scoreLabels).map(([key, label]) => {
+                <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {Object.entries(scoreLabels).map(([key, label], idx) => {
                     const score = scores[key] ?? 0;
                     return (
-                      <div key={key} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100">
-                        <span className="text-sm text-slate-700">{label}</span>
-                        <span className={`text-sm font-bold ${getScoreColor(score)}`}>
-                          {score}/10
-                        </span>
-                      </div>
+                      <motion.div 
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.05 * idx }}
+                        key={key} 
+                        className="group flex flex-col p-4 rounded-2xl bg-[#F8FAFC] border border-slate-100 hover:bg-white hover:border-primary/20 hover:shadow-md transition-all"
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                           <span className="text-xs font-bold text-slate-600 truncate mr-2">{label}</span>
+                           <span className={`text-xs font-black ${getScoreColor(score)}`}>{score}<span className="text-[10px] opacity-40 ml-0.5">/10</span></span>
+                        </div>
+                        <div className="h-1.5 w-full bg-slate-200 rounded-full overflow-hidden">
+                           <motion.div 
+                             initial={{ width: 0 }}
+                             animate={{ width: `${score * 10}%` }}
+                             transition={{ duration: 0.8, delay: 0.2 + (0.05 * idx) }}
+                             className={`h-full rounded-full ${score >= 8 ? 'bg-emerald-500' : score >= 6 ? 'bg-amber-500' : 'bg-red-500'}`}
+                           />
+                        </div>
+                      </motion.div>
                     );
                   })}
                 </div>
               </motion.div>
 
-              {/* Strengths & Improvements */}
+              {/* Insight Cards (Strengths/Improve) */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }}
-                  className="bg-green-50/70 border border-green-200 rounded-2xl p-6">
-                  <h3 className="text-lg font-semibold text-green-800 mb-4 flex items-center gap-2">
-                    <CheckCircle size={20} />
-                    Points forts
+                <motion.div 
+                  initial={{ opacity: 0, x: -20 }} 
+                  animate={{ opacity: 1, x: 0 }}
+                  className="bg-white border border-emerald-100 rounded-[2rem] p-8 shadow-xl shadow-emerald-500/5 relative overflow-hidden"
+                >
+                  <div className="absolute top-0 right-0 h-32 w-32 bg-emerald-500/5 -mr-16 -mt-16 rounded-full blur-2xl" />
+                  <h3 className="text-sm font-black text-emerald-800 mb-6 flex items-center gap-3 uppercase tracking-widest">
+                    <CheckCircle size={20} className="text-emerald-500" />
+                    Points Forts
                   </h3>
-                  <ul className="space-y-2">
-                    {(pointsForts.length ? pointsForts : ["Aucun point fort identifié"]).map((it, i) => (
-                      <li key={i} className="text-sm text-green-900/80 flex items-start gap-2">
-                        <Star size={14} className="text-green-600 mt-0.5 shrink-0" />
-                        <span>{it}</span>
-                      </li>
+                  <div className="space-y-4">
+                    {(pointsForts.length ? pointsForts : ["Analyse en cours..."]).map((it, i) => (
+                      <div key={i} className="flex items-start gap-3 p-4 bg-emerald-50/50 rounded-2xl border border-emerald-100/50">
+                        <div className="mt-1 w-5 h-5 bg-white rounded-full flex items-center justify-center border border-emerald-200 shadow-sm shrink-0">
+                           <Star size={10} className="text-emerald-500 fill-emerald-500" />
+                        </div>
+                        <span className="text-sm font-medium text-emerald-900 leading-relaxed">{it}</span>
+                      </div>
                     ))}
-                  </ul>
+                  </div>
                 </motion.div>
 
-                <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}
-                  className="bg-orange-50/70 border border-orange-200 rounded-2xl p-6">
-                  <h3 className="text-lg font-semibold text-orange-800 mb-4 flex items-center gap-2">
-                    <AlertTriangle size={20} />
-                    Axes d'amélioration
+                <motion.div 
+                  initial={{ opacity: 0, x: 20 }} 
+                  animate={{ opacity: 1, x: 0 }}
+                  className="bg-white border border-amber-100 rounded-[2rem] p-8 shadow-xl shadow-amber-500/5 relative overflow-hidden"
+                >
+                  <div className="absolute top-0 right-0 h-32 w-32 bg-amber-500/5 -mr-16 -mt-16 rounded-full blur-2xl" />
+                  <h3 className="text-sm font-black text-amber-800 mb-6 flex items-center gap-3 uppercase tracking-widest">
+                    <AlertTriangle size={20} className="text-amber-500" />
+                    Axes de Progrès
                   </h3>
-                  <ul className="space-y-3">
+                  <div className="space-y-4">
                     {pointsAmeliorer.length ? (
                       pointsAmeliorer.map((p, i) => (
-                        <li key={i} className="text-sm text-orange-900/80">
-                          <div className="font-medium text-orange-800">{p.critere}</div>
-                          <div className="text-xs text-orange-700/70 mt-0.5">{p.observation}</div>
-                          <div className="text-xs text-orange-600 mt-1">💡 {p.action}</div>
-                        </li>
+                        <div key={i} className="p-4 rounded-2xl bg-amber-50/50 border border-amber-100/50 group hover:bg-white transition-all hover:shadow-md">
+                          <div className="font-bold text-amber-900 text-xs mb-1 uppercase tracking-tighter">{p.critere}</div>
+                          <p className="text-[11px] text-amber-700/80 mb-3 font-medium leading-relaxed">{p.observation}</p>
+                          <div className="flex items-start gap-2 p-2.5 bg-white rounded-xl border border-amber-100">
+                             <Zap size={12} className="text-amber-500 mt-0.5 shrink-0" />
+                             <span className="text-[10px] font-bold text-slate-600 leading-tight">ACTION: {p.action}</span>
+                          </div>
+                        </div>
                       ))
                     ) : (
-                      <li className="text-sm text-orange-900/80">Aucune amélioration suggérée</li>
+                      <div className="p-4 text-center text-sm text-amber-900/40 font-bold italic">Excellent travail, aucune faiblesse majeure détectée.</div>
                     )}
-                  </ul>
+                  </div>
                 </motion.div>
               </div>
 
-              {/* Coach Feedback */}
+              {/* Coach Expert Feedback */}
               {evaluation.coach_feedback && (
-                <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-                  className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-6">
-                  <h3 className="text-lg font-semibold text-indigo-800 mb-3 flex items-center gap-2">
+                <motion.div 
+                  initial={{ opacity: 0, y: 20 }} 
+                  animate={{ opacity: 1, y: 0 }}
+                  className="bg-white rounded-[2rem] border border-primary/10 p-8 shadow-2xl shadow-primary/5 relative group"
+                >
+                  <div className="absolute top-8 right-8 text-primary/10 group-hover:text-primary/20 transition-colors">
+                     <LayoutDashboard size={64} />
+                  </div>
+                  <h3 className="text-sm font-black text-primary mb-6 flex items-center gap-3 uppercase tracking-widest">
                     🎓 Feedback Coach AVA
                   </h3>
-                  <div className="text-sm text-indigo-900/80 leading-relaxed whitespace-pre-wrap">
-                    {evaluation.coach_feedback}
+                  <div className="relative z-10 text-sm text-slate-600 leading-loose whitespace-pre-wrap font-medium bg-slate-50/50 p-6 rounded-2xl border border-slate-100 italic selection:bg-primary/20">
+                    "{evaluation.coach_feedback}"
                   </div>
                 </motion.div>
               )}
 
-              {error && <div className="text-sm text-red-600">{error}</div>}
+              {error && (
+                <div className="p-4 bg-red-50 text-red-700 rounded-2xl border border-red-100 text-xs font-bold flex items-center gap-2">
+                  <AlertTriangle size={16} />
+                  {error}
+                </div>
+              )}
 
-              <div className="flex justify-end gap-4 pt-4">
-                <Link to="/bo1/live-simulation" className="text-slate-500 hover:text-slate-700 text-sm font-medium py-2 px-4 transition-colors">
-                  ← Retour à la simulation
+              {/* Navigation Actions */}
+              <div className="flex flex-col sm:flex-row items-center justify-end gap-4 pt-8">
+                <Link to="/bo1/live-simulation" className="w-full sm:w-auto text-center text-slate-400 hover:text-slate-800 text-xs font-black uppercase tracking-widest py-3 px-6 transition-all">
+                  ← Revoir Simulation
                 </Link>
-                <Link to="/bo1/training" className="bg-primary text-white hover:bg-primary/90 text-sm font-medium py-2 px-6 rounded-xl shadow-md transition-all">
-                  Mode entraînement
+                <Link to="/bo1/training" className="w-full sm:w-auto bg-slate-800 text-white hover:bg-black px-10 py-4 rounded-2xl font-black uppercase tracking-widest text-xs shadow-xl shadow-slate-200 transition-all hover:-translate-y-1">
+                  Menu d'Entraînement
                 </Link>
               </div>
             </div>

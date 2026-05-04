@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { motion, AnimatePresence } from "motion/react";
 import { useNavigate } from "react-router";
 import { 
   ChevronRight, Mic, MicOff, MessageSquare, Zap, 
-  Volume2, Loader2, AlertCircle, Activity
+  Volume2, Loader2, AlertCircle, Activity,
+  Info, X, PhoneOff, Cpu, History, User,
+  Send
 } from "lucide-react";
 import { bo1Api, bo1Storage, ensureUserId, type ChatMessage } from "../../services/bo1Api";
 
@@ -448,200 +450,302 @@ export function BO1LiveSimulation() {
   };
 
   return (
-    <div className="h-screen bg-slate-900 flex flex-col overflow-hidden">
-      {/* Top Bar */}
-      <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 w-full max-w-4xl px-4">
+    <div className="h-screen bg-[#0F172A] flex flex-col overflow-hidden font-sans selection:bg-primary/30">
+      {/* Dynamic Header */}
+      <div className="absolute top-6 left-0 right-0 z-50 flex justify-center px-6 pointer-events-none">
         <motion.div
-          initial={{ y: -50, opacity: 0 }}
+          initial={{ y: -100, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
-          className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-3 flex items-center justify-between gap-4"
+          className="bg-white/10 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl p-2 flex items-center gap-1 pointer-events-auto"
         >
-          <div className="flex items-center gap-3 px-4">
-            <div className="flex items-center gap-2">
-              <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-              <span className="text-sm font-semibold text-slate-800">BO1 Live</span>
-            </div>
-            <span className="text-xs text-slate-500">Session: {sessionId?.slice(0, 8) || "—"}</span>
-            <span className="text-xs px-2 py-1 bg-slate-100 rounded-full">
-              {interactionMode === "voice" ? "🎤 Vocal" : "💬 Texte"}
-            </span>
+          <div className="flex items-center gap-3 px-4 py-2 bg-white/5 rounded-xl border border-white/5">
+             <div className="relative">
+                <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
+             </div>
+             <div className="flex flex-col">
+                <span className="text-[10px] uppercase font-bold tracking-widest text-emerald-400 leading-none">Session Live</span>
+                <span className="text-xs font-medium text-white shadow-black drop-shadow-md">
+                   {stored?.config?.doctor_name ? `Dr. ${stored.config.doctor_name}` : "Simulation Active"}
+                </span>
+             </div>
           </div>
-          <div className="flex items-center gap-3 pr-2">
+          
+          <div className="h-8 w-[1px] bg-white/10 mx-2" />
+
+          <div className="flex items-center gap-1.5 px-3">
+             <div className={`p-1.5 rounded-lg ${interactionMode === "voice" ? "bg-amber-500/20 text-amber-400" : "bg-primary/20 text-primary"}`}>
+                {interactionMode === "voice" ? <Mic size={14} /> : <MessageSquare size={14} />}
+             </div>
+             <span className="text-[11px] font-bold text-white/70">
+                {interactionMode === "voice" ? "MICROPHONE" : "CHAV TEXTE"}
+             </span>
+          </div>
+
+          <div className="ml-4 pr-1">
             <button
               disabled={isBusy}
               onClick={endSession}
-              className="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg text-sm font-medium transition-colors disabled:opacity-60"
+              className="group flex items-center gap-2 px-4 py-2.5 bg-red-500 text-white hover:bg-red-600 rounded-xl text-xs font-bold transition-all shadow-lg active:scale-95 disabled:opacity-50"
             >
+              <PhoneOff size={14} />
               Terminer
             </button>
           </div>
         </motion.div>
       </div>
 
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 h-full">
-        {/* LEFT - Doctor Avatar */}
-        <div className="lg:col-span-8 relative bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 flex flex-col justify-center items-center">
-          <div className="relative w-full h-full max-h-[85vh] max-w-4xl mx-auto p-8 flex items-center justify-center">
-            <div className="relative w-full h-full rounded-2xl overflow-hidden shadow-2xl border border-white/10">
-              <div className="absolute inset-0 bg-black/30 z-10" />
-              <img 
-                src={avaDoctorImage} 
-                alt="Doctor" 
-                className="relative z-0 w-full h-full object-cover object-top"
-              />
-              
-              <div className="absolute top-6 left-6 z-20 flex items-center gap-3">
-                <div className="flex items-center gap-2 px-3 py-1.5 bg-red-500/80 backdrop-blur-md text-white rounded-full">
-                  <div className="w-2 h-2 bg-white rounded-full animate-pulse" />
-                  <span className="text-xs font-bold">LIVE</span>
-                </div>
-                <div className="px-3 py-1.5 bg-black/50 backdrop-blur-md rounded-full">
-                  <span className="text-xs text-white">Dr. {stored?.config?.doctor_name || "Médecin"}</span>
-                </div>
-              </div>
-
-              {/* Voice recording button overlay */}
-              {interactionMode === "voice" && (
-                <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20">
-                  <button
-                    disabled={isBusy}
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      try {
-                        (e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId);
-                      } catch {
-                        // ignore
-                      }
-                      startRecording();
-                    }}
-                    onPointerUp={(e) => {
-                      e.preventDefault();
-                      stopRecording();
-                    }}
-                    onPointerCancel={(e) => {
-                      e.preventDefault();
-                      stopRecording();
-                    }}
-                    className={`px-6 py-4 rounded-full transition-all shadow-lg ${
-                      isRecording 
-                        ? "bg-red-500 text-white scale-110 animate-pulse" 
-                        : "bg-white text-slate-800 hover:bg-slate-100"
-                    } disabled:opacity-60 select-none touch-none`}
-                  >
-                    {isRecording ? (
-                      <span className="flex items-center gap-2"><MicOff size={20} /> Enregistrement...</span>
-                    ) : (
-                      <span className="flex items-center gap-2"><Mic size={20} /> Parler</span>
-                    )}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* RIGHT - Conversation Panel */}
-        <div className="lg:col-span-4 bg-white flex flex-col h-full shadow-xl">
-          <div className="p-4 border-b border-slate-100 bg-white">
-            <h3 className="font-semibold text-slate-800 flex items-center gap-2">
-              <MessageSquare size={18} className="text-primary" />
-              Conversation
-            </h3>
+      <div className="flex-1 flex flex-col lg:flex-row h-full">
+        {/* LEFT - Immersive Doctor Visual */}
+        <div className="flex-1 relative bg-[#020617] overflow-hidden">
+          <div className="absolute inset-0">
+            <img 
+              src={avaDoctorImage} 
+              alt="Doctor" 
+              className="w-full h-full object-cover object-top opacity-90 scale-105"
+            />
+            {/* Ambient gradients */}
+            <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#020617] via-transparent to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent pointer-events-none" />
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {messages.map((msg) => (
+          {/* Overlay Status */}
+          <div className="absolute bottom-10 left-10 z-20 space-y-4">
+             <motion.div 
+               initial={{ opacity: 0, x: -20 }}
+               animate={{ opacity: 1, x: 0 }}
+               className="flex items-center gap-4 bg-black/40 backdrop-blur-md p-4 rounded-3xl border border-white/10 shadow-2xl"
+             >
+                <div className="w-12 h-12 rounded-2xl bg-primary/20 flex items-center justify-center border border-primary/30">
+                   <Cpu className="text-primary animate-pulse" size={24} />
+                </div>
+                <div>
+                   <h2 className="text-white font-bold text-lg leading-tight uppercase tracking-tighter italic">AVA</h2>
+                   <p className="text-white/50 text-[10px] font-bold tracking-widest flex items-center gap-2">
+                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                     SYNCHRONISATION NEURALE OPTIMALE
+                   </p>
+                </div>
+             </motion.div>
+          </div>
+
+          {/* Recording UI Overlay */}
+          <AnimatePresence>
+            {interactionMode === "voice" && (
               <motion.div 
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                key={msg.id} 
-                className={`flex ${msg.sender === "rep" ? "justify-end" : "justify-start"}`}
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="absolute inset-0 flex items-center justify-center z-30 pointer-events-none"
               >
-                <div className={`max-w-[85%] rounded-2xl p-3 ${
-                  msg.sender === "rep" 
-                    ? "bg-primary text-white rounded-br-none" 
-                    : "bg-slate-100 text-slate-800 rounded-bl-none"
-                }`}>
-                  <p className="text-sm leading-relaxed">{msg.text}</p>
+                <div className="relative group pointer-events-auto">
+                    {isRecording && (
+                      <div className="absolute inset-0 bg-red-500/20 rounded-full animate-ping scale-150 blur-xl px-24 py-24" />
+                    )}
+                    
+                    <button
+                      disabled={isBusy}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        try { (e.currentTarget as HTMLButtonElement).setPointerCapture(e.pointerId); } catch {}
+                        startRecording();
+                      }}
+                      onPointerUp={(e) => { e.preventDefault(); stopRecording(); }}
+                      onPointerCancel={(e) => { e.preventDefault(); stopRecording(); }}
+                      className={`relative z-40 w-28 h-28 rounded-full flex flex-col items-center justify-center transition-all duration-300 shadow-3xl transform active:scale-90 touch-none select-none ${
+                        isRecording 
+                          ? "bg-red-500 scale-110 shadow-red-500/40" 
+                          : "bg-white/10 backdrop-blur-xl border border-white/20 hover:bg-white/20 hover:scale-105"
+                      } disabled:opacity-40`}
+                    >
+                      {isRecording ? (
+                        <>
+                          <div className="flex gap-1 mb-2">
+                            {[1, 2, 3].map(i => (
+                              <div key={i} className={`w-1 bg-white rounded-full animate-wave`} style={{ height: '12px', animationDelay: `${i * 0.1}s` }} />
+                            ))}
+                          </div>
+                          <MicOff size={24} className="text-white" />
+                        </>
+                      ) : (
+                        <>
+                          <Mic size={32} className="text-white mb-1" />
+                          <span className="text-[10px] font-black text-white/50 uppercase tracking-widest">Parler</span>
+                        </>
+                      )}
+                    </button>
                 </div>
               </motion.div>
-            ))}
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* RIGHT - Modern Chat Panel */}
+        <div className="w-full lg:w-[450px] bg-[#F8FAFC] flex flex-col h-full border-l border-slate-200/60 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
+          <div className="px-6 py-5 bg-white border-b border-slate-100 flex items-center justify-between shrink-0">
+             <div className="flex items-center gap-2">
+                <div className="p-2 bg-primary/10 rounded-lg text-primary">
+                  <History size={18} />
+                </div>
+                <h3 className="font-bold text-slate-800 text-sm tracking-tight">Timeline Simulation</h3>
+             </div>
+             <div className="flex -space-x-2">
+                <div className="w-7 h-7 rounded-full border-2 border-white bg-slate-200 flex items-center justify-center overflow-hidden">
+                   <img src={avaDoctorImage} className="w-full h-full object-cover" />
+                </div>
+                <div className="w-7 h-7 rounded-full border-2 border-white bg-primary text-white flex items-center justify-center text-[10px] font-bold">
+                   ME
+                </div>
+             </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-6 py-4 custom-scrollbar space-y-6">
+            <AnimatePresence initial={false}>
+              {messages.map((msg, idx) => (
+                <motion.div 
+                  initial={{ opacity: 0, x: msg.sender === "rep" ? 20 : -20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  key={msg.id} 
+                  className={`flex items-end gap-2 ${msg.sender === "rep" ? "flex-row-reverse" : "flex-row"}`}
+                >
+                  <div className={`w-6 h-6 rounded-full shrink-0 flex items-center justify-center text-[8px] font-bold ${
+                    msg.sender === "rep" ? "bg-slate-200 text-slate-500" : "bg-primary/20 text-primary"
+                  }`}>
+                    {msg.sender === "rep" ? "VOUS" : "DR"}
+                  </div>
+                  
+                  <div className={`relative max-w-[85%] px-4 py-3 rounded-2xl text-sm leading-relaxed shadow-sm ${
+                    msg.sender === "rep" 
+                      ? "bg-slate-800 text-white rounded-br-none" 
+                      : "bg-white border border-slate-100 text-slate-700 rounded-bl-none"
+                  }`}>
+                    {msg.text}
+                    {msg.sender === "doctor" && idx === messages.length - 1 && isPlayingAudio && (
+                      <div className="mt-2 flex gap-0.5">
+                         {[1,2,3,4,5].map(i => (
+                           <motion.div 
+                             key={i}
+                             animate={{ height: ["4px", "12px", "4px"] }}
+                             transition={{ duration: 0.5, repeat: Infinity, delay: i * 0.1 }}
+                             className="w-1 bg-primary/50"
+                           />
+                         ))}
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              ))}
+            </AnimatePresence>
 
             {lastTranscription && (
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
-                <div className="font-semibold text-blue-800 text-xs mb-1">📝 Transcription</div>
-                <div className="text-sm text-slate-700 italic">"{lastTranscription}"</div>
-              </div>
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-3 bg-primary/5 border border-primary/10 rounded-2xl border-dashed">
+                <div className="flex items-center gap-2 mb-2">
+                   <div className="w-1.5 h-1.5 rounded-full bg-primary" />
+                   <span className="text-[10px] font-bold text-primary uppercase tracking-widest">Transcription micro</span>
+                </div>
+                <p className="text-xs text-slate-600 italic leading-relaxed">"{lastTranscription}"</p>
+              </motion.div>
             )}
 
-            {/* Analyse vocale détaillée */}
-            {lastVoiceAnalysis && <DetailedVoiceAnalysisCard analysis={lastVoiceAnalysis} />}
-
-            {lastAudioB64 && (
-              <div className="flex items-center gap-2 p-2 bg-slate-100 rounded-lg">
-                <button onClick={playLastAudio} className="p-2 bg-primary text-white rounded-lg">
-                  <Volume2 size={16} />
-                </button>
-                <span className="text-xs text-slate-600">Réponse audio disponible</span>
-              </div>
+            {lastVoiceAnalysis && (
+              <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+                 <DetailedVoiceAnalysisCard analysis={lastVoiceAnalysis} />
+              </motion.div>
             )}
 
             {isBusy && (
-              <div className="flex justify-center py-4">
-                <Loader2 size={24} className="animate-spin text-primary" />
+              <div className="flex items-center gap-3 p-4 bg-white/50 backdrop-blur-sm rounded-2xl border border-slate-100">
+                <div className="flex gap-1">
+                   <div className="w-1.5 h-1.5 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0s' }} />
+                   <div className="w-1.5 h-1.5 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0.2s' }} />
+                   <div className="w-1.5 h-1.5 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0.4s' }} />
+                </div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Le médecin réfléchit...</span>
               </div>
             )}
 
             {error && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2">
-                <AlertCircle size={16} className="text-red-500 mt-0.5 shrink-0" />
-                <span className="text-sm text-red-600">{error}</span>
-              </div>
+              <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="p-4 bg-red-50 border border-red-100 rounded-2xl flex items-center gap-3">
+                <div className="p-1.5 bg-red-500 text-white rounded-lg"><AlertCircle size={14} /></div>
+                <p className="text-xs text-red-700 font-medium">{error}</p>
+              </motion.div>
             )}
 
-            <div ref={messagesEndRef} />
+            <div ref={messagesEndRef} className="h-4" />
           </div>
 
-          {/* Input Area */}
-          <div className="p-4 border-t border-slate-100 bg-white">
-            <motion.div className="mb-4 p-3 bg-indigo-50 border border-indigo-100 rounded-lg flex items-start gap-3">
-              <Zap size={16} className="text-indigo-600 mt-0.5 shrink-0" />
-              <div>
-                <span className="text-xs font-semibold text-indigo-800 block mb-0.5">💡 Conseil AVA</span>
-                <p className="text-xs text-slate-600">
-                  {interactionMode === "voice" 
-                    ? "Parlez clairement. Après l'enregistrement, la réponse du médecin sera lue automatiquement."
-                    : "Posez 2-4 questions ouvertes avant d'argumenter. Structurez : besoin → avantage → preuve."}
-                </p>
-              </div>
-            </motion.div>
+          {/* Footer Input Zone */}
+          <div className="px-6 py-6 bg-white border-t border-slate-100 shrink-0">
+            {/* AI Coaching Tip */}
+            <div className="mb-4 group">
+               <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 transition-all hover:bg-white hover:border-primary/20 hover:shadow-md cursor-default">
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Zap size={14} className="text-amber-500 fill-amber-500" />
+                    <span className="text-[10px] font-bold text-slate-800 uppercase tracking-widest">AVA Coach Insight</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    {interactionMode === "voice" 
+                      ? "Maintenez le bouton au centre de l'écran pour enregistrer votre voix."
+                      : "Utilisez des questions ouvertes pour amener le médecin à dévoiler ses besoins réels."}
+                  </p>
+               </div>
+            </div>
 
-            {interactionMode === "text" ? (
-              <form onSubmit={sendText} className="relative">
+            {interactionMode === "text" && (
+              <form onSubmit={sendText} className="relative group">
                 <input
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  placeholder="Votre message..."
+                  placeholder="Écrivez votre réponse ici..."
                   disabled={isBusy}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-4 pr-12 py-3 focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all disabled:opacity-50"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-5 pr-14 py-4 text-sm focus:ring-4 focus:ring-primary/10 focus:border-primary focus:bg-white outline-none transition-all disabled:opacity-50 placeholder:text-slate-400 font-medium text-slate-700 shadow-inner"
                 />
                 <button
                   type="submit"
                   disabled={isBusy || !inputText.trim()}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-2 bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 bg-primary hover:bg-primary/90 text-white rounded-xl shadow-lg shadow-primary/20 flex items-center justify-center transition-all active:scale-95 disabled:opacity-30 disabled:grayscale"
                 >
-                  <ChevronRight size={18} />
+                  <Send size={18} />
                 </button>
               </form>
-            ) : (
-              <div className="text-center text-sm text-slate-500 py-2">
-                Appuyez et maintenez le bouton <Mic size={14} className="inline" /> pour enregistrer
+            )}
+
+            {interactionMode === "voice" && (
+              <div className="flex justify-center border-t border-slate-50 pt-4">
+                 <div className="flex items-center gap-2 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                    <span className="w-1 h-1 rounded-full bg-slate-300" />
+                    Interface audio active
+                    <span className="w-1 h-1 rounded-full bg-slate-300" />
+                 </div>
               </div>
             )}
           </div>
         </div>
       </div>
+      
+      {/* Global CSS for custom animations */}
+      <style>{`
+        @keyframes wave {
+          0%, 100% { height: 4px; opacity: 0.5; }
+          50% { height: 16px; opacity: 1; }
+        }
+        .animate-wave {
+          animation: wave 1s ease-in-out infinite;
+        }
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: #E2E8F0;
+          border-radius: 10px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+          background: #CBD5E1;
+        }
+      `}</style>
     </div>
   );
 }

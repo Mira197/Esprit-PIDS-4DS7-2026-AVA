@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
-import { motion } from "motion/react";
+import { motion, AnimatePresence } from "motion/react";
 import { 
   Brain, Zap, BookOpen, MessageSquare, Trophy, 
   ChevronRight, RefreshCw, Loader2, AlertCircle,
-  CheckCircle, XCircle
+  CheckCircle, XCircle, ChevronLeft, Settings, HelpCircle,
+  Award, Star, Clock, Target, Send, Trash2, BookMarked,
+  Search, LayoutDashboard, CheckCircle2, Lightbulb, X, Play
 } from "lucide-react";
 import { bo1Api, ensureUserId, type ChatMessage } from "../../services/bo1Api";
 
@@ -145,6 +147,7 @@ export function BO1TrainingMode() {
     [microMode, microModes]
   );
 
+  // Charger la progression au montage
   useEffect(() => {
     (async () => {
       try {
@@ -156,6 +159,7 @@ export function BO1TrainingMode() {
     })();
   }, [userId]);
 
+  // === QUIZ PRODUITS - Logique IA intacte ===
   const generateQuiz = async () => {
     setIsLoading(true);
     setError(null);
@@ -171,10 +175,8 @@ export function BO1TrainingMode() {
         topic: "Tous",
         product: (productName || "").trim() || "Fersang",
       });
-      // Transformer le format si nécessaire
       let formatted = res;
       if (res && res.length > 0 && !res[0].options) {
-        // Format différent, essayer de normaliser
         formatted = res.map((q: any) => ({
           question: q.question || q.text,
           options: q.options || q.choices || [],
@@ -192,6 +194,7 @@ export function BO1TrainingMode() {
     }
   };
 
+  // === QUIZ SITUATIONNEL - Logique IA intacte ===
   const generateSituationalQuiz = async () => {
     setIsLoading(true);
     setError(null);
@@ -226,6 +229,7 @@ export function BO1TrainingMode() {
     }
   };
 
+  // === FLASHCARDS - Logique IA intacte ===
   const generateFlashcards = async () => {
     setIsLoading(true);
     setError(null);
@@ -236,7 +240,6 @@ export function BO1TrainingMode() {
         n: fcN,
         generation: fcGeneration,
       });
-      // Transformer le format
       let formatted = res;
       if (res && res.length > 0) {
         formatted = res.map((c: any) => ({
@@ -256,6 +259,7 @@ export function BO1TrainingMode() {
     }
   };
 
+  // === RÉPONSE AU QUIZ - Logique intacte ===
   const answerQuiz = (selectedIdx: number) => {
     if (!quiz || quizCompleted) return;
     const current = quiz[quizIndex];
@@ -265,7 +269,6 @@ export function BO1TrainingMode() {
     if (isCorrect) setQuizScore(prev => prev + 1);
     setShowExplanation(true);
     
-    // Progression automatique après 2 secondes
     setTimeout(() => {
       if (quizIndex + 1 < quiz.length) {
         setQuizIndex(prev => prev + 1);
@@ -281,6 +284,7 @@ export function BO1TrainingMode() {
     }, 1500);
   };
 
+  // === MICRO-SIMULATION - Logique IA intacte ===
   const startMicroSim = async () => {
     setIsLoading(true);
     setError(null);
@@ -365,598 +369,767 @@ export function BO1TrainingMode() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-slate-100 p-8">
-      <div className="max-w-7xl mx-auto">
-        <header className="mb-8">
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
-            Mode Entraînement
-          </h1>
-          <p className="text-muted-foreground mt-1">Quiz, flashcards et micro-simulations ciblées</p>
+    <div className="min-h-screen bg-[#F8FAFC] p-4 md:p-8 pb-20 font-sans selection:bg-primary/20">
+      <div className="max-w-6xl mx-auto">
+        {/* Modern Header */}
+        <header className="flex flex-col md:flex-row items-start md:items-center justify-between mb-10 gap-6">
+          <div className="flex items-center gap-5">
+            <div className="w-14 h-14 bg-white rounded-2xl shadow-xl shadow-primary/10 flex items-center justify-center border border-primary/10">
+               <Brain className="text-primary" size={28} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                 <span className="text-[10px] font-black uppercase tracking-[0.2em] text-primary/60">Centre d'Excellence</span>
+                 <div className="h-[1px] w-8 bg-primary/20" />
+              </div>
+              <h1 className="text-3xl font-black text-slate-800 tracking-tight">
+                Mode Entraînement
+              </h1>
+            </div>
+          </div>
+          
+          <div className="bg-white p-2 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-3">
+            <div className="px-4 py-2 bg-slate-50 rounded-xl border border-slate-100">
+               <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Produit Focus</p>
+               <input
+                type="text"
+                value={productName}
+                onChange={(e) => setProductName(e.target.value)}
+                className="bg-transparent border-none p-0 text-sm font-bold text-slate-700 focus:ring-0 w-32 outline-none"
+              />
+            </div>
+          </div>
         </header>
 
-        <div className="mb-6 bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-          <div className="text-sm font-medium text-slate-700 mb-2">Product Name</div>
-          <input
-            type="text"
-            value={productName}
-            onChange={(e) => setProductName(e.target.value)}
-            placeholder="Ex: Fersang"
-            className="w-full max-w-md bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
-          />
-        </div>
+        <Tabs defaultValue="quiz" className="space-y-8">
+          <div className="relative">
+            <div className="absolute inset-0 bg-slate-200/50 h-[1px] top-1/2 -z-10" />
+            <TabsList className="bg-transparent h-auto p-0 gap-2 flex flex-wrap justify-center md:justify-start">
+              {[
+                { value: "quiz", icon: Brain, label: "Quiz Produits" },
+                { value: "situational", icon: MessageSquare, label: "Situations" },
+                { value: "flashcards", icon: BookOpen, label: "Flashcards" },
+                { value: "micro", icon: Zap, label: "Micro-Sim" },
+                { value: "progress", icon: Award, label: "Progression" },
+              ].map((tab) => (
+                <TabsTrigger 
+                  key={tab.value}
+                  value={tab.value} 
+                  className="bg-white border border-slate-200 data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:border-primary px-5 py-2.5 rounded-xl shadow-sm hover:translate-y-[-2px] transition-all font-bold text-xs uppercase tracking-widest flex items-center gap-2"
+                >
+                  <tab.icon size={14} /> {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
 
-        <Tabs defaultValue="quiz" className="space-y-6">
-          <TabsList className="bg-white shadow-sm border border-slate-200 rounded-xl p-1">
-            <TabsTrigger value="quiz" className="rounded-lg gap-2">
-              <Brain size={16} /> Quiz produits
-            </TabsTrigger>
-            <TabsTrigger value="situational" className="rounded-lg gap-2">
-              <MessageSquare size={16} /> Quiz situationnel
-            </TabsTrigger>
-            <TabsTrigger value="flashcards" className="rounded-lg gap-2">
-              <BookOpen size={16} /> Flashcards
-            </TabsTrigger>
-            <TabsTrigger value="micro" className="rounded-lg gap-2">
-              <Zap size={16} /> Micro-simulation
-            </TabsTrigger>
-            <TabsTrigger value="progress" className="rounded-lg gap-2">
-              <Trophy size={16} /> Progression
-            </TabsTrigger>
-          </TabsList>
+          <AnimatePresence mode="wait">
+            {/* Quiz Produits */}
+            <TabsContent value="quiz" className="mt-0 outline-none">
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -20 }}
+                className="grid grid-cols-1 lg:grid-cols-12 gap-8"
+              >
+                {/* Configuration Sidebar */}
+                <div className="lg:col-span-4 space-y-6">
+                  <div className="bg-white rounded-3xl p-8 border border-slate-100 shadow-xl shadow-slate-200/50 relative overflow-hidden">
+                    <div className="absolute top-0 right-0 p-4 opacity-5">
+                       <HelpCircle size={80} className="text-primary" />
+                    </div>
+                    <h3 className="text-sm font-black text-slate-800 mb-6 uppercase tracking-widest flex items-center gap-2">
+                       <Settings size={18} className="text-primary" /> Configuration
+                    </h3>
+                    
+                    <div className="space-y-6 relative z-10">
+                      <div>
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 block">Nombre de questions</label>
+                        <div className="flex items-center gap-4">
+                          <input
+                            type="range" min={3} max={15} value={quizN}
+                            onChange={(e) => setQuizN(Number(e.target.value))}
+                            className="flex-1 accent-primary"
+                          />
+                          <span className="w-10 h-10 bg-slate-50 rounded-xl flex items-center justify-center font-black text-primary border border-slate-100">{quizN}</span>
+                        </div>
+                      </div>
 
-          {/* Quiz Produits */}
-          <TabsContent value="quiz">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-semibold text-slate-800">Quiz Produits VITAL</h2>
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-slate-600">Questions</span>
-                    <input
-                      type="number"
-                      min={3}
-                      max={15}
-                      value={quizN}
-                      onChange={(e) => setQuizN(Math.max(3, Math.min(15, Number(e.target.value) || 3)))}
-                      className="w-20 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-sm"
-                    />
-                  </div>
-                  <select
-                    value={quizGeneration}
-                    onChange={(e) => setQuizGeneration(e.target.value as any)}
-                    className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-sm"
-                    title="Source"
-                  >
-                    <option value="auto">Auto (cache → IA)</option>
-                    <option value="new">New (RAG+IA)</option>
-                    <option value="cached">Cache only</option>
-                  </select>
-                  <button
-                    onClick={generateQuiz}
-                    disabled={isLoading}
-                    className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl hover:bg-primary/90 disabled:opacity-50"
-                  >
-                    {isLoading ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
-                    Générer
-                  </button>
-                </div>
-              </div>
-
-              {isLoading && (
-                <div className="flex justify-center py-12">
-                  <Loader2 size={32} className="animate-spin text-primary" />
-                  <span className="ml-2 text-slate-500">Génération IA en cours...</span>
-                </div>
-              )}
-
-              {!isLoading && quiz && !quizCompleted && quiz[quizIndex] && (
-                <div className="space-y-6">
-                  <div className="flex items-center justify-between text-sm text-slate-500">
-                    <span>Question {quizIndex + 1}/{quiz.length}</span>
-                    <span>Score: {quizScore}</span>
-                  </div>
-                  <div className="h-2 bg-slate-100 rounded-full">
-                    <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${((quizIndex + 1) / quiz.length) * 100}%` }} />
-                  </div>
-                  
-                  <div className="p-6 bg-slate-50 rounded-xl">
-                    <p className="text-lg font-medium text-slate-800">{quiz[quizIndex].question}</p>
-                  </div>
-                  
-                  <div className="space-y-3">
-                    {quiz[quizIndex].options.map((opt, idx) => {
-                      const isAnswered = quizAnswers[quizIndex] !== undefined;
-                      const isSelected = quizAnswers[quizIndex] === idx;
-                      const isCorrect = idx === quiz[quizIndex].correct_index;
-                      
-                      let bgColor = "border-slate-200 hover:border-primary hover:bg-primary/5";
-                      if (isAnswered && isSelected) {
-                        bgColor = isCorrect ? "border-green-500 bg-green-50" : "border-red-500 bg-red-50";
-                      } else if (isAnswered && isCorrect) {
-                        bgColor = "border-green-500 bg-green-50";
-                      }
-                      
-                      return (
-                        <button
-                          key={idx}
-                          onClick={() => !isAnswered && answerQuiz(idx)}
-                          disabled={isAnswered}
-                          className={`w-full text-left p-4 rounded-xl border transition-all disabled:opacity-80 ${bgColor}`}
+                      <div>
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 block">Stratégie IA</label>
+                        <select
+                          value={quizGeneration}
+                          onChange={(e) => setQuizGeneration(e.target.value as any)}
+                          className="w-full bg-slate-50 border border-slate-100 rounded-2xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-primary/20 appearance-none"
                         >
-                          <span className="font-medium text-slate-700">{String.fromCharCode(65 + idx)}.</span> {opt}
-                          {isAnswered && isSelected && (
-                            <span className="ml-2">
-                              {isCorrect ? <CheckCircle size={16} className="inline text-green-500" /> : <XCircle size={16} className="inline text-red-500" />}
-                            </span>
+                          <option value="auto">Auto (Smart Cache)</option>
+                          <option value="new">Nouveau (Full RAG)</option>
+                          <option value="cached">Ancienne session</option>
+                        </select>
+                      </div>
+
+                      <button
+                        onClick={generateQuiz}
+                        disabled={isLoading}
+                        className="w-full py-4 bg-primary text-white rounded-2xl font-black uppercase tracking-[0.2em] text-[10px] shadow-xl shadow-primary/20 hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        {isLoading ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
+                        Générer le Quiz
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Question Area */}
+                <div className="lg:col-span-8">
+                  <div className="bg-white rounded-[2.5rem] border border-slate-100 shadow-2xl shadow-slate-200/60 min-h-[500px] flex flex-col overflow-hidden">
+                    {isLoading ? (
+                      <div className="flex-1 flex flex-col items-center justify-center p-12 text-center">
+                        <div className="relative mb-8">
+                           <div className="absolute inset-0 bg-primary/20 rounded-full animate-ping" />
+                           <div className="relative w-24 h-24 bg-white rounded-full flex items-center justify-center border-4 border-primary shadow-xl">
+                              <Brain size={40} className="text-primary animate-pulse" />
+                           </div>
+                        </div>
+                        <h3 className="text-xl font-black text-slate-800 mb-2 italic">L'Intelligence Artificielle AVA prépare vos questions...</h3>
+                        <p className="text-slate-400 text-sm font-medium">Analyse du RAG pour le produit {productName}</p>
+                      </div>
+                    ) : quiz && !quizCompleted && quiz[quizIndex] ? (
+                      <>
+                        <div className="p-8 border-b border-slate-50 flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] font-black text-primary uppercase tracking-[0.3em]">Question {quizIndex + 1} sur {quiz.length}</span>
+                            <div className="h-1.5 w-48 bg-slate-100 rounded-full mt-2 overflow-hidden">
+                               <motion.div 
+                                 className="h-full bg-primary" 
+                                 initial={{ width: 0 }}
+                                 animate={{ width: `${((quizIndex + 1) / quiz.length) * 100}%` }}
+                               />
+                            </div>
+                          </div>
+                          <div className="bg-slate-50 px-4 py-2 rounded-xl border border-slate-100">
+                             <span className="text-[10px] font-black text-slate-400 uppercase block tracking-tighter">Score</span>
+                             <span className="text-xl font-black text-slate-800">{quizScore}</span>
+                          </div>
+                        </div>
+
+                        <div className="p-10 flex-1">
+                          <h2 className="text-2xl font-black text-slate-800 leading-tight mb-10 selection:bg-primary/20 capitalize first-letter:text-4xl first-letter:text-primary">
+                            {quiz[quizIndex].question}
+                          </h2>
+
+                          <div className="space-y-4">
+                            {quiz[quizIndex].options.map((opt, idx) => {
+                              const isAnswered = quizAnswers[quizIndex] !== undefined;
+                              const isSelected = quizAnswers[quizIndex] === idx;
+                              const isCorrect = idx === quiz[quizIndex].correct_index;
+                              
+                              return (
+                                <motion.button
+                                  key={idx}
+                                  initial={{ x: -20, opacity: 0 }}
+                                  animate={{ x: 0, opacity: 1 }}
+                                  transition={{ delay: idx * 0.1 }}
+                                  onClick={() => !isAnswered && answerQuiz(idx)}
+                                  disabled={isAnswered}
+                                  className={`group w-full text-left p-6 rounded-2xl border-2 transition-all flex items-center gap-4 ${
+                                    !isAnswered 
+                                      ? "border-slate-50 hover:border-primary/50 hover:bg-slate-50 shadow-sm"
+                                      : isCorrect 
+                                        ? "border-emerald-500 bg-emerald-50" 
+                                        : isSelected ? "border-red-500 bg-red-50" : "border-slate-100 opacity-50"
+                                  }`}
+                                >
+                                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-sm shrink-0 transition-colors ${
+                                    !isAnswered ? "bg-slate-100 text-slate-500 group-hover:bg-primary group-hover:text-white" : isCorrect ? "bg-emerald-500 text-white" : isSelected ? "bg-red-500 text-white" : "bg-slate-100 text-slate-400"
+                                  }`}>
+                                    {String.fromCharCode(65 + idx)}
+                                  </div>
+                                  <span className={`text-base font-bold ${isCorrect ? 'text-emerald-900' : isSelected ? 'text-red-900' : 'text-slate-700'}`}>{opt}</span>
+                                  {isAnswered && (isCorrect || isSelected) && (
+                                    <div className="ml-auto">
+                                      {isCorrect ? <CheckCircle size={20} className="text-emerald-500" /> : <XCircle size={20} className="text-red-500" />}
+                                    </div>
+                                  )}
+                                </motion.button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        
+                        <AnimatePresence>
+                          {showExplanation && (
+                            <motion.div 
+                              initial={{ height: 0 }} animate={{ height: 'auto' }}
+                              className="bg-primary/5 border-t border-primary/10 overflow-hidden"
+                            >
+                               <div className="p-8 flex gap-4">
+                                  <div className="w-10 h-10 bg-primary/20 rounded-xl flex items-center justify-center shrink-0">
+                                     <Lightbulb size={20} className="text-primary" />
+                                  </div>
+                                  <div>
+                                     <p className="text-[11px] font-black text-primary uppercase tracking-widest mb-1">Analyse de l'expert</p>
+                                     <p className="text-sm font-medium text-slate-600 leading-relaxed italic selection:bg-primary/20">"{quiz[quizIndex].explanation}"</p>
+                                  </div>
+                               </div>
+                            </motion.div>
                           )}
+                        </AnimatePresence>
+                      </>
+                    ) : quizCompleted ? (
+                      <div className="flex-1 flex flex-col items-center justify-center p-12 text-center">
+                        <div className="w-24 h-24 bg-primary/10 rounded-full flex items-center justify-center mb-6">
+                           <Trophy size={48} className="text-primary" />
+                        </div>
+                        <h2 className="text-4xl font-black text-slate-800 mb-2">{quizScore} / {quiz?.length || 0}</h2>
+                        <p className="text-slate-500 font-bold max-w-sm mb-10">
+                           {(quiz && quiz.length > 0 && quizScore / quiz.length >= 0.8) ? "Impressionnant ! Vous maîtrisez parfaitement le sujet." : "Bon score, quelques révisions vous permettront d'atteindre l'excellence."}
+                        </p>
+                        <button onClick={generateQuiz} className="px-10 py-4 bg-slate-900 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:scale-105 transition-transform">
+                          Recommencer un Quiz
                         </button>
-                      );
-                    })}
-                  </div>
-
-                  {showExplanation && quiz[quizIndex].explanation && (
-                    <div className="p-4 bg-blue-50 rounded-xl text-sm text-blue-800">
-                      💡 {quiz[quizIndex].explanation}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {!isLoading && quiz && quizCompleted && (
-                <div className="text-center py-8">
-                  <div className={`text-5xl font-bold mb-4 ${quizScore / quiz.length >= 0.7 ? "text-green-600" : "text-orange-600"}`}>
-                    {quizScore}/{quiz.length}
-                  </div>
-                  <p className="text-slate-600 mb-4">
-                    {quizScore / quiz.length >= 0.7 ? "🎉 Félicitations !" : quizScore / quiz.length >= 0.5 ? "👍 Bon travail, continuez !" : "📚 Des révisions s'imposent. Utilisez les flashcards produits pour revoir."}
-                  </p>
-                  <button onClick={generateQuiz} className="px-6 py-2 bg-primary text-white rounded-xl">
-                    Nouveau quiz
-                  </button>
-                </div>
-              )}
-
-              {!isLoading && !quiz && (
-                <div className="text-center py-12 text-slate-500">
-                  Cliquez sur "Générer" pour commencer un quiz IA basé sur le RAG
-                </div>
-              )}
-            </div>
-          </TabsContent>
-
-          {/* Quiz Situationnel */}
-          <TabsContent value="situational">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-semibold text-slate-800">Quiz Situationnel</h2>
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-slate-600">Scénarios</span>
-                    <input
-                      type="number"
-                      min={3}
-                      max={10}
-                      value={sitN}
-                      onChange={(e) => setSitN(Math.max(3, Math.min(10, Number(e.target.value) || 3)))}
-                      className="w-20 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-sm"
-                    />
-                  </div>
-                  <select
-                    value={sitTopic}
-                    onChange={(e) => setSitTopic(e.target.value)}
-                    className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-sm"
-                    title="Thème"
-                  >
-                    {situationalTopics.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={sitGeneration}
-                    onChange={(e) => setSitGeneration(e.target.value as any)}
-                    className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-sm"
-                    title="Source"
-                  >
-                    <option value="auto">Auto (cache → IA)</option>
-                    <option value="new">New (RAG+IA)</option>
-                    <option value="cached">Cache only</option>
-                  </select>
-                  <button
-                    onClick={generateSituationalQuiz}
-                    disabled={isLoading}
-                    className="flex items-center gap-2 px-4 py-2 bg-accent text-white rounded-xl hover:bg-accent/90 disabled:opacity-50"
-                  >
-                    {isLoading ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
-                    Générer
-                  </button>
-                </div>
-              </div>
-
-              {isLoading && (
-                <div className="flex justify-center py-12">
-                  <Loader2 size={32} className="animate-spin text-accent" />
-                  <span className="ml-2 text-slate-500">Génération IA de scénarios...</span>
-                </div>
-              )}
-
-              {!isLoading && quiz && quizType === "situationnel" && !quizCompleted && quiz[quizIndex] && (
-                <div className="space-y-6">
-                  <div className="flex items-center justify-between text-sm text-slate-500">
-                    <span>Scénario {quizIndex + 1}/{quiz.length}</span>
-                    <span>Score: {quizScore}</span>
-                  </div>
-                  <div className="h-2 bg-slate-100 rounded-full">
-                    <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${((quizIndex + 1) / quiz.length) * 100}%` }} />
-                  </div>
-                  
-                  <div className="p-6 bg-slate-50 rounded-xl">
-                    <p className="text-lg font-medium text-slate-800">{quiz[quizIndex].question}</p>
-                  </div>
-                  
-                  <div className="space-y-3">
-                    {quiz[quizIndex].options.map((opt, idx) => {
-                      const isAnswered = quizAnswers[quizIndex] !== undefined;
-                      const isSelected = quizAnswers[quizIndex] === idx;
-                      const isCorrect = idx === quiz[quizIndex].correct_index;
-                      
-                      let bgColor = "border-slate-200 hover:border-accent hover:bg-accent/5";
-                      if (isAnswered && isSelected) {
-                        bgColor = isCorrect ? "border-green-500 bg-green-50" : "border-red-500 bg-red-50";
-                      } else if (isAnswered && isCorrect) {
-                        bgColor = "border-green-500 bg-green-50";
-                      }
-                      
-                      return (
-                        <button
-                          key={idx}
-                          onClick={() => !isAnswered && answerQuiz(idx)}
-                          disabled={isAnswered}
-                          className={`w-full text-left p-4 rounded-xl border transition-all disabled:opacity-80 ${bgColor}`}
-                        >
-                          <span className="font-medium text-slate-700">{String.fromCharCode(65 + idx)}.</span> {opt}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {showExplanation && quiz[quizIndex].explanation && (
-                    <div className="p-4 bg-blue-50 rounded-xl text-sm text-blue-800">
-                      💡 {quiz[quizIndex].explanation}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {!isLoading && quiz && quizType === "situationnel" && quizCompleted && (
-                <div className="text-center py-8">
-                  <div className={`text-5xl font-bold mb-4 ${quizScore / quiz.length >= 0.7 ? "text-green-600" : "text-orange-600"}`}>
-                    {quizScore}/{quiz.length}
-                  </div>
-                  <p className="text-slate-600 mb-4">
-                    {quizScore / quiz.length >= 0.7 ? "🎉 Excellente gestion des situations !" : "📚 Les micro-simulations peuvent vous aider à progresser."}
-                  </p>
-                  <button onClick={generateSituationalQuiz} className="px-6 py-2 bg-accent text-white rounded-xl">
-                    Nouveau quiz
-                  </button>
-                </div>
-              )}
-
-              {!isLoading && (!quiz || quizType !== "situationnel") && (
-                <div className="text-center py-12 text-slate-500">
-                  Cliquez sur "Générer" pour des scénarios de visite médicale IA
-                </div>
-              )}
-            </div>
-          </TabsContent>
-
-          {/* Flashcards */}
-          <TabsContent value="flashcards">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-semibold text-slate-800">Flashcards</h2>
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-slate-600">Cartes</span>
-                    <input
-                      type="number"
-                      min={3}
-                      max={30}
-                      value={fcN}
-                      onChange={(e) => setFcN(Math.max(3, Math.min(30, Number(e.target.value) || 3)))}
-                      className="w-20 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-sm"
-                    />
-                  </div>
-                  <select
-                    value={fcTopic}
-                    onChange={(e) => setFcTopic(e.target.value)}
-                    className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-sm"
-                    title="Thème"
-                  >
-                    <option value="produits">Produit</option>
-                    <option value="objections">Objections</option>
-                    <option value="methodes">Méthode</option>
-                    <option value="etapes">Étapes</option>
-                    <option value="mixte">Mixte</option>
-                  </select>
-                  <select
-                    value={fcGeneration}
-                    onChange={(e) => setFcGeneration(e.target.value as any)}
-                    className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-sm"
-                    title="Source"
-                  >
-                    <option value="auto">Auto (cache → IA)</option>
-                    <option value="new">New (RAG+IA)</option>
-                    <option value="cached">Cache only</option>
-                  </select>
-                  <button
-                    onClick={generateFlashcards}
-                    disabled={isLoading}
-                    className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl hover:bg-primary/90 disabled:opacity-50"
-                  >
-                    {isLoading ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
-                    Charger
-                  </button>
-                </div>
-              </div>
-
-              {isLoading && (
-                <div className="flex justify-center py-12">
-                  <Loader2 size={32} className="animate-spin text-primary" />
-                  <span className="ml-2 text-slate-500">Génération IA des flashcards...</span>
-                </div>
-              )}
-
-              {!isLoading && flashcards && flashcards.length > 0 && (
-                <div className="space-y-6">
-                  <div className="text-sm text-slate-500 text-center">
-                    Carte {fcIndex + 1}/{flashcards.length} — {flashcards[fcIndex]?.category || ""}
-                  </div>
-                  
-                  <motion.div 
-                    initial={{ scale: 0.95, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    className="min-h-[250px] p-8 rounded-2xl text-center flex flex-col items-center justify-center"
-                  >
-                    {!fcRevealed ? (
-                      <div className="bg-gradient-to-br from-primary to-accent text-white p-8 rounded-2xl w-full cursor-pointer" onClick={() => setFcRevealed(true)}>
-                        <p className="text-xl font-medium">{flashcards[fcIndex]?.front || flashcards[fcIndex]?.question}</p>
-                        <p className="text-sm opacity-70 mt-4">👆 Cliquez pour révéler</p>
                       </div>
                     ) : (
-                      <div className="bg-slate-50 border-2 border-primary/30 p-8 rounded-2xl w-full">
-                        <p className="text-lg text-slate-800">{flashcards[fcIndex]?.back || flashcards[fcIndex]?.answer}</p>
+                      <div className="flex-1 flex flex-col items-center justify-center p-12 opacity-40">
+                        <Search size={64} className="text-slate-300 mb-4" />
+                        <p className="font-bold text-slate-400 uppercase tracking-widest">Prêt à tester vos connaissances ?</p>
                       </div>
                     )}
-                  </motion.div>
+                  </div>
+                </div>
+              </motion.div>
+            </TabsContent>
 
-                  <div className="flex justify-center gap-4">
-                    {fcRevealed && (
-                      <>
-                        <button 
-                          onClick={() => {
-                            if (fcIndex + 1 < flashcards.length) {
-                              setFcIndex(fcIndex + 1);
-                              setFcRevealed(false);
-                            } else {
-                              setFcIndex(0);
-                              setFcRevealed(false);
-                            }
-                          }} 
-                          className="px-6 py-2 bg-slate-600 text-white rounded-xl hover:bg-slate-700"
+            {/* Quiz Situationnel */}
+            <TabsContent value="situational" className="mt-0 outline-none">
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -20 }}
+                className="grid grid-cols-1 lg:grid-cols-12 gap-8"
+              >
+                <div className="lg:col-span-4 space-y-6">
+                  <div className="bg-white rounded-3xl p-8 border border-slate-100 shadow-xl shadow-slate-200/50">
+                    <h3 className="text-sm font-black text-slate-800 mb-6 uppercase tracking-widest flex items-center gap-2">
+                       <Settings size={18} className="text-accent" /> Configuration
+                    </h3>
+                    
+                    <div className="space-y-6">
+                      <div>
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 block">Nombre de scénarios</label>
+                        <div className="flex items-center gap-4">
+                          <input
+                            type="range" min={3} max={10} value={sitN}
+                            onChange={(e) => setSitN(Number(e.target.value))}
+                            className="flex-1 accent-accent"
+                          />
+                          <span className="w-10 h-10 bg-slate-50 rounded-xl flex items-center justify-center font-black text-accent border border-slate-100">{sitN}</span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 block">Thème</label>
+                        <select
+                          value={sitTopic}
+                          onChange={(e) => setSitTopic(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-100 rounded-2xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-accent/20 appearance-none"
                         >
-                          Suivant
-                        </button>
-                      </>
-                    )}
+                          {situationalTopics.map((t) => (
+                            <option key={t.value} value={t.value}>{t.label}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 block">Stratégie IA</label>
+                        <select
+                          value={sitGeneration}
+                          onChange={(e) => setSitGeneration(e.target.value as any)}
+                          className="w-full bg-slate-50 border border-slate-100 rounded-2xl px-4 py-3 text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-accent/20 appearance-none"
+                        >
+                          <option value="auto">Auto (Smart Cache)</option>
+                          <option value="new">Nouveau (Full RAG)</option>
+                          <option value="cached">Ancienne session</option>
+                        </select>
+                      </div>
+
+                      <button
+                        onClick={generateSituationalQuiz}
+                        disabled={isLoading}
+                        className="w-full py-4 bg-accent text-white rounded-2xl font-black uppercase tracking-[0.2em] text-[10px] shadow-xl shadow-accent/20 hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        {isLoading ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
+                        Générer les Scénarios
+                      </button>
+                    </div>
                   </div>
                 </div>
-              )}
 
-              {!isLoading && (!flashcards || flashcards.length === 0) && (
-                <div className="text-center py-12 text-slate-500">
-                  Cliquez sur "Charger (IA)" pour générer des flashcards dynamiques avec RAG
-                </div>
-              )}
-            </div>
-          </TabsContent>
-
-          {/* Micro-simulation */}
-          <TabsContent value="micro">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-              <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-semibold text-slate-800">Micro-simulation ciblée</h2>
-                <div className="flex flex-wrap gap-2 justify-end">
-                  {microModes.map((mode) => (
-                    <button
-                      key={mode.id}
-                      onClick={() => {
-                        setMicroMode(mode.id);
-                        // Align UX with Streamlit: switching mode resets current exercise.
-                        resetMicroSim();
-                      }}
-                      className={`px-3 py-1 rounded-lg text-sm font-medium transition-colors ${
-                        microMode === mode.id
-                          ? "bg-primary text-white"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                      }`}
-                    >
-                      {mode.icon} {mode.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mb-4 p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                <div className="text-slate-800 font-medium">
-                  {microModeInfo.icon} {microModeInfo.label}
-                </div>
-                <div className="text-sm text-slate-600 mt-1">{microModeInfo.description}</div>
-                <div className="text-sm text-slate-500 mt-2">⏱️ {microModeInfo.duration}</div>
-              </div>
-
-              {microScore && !microScore?.score?.error && (
-                <div className="mb-4 p-4 border rounded-xl bg-slate-50 border-slate-200">
-                  <div className="font-semibold text-slate-800">
-                    Score {microModeInfo.icon} {microModeInfo.label} : {microScore.focus_score}/10
-                  </div>
-                  {microScore.focus_score >= 7 ? (
-                    <div className="mt-2 text-green-700">✅ Exercice réussi !</div>
-                  ) : (
-                    <div className="mt-2 text-amber-700">⚠️ À retravailler. Recommencez cet exercice.</div>
-                  )}
-                </div>
-              )}
-
-              {microScore?.score?.error && (
-                <div className="mb-4 p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-sm">
-                  {microScore.score.error}
-                </div>
-              )}
-
-              {!microActive ? (
-                <div className="text-center py-8 space-y-4">
-                  <button onClick={startMicroSim} disabled={isLoading} className="px-6 py-3 bg-primary text-white rounded-xl hover:bg-primary/90">
-                    {isLoading ? <Loader2 size={16} className="animate-spin inline mr-2" /> : "🎮 "}Démarrer l'exercice
-                  </button>
-                  <button onClick={resetMicroSim} className="w-full py-2 bg-slate-100 text-slate-600 rounded-xl hover:bg-slate-200">
-                    Reset exercice
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="h-[350px] overflow-y-auto space-y-3 p-3 bg-slate-50 rounded-xl">
-                    {microFirstMessage && (
-                      <div className="flex justify-start">
-                        <div className="max-w-[85%] bg-slate-200 rounded-xl p-3">
-                          <div className="text-xs text-slate-500 mb-1">👨‍⚕️ Médecin</div>
-                          <p className="text-sm">{microFirstMessage}</p>
+                <div className="lg:col-span-8">
+                  <div className="bg-white rounded-[2.5rem] border border-slate-100 shadow-2xl shadow-slate-200/60 min-h-[500px] flex flex-col overflow-hidden">
+                    {isLoading ? (
+                      <div className="flex-1 flex flex-col items-center justify-center p-12 text-center">
+                        <div className="relative mb-8">
+                           <div className="absolute inset-0 bg-accent/20 rounded-full animate-ping" />
+                           <div className="relative w-24 h-24 bg-white rounded-full flex items-center justify-center border-4 border-accent shadow-xl">
+                              <MessageSquare size={40} className="text-accent animate-pulse" />
+                           </div>
                         </div>
+                        <h3 className="text-xl font-black text-slate-800 mb-2 italic">Génération de scénarios situationnels...</h3>
+                      </div>
+                    ) : quiz && quizType === "situationnel" && !quizCompleted && quiz[quizIndex] ? (
+                      <>
+                        <div className="p-8 border-b border-slate-50 flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] font-black text-accent uppercase tracking-[0.3em]">Scénario {quizIndex + 1} sur {quiz.length}</span>
+                            <div className="h-1.5 w-48 bg-slate-100 rounded-full mt-2 overflow-hidden">
+                               <motion.div 
+                                 className="h-full bg-accent" 
+                                 initial={{ width: 0 }}
+                                 animate={{ width: `${((quizIndex + 1) / quiz.length) * 100}%` }}
+                               />
+                            </div>
+                          </div>
+                          <div className="bg-slate-50 px-4 py-2 rounded-xl border border-slate-100">
+                             <span className="text-[10px] font-black text-slate-400 uppercase block tracking-tighter">Score</span>
+                             <span className="text-xl font-black text-slate-800">{quizScore}</span>
+                          </div>
+                        </div>
+
+                        <div className="p-10 flex-1">
+                          <h2 className="text-2xl font-black text-slate-800 leading-tight mb-10 selection:bg-accent/20">
+                            {quiz[quizIndex].question}
+                          </h2>
+
+                          <div className="space-y-4">
+                            {quiz[quizIndex].options.map((opt, idx) => {
+                              const isAnswered = quizAnswers[quizIndex] !== undefined;
+                              const isSelected = quizAnswers[quizIndex] === idx;
+                              const isCorrect = idx === quiz[quizIndex].correct_index;
+                              
+                              return (
+                                <motion.button
+                                  key={idx}
+                                  initial={{ x: -20, opacity: 0 }}
+                                  animate={{ x: 0, opacity: 1 }}
+                                  transition={{ delay: idx * 0.1 }}
+                                  onClick={() => !isAnswered && answerQuiz(idx)}
+                                  disabled={isAnswered}
+                                  className={`group w-full text-left p-6 rounded-2xl border-2 transition-all flex items-center gap-4 ${
+                                    !isAnswered 
+                                      ? "border-slate-50 hover:border-accent/50 hover:bg-slate-50 shadow-sm"
+                                      : isCorrect 
+                                        ? "border-emerald-500 bg-emerald-50" 
+                                        : isSelected ? "border-red-500 bg-red-50" : "border-slate-100 opacity-50"
+                                  }`}
+                                >
+                                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-sm shrink-0 transition-colors ${
+                                    !isAnswered ? "bg-slate-100 text-slate-500 group-hover:bg-accent group-hover:text-white" : isCorrect ? "bg-emerald-500 text-white" : isSelected ? "bg-red-500 text-white" : "bg-slate-100 text-slate-400"
+                                  }`}>
+                                    {String.fromCharCode(65 + idx)}
+                                  </div>
+                                  <span className={`text-base font-bold ${isCorrect ? 'text-emerald-900' : isSelected ? 'text-red-900' : 'text-slate-700'}`}>{opt}</span>
+                                </motion.button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        
+                        <AnimatePresence>
+                          {showExplanation && quiz[quizIndex]?.explanation && (
+                            <motion.div 
+                              initial={{ height: 0 }} animate={{ height: 'auto' }}
+                              className="bg-accent/5 border-t border-accent/10 overflow-hidden"
+                            >
+                               <div className="p-8 flex gap-4">
+                                  <div className="w-10 h-10 bg-accent/20 rounded-xl flex items-center justify-center shrink-0">
+                                     <Lightbulb size={20} className="text-accent" />
+                                  </div>
+                                  <div>
+                                     <p className="text-[11px] font-black text-accent uppercase tracking-widest mb-1">Analyse de l'expert</p>
+                                     <p className="text-sm font-medium text-slate-600 leading-relaxed italic">"{quiz[quizIndex].explanation}"</p>
+                                  </div>
+                               </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </>
+                    ) : quizCompleted && quizType === "situationnel" ? (
+                      <div className="flex-1 flex flex-col items-center justify-center p-12 text-center">
+                        <div className="w-24 h-24 bg-accent/10 rounded-full flex items-center justify-center mb-6">
+                           <Trophy size={48} className="text-accent" />
+                        </div>
+                        <h2 className="text-4xl font-black text-slate-800 mb-2">{quizScore} / {quiz?.length || 0}</h2>
+                        <p className="text-slate-500 font-bold max-w-sm mb-10">
+                           {(quiz && quiz.length > 0 && quizScore / quiz.length >= 0.7) ? "🎉 Excellente gestion des situations !" : "📚 Les micro-simulations peuvent vous aider à progresser."}
+                        </p>
+                        <button onClick={generateSituationalQuiz} className="px-10 py-4 bg-accent text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:scale-105 transition-transform">
+                          Nouveau Quiz
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex-1 flex flex-col items-center justify-center p-12 opacity-40">
+                        <MessageSquare size={64} className="text-slate-300 mb-4" />
+                        <p className="font-bold text-slate-400 uppercase tracking-widest">Générez des scénarios situationnels</p>
                       </div>
                     )}
-                    {microMessages.map((msg, idx) => (
-                      <div key={idx} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                        <div className={`max-w-[85%] rounded-xl p-3 ${msg.role === "user" ? "bg-primary text-white" : "bg-slate-200 text-slate-800"}`}>
-                          <div className="text-xs opacity-70 mb-1">{msg.role === "user" ? "👔 Vous" : "👨‍⚕️ Médecin"}</div>
-                          <p className="text-sm">{msg.content}</p>
+                  </div>
+                </div>
+              </motion.div>
+            </TabsContent>
+
+            {/* Flashcards - UI améliorée avec logique intacte */}
+            <TabsContent value="flashcards" className="mt-0 outline-none">
+              <motion.div 
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="max-w-4xl mx-auto space-y-8"
+              >
+                <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-xl flex flex-col md:flex-row items-center justify-between gap-6">
+                   <div className="flex items-center gap-4">
+                      <div className="w-12 h-12 bg-primary/10 rounded-2xl flex items-center justify-center text-primary">
+                         <BookOpen size={24} />
+                      </div>
+                      <div>
+                         <h3 className="font-black text-slate-800 uppercase tracking-tighter">Deck IA interactif</h3>
+                         <p className="text-xs text-slate-400 font-bold uppercase italic">{flashcards?.length || 0} cartes disponibles</p>
+                      </div>
+                   </div>
+                   
+                   <div className="flex flex-wrap items-center justify-center gap-3">
+                      <select value={fcTopic} onChange={(e) => setFcTopic(e.target.value)} className="bg-slate-50 border-none rounded-xl px-4 py-2 text-xs font-bold text-slate-600 outline-none uppercase tracking-tighter">
+                        <option value="produits">Produits</option>
+                        <option value="objections">Objections</option>
+                        <option value="methodes">Méthodes</option>
+                        <option value="mixte">Mixte</option>
+                      </select>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-slate-400 font-black">N:</span>
+                        <input
+                          type="number"
+                          min={3}
+                          max={30}
+                          value={fcN}
+                          onChange={(e) => setFcN(Math.max(3, Math.min(30, Number(e.target.value) || 3)))}
+                          className="w-16 bg-slate-50 border border-slate-100 rounded-xl px-2 py-2 text-xs font-bold text-slate-700 outline-none"
+                        />
+                      </div>
+                      <select
+                        value={fcGeneration}
+                        onChange={(e) => setFcGeneration(e.target.value as any)}
+                        className="bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-xs font-bold text-slate-600 outline-none"
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="new">New RAG</option>
+                        <option value="cached">Cache</option>
+                      </select>
+                      <button onClick={generateFlashcards} disabled={isLoading} className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl text-xs font-black uppercase tracking-widest shadow-lg shadow-primary/20">
+                        {isLoading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} 
+                        Charger IA
+                      </button>
+                   </div>
+                </div>
+
+                {!isLoading && flashcards && flashcards.length > 0 ? (
+                  <div className="flex flex-col items-center">
+                    <div className="w-full relative h-[450px] perspective-1000 group">
+                      <motion.div 
+                        initial={false}
+                        animate={{ rotateY: fcRevealed ? 180 : 0 }}
+                        transition={{ duration: 0.6, type: "spring", stiffness: 260, damping: 20 }}
+                        onClick={() => setFcRevealed(!fcRevealed)}
+                        className="w-full h-full relative preserve-3d cursor-pointer"
+                        style={{ transformStyle: 'preserve-3d' }}
+                      >
+                        {/* Front */}
+                        <div className="absolute inset-0 backface-hidden bg-white rounded-[3rem] shadow-2xl border-2 border-slate-100 p-12 flex flex-col items-center justify-center text-center">
+                           <span className="absolute top-8 left-8 text-[10px] font-black text-primary/40 uppercase tracking-[0.4em]">Carte {fcIndex + 1} / {flashcards.length}</span>
+                           <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mb-8 border border-slate-100 shadow-inner">
+                              <HelpCircle size={32} className="text-slate-300" />
+                           </div>
+                           <h3 className="text-2xl md:text-3xl font-black text-slate-800 leading-tight">
+                             {flashcards[fcIndex]?.front || flashcards[fcIndex]?.question}
+                           </h3>
+                           <p className="mt-12 text-[10px] font-black text-slate-300 uppercase tracking-widest animate-bounce">Cliquer pour découvrir</p>
                         </div>
+
+                        {/* Back */}
+                        <div className="absolute inset-0 backface-hidden bg-slate-900 rounded-[3rem] shadow-2xl p-12 flex flex-col items-center justify-center text-center" 
+                             style={{ transform: 'rotateY(180deg)', backfaceVisibility: 'hidden' }}>
+                           <span className="absolute top-8 left-8 text-[10px] font-black text-white/20 uppercase tracking-[0.4em]">Réponse Expert</span>
+                           <h3 className="text-xl md:text-2xl font-bold text-white leading-relaxed italic">
+                             "{flashcards[fcIndex]?.back || flashcards[fcIndex]?.answer}"
+                           </h3>
+                           <div className="mt-10 h-1 w-20 bg-primary/40 rounded-full" />
+                        </div>
+                      </motion.div>
+                    </div>
+
+                    <div className="flex items-center gap-6 mt-12 bg-white p-3 rounded-3xl border border-slate-100 shadow-xl">
+                       <button 
+                         onClick={() => { setFcIndex(Math.max(0, fcIndex - 1)); setFcRevealed(false); }}
+                         className="p-4 bg-slate-50 text-slate-800 rounded-2xl hover:bg-slate-100 disabled:opacity-20"
+                         disabled={fcIndex === 0}
+                       >
+                         <ChevronLeft size={24} />
+                       </button>
+
+                       <div className="flex gap-1.5">
+                          {flashcards.slice(0, 8).map((_, i) => (
+                            <div key={i} className={`h-2 rounded-full transition-all ${i === fcIndex ? 'w-8 bg-primary shadow-[0_0_10px_rgba(32,170,153,0.5)]' : 'w-2 bg-slate-200'}`} />
+                          ))}
+                       </div>
+
+                       <button 
+                         onClick={() => { 
+                           if (fcIndex + 1 < flashcards.length) { setFcIndex(fcIndex + 1); setFcRevealed(false); }
+                           else { setFcIndex(0); setFcRevealed(false); }
+                         }}
+                         className="p-4 bg-primary text-white rounded-2xl hover:scale-110 active:scale-95 transition-all shadow-lg shadow-primary/20"
+                       >
+                         <ChevronRight size={24} />
+                       </button>
+                    </div>
+                  </div>
+                ) : !isLoading && (
+                  <div className="bg-white rounded-[2.5rem] border-2 border-dashed border-slate-200 p-24 text-center">
+                     <BookMarked size={64} className="mx-auto text-slate-200 mb-6" />
+                     <h3 className="text-xl font-black text-slate-800 mb-2 uppercase tracking-tighter">Votre deck est vide</h3>
+                     <p className="text-slate-400 font-bold uppercase text-[10px] tracking-widest">Lancez une génération IA pour commencer à mémoriser</p>
+                  </div>
+                )}
+              </motion.div>
+            </TabsContent>
+
+            {/* Micro-Simulation - UI améliorée avec logique intacte */}
+            <TabsContent value="micro" className="mt-0 outline-none">
+              <motion.div 
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="grid grid-cols-1 lg:grid-cols-12 gap-8"
+              >
+                {/* Mode Selection Grid */}
+                <div className="lg:col-span-12">
+                   <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+                      {microModes.map((mode) => (
+                        <button
+                          key={mode.id}
+                          onClick={() => { setMicroMode(mode.id); resetMicroSim(); }}
+                          className={`flex flex-col items-center p-5 rounded-3xl border-2 transition-all group ${
+                            microMode === mode.id ? "border-primary bg-white shadow-xl shadow-primary/5" : "border-slate-50 bg-slate-50 hover:bg-white hover:border-slate-200"
+                          }`}
+                        >
+                          <span className={`text-3xl mb-3 transition-transform group-hover:scale-110 ${microMode === mode.id ? 'scale-110' : ''}`}>{mode.icon}</span>
+                          <span className={`text-[10px] font-black uppercase text-center tracking-tighter leading-tight ${microMode === mode.id ? 'text-primary' : 'text-slate-500'}`}>{mode.label}</span>
+                        </button>
+                      ))}
+                   </div>
+                </div>
+
+                {/* Left side: Context & Score */}
+                <div className="lg:col-span-4 space-y-6">
+                   <div className="bg-slate-900 rounded-[2rem] p-8 text-white relative overflow-hidden">
+                      <div className="absolute top-0 right-0 p-4 opacity-10 text-8xl">
+                         {microModeInfo.icon}
+                      </div>
+                      <h3 className="text-xs font-black uppercase tracking-[0.2em] mb-8 text-primary">Objectif de l'exercice</h3>
+                      <p className="text-lg font-bold mb-4 leading-tight">{microModeInfo.description}</p>
+                      <div className="space-y-4">
+                         <div className="flex items-center gap-3 bg-white/5 p-3 rounded-2xl border border-white/10">
+                            <Clock size={16} className="text-primary" />
+                            <span className="text-xs font-bold text-white/70 italic uppercase">{microModeInfo.duration} environ</span>
+                         </div>
+                         <div className="flex items-center gap-3 bg-white/5 p-3 rounded-2xl border border-white/10">
+                            <Target size={16} className="text-primary" />
+                            <span className="text-xs font-bold text-white/70 italic uppercase">Focus: {microModeInfo.focus.replace(/_/g, " ")}</span>
+                         </div>
+                      </div>
+                   </div>
+
+                   {microScore && (
+                     <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
+                       className={`rounded-[2rem] p-8 border-2 text-center ${microScore.focus_score >= 7 ? 'border-emerald-100 bg-white shadow-xl shadow-emerald-500/10' : 'border-amber-100 bg-white shadow-xl shadow-amber-500/10'}`}
+                     >
+                        <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4">Résultat Analyse IA</h3>
+                        <div className={`text-5xl font-black mb-2 ${microScore.focus_score >= 7 ? 'text-emerald-500' : 'text-amber-500'}`}>
+                           {microScore.focus_score}/10
+                        </div>
+                        <p className={`text-xs font-black uppercase italic ${microScore.focus_score >= 7 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                           {microScore.focus_score >= 7 ? "Objectif Atteint !" : "Attention - À revoir"}
+                        </p>
+                     </motion.div>
+                   )}
+                </div>
+
+                {/* Right side: Chat Area */}
+                <div className="lg:col-span-8">
+                   <div className="bg-white rounded-[2.5rem] border border-slate-100 shadow-2xl shadow-slate-200/60 min-h-[550px] flex flex-col overflow-hidden relative">
+                      {!microActive ? (
+                        <div className="flex-1 flex flex-col items-center justify-center p-12 text-center">
+                           <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mb-6">
+                              <Play size={32} className="text-primary ml-1" />
+                           </div>
+                           <h3 className="text-xl font-black text-slate-800 mb-6 uppercase tracking-tighter">Prêt pour l'entraînement ?</h3>
+                           <button onClick={startMicroSim} disabled={isLoading} className="px-12 py-5 bg-primary text-white rounded-[2rem] font-black uppercase tracking-[0.2em] text-xs shadow-xl shadow-primary/20 hover:scale-[1.05] active:scale-95 transition-all">
+                              {isLoading ? <Loader2 size={20} className="animate-spin" /> : "Lancer Micro-Simulation"}
+                           </button>
+                        </div>
+                      ) : (
+                        <>
+                           <div className="flex-1 overflow-y-auto p-10 space-y-6 pb-24 scrollbar-thin scrollbar-thumb-slate-200">
+                              {microFirstMessage && (
+                                <div className="flex justify-start">
+                                  <div className="bg-slate-100 border border-slate-200 rounded-[2rem] rounded-tl-none p-5 max-w-[80%] shadow-sm relative group overflow-hidden">
+                                     <div className="absolute top-0 left-0 w-1 h-full bg-slate-300" />
+                                     <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Médecin</p>
+                                     <p className="text-sm font-medium text-slate-700 leading-relaxed italic">"{microFirstMessage}"</p>
+                                  </div>
+                                </div>
+                              )}
+                              
+                              {microMessages.map((msg, idx) => (
+                                <motion.div 
+                                  initial={{ y: 10, opacity: 0 }} 
+                                  animate={{ y: 0, opacity: 1 }}
+                                  key={idx} 
+                                  className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                                >
+                                  <div className={`rounded-[2rem] p-5 max-w-[80%] shadow-sm overflow-hidden ${
+                                    msg.role === "user" 
+                                      ? "bg-primary text-white rounded-tr-none shadow-primary/20" 
+                                      : "bg-slate-100 border border-slate-200 text-slate-800 rounded-tl-none"
+                                  }`}>
+                                     <p className={`text-[10px] font-black uppercase tracking-widest mb-2 opacity-60 ${msg.role === "user" ? 'text-white' : 'text-slate-400'}`}>
+                                        {msg.role === "user" ? "Vous" : "Médecin"}
+                                     </p>
+                                     <p className="text-sm font-bold leading-relaxed">{msg.content}</p>
+                                  </div>
+                                </motion.div>
+                              ))}
+                              
+                              {isLoading && (
+                                <div className="flex justify-start">
+                                   <div className="bg-slate-50 border border-slate-100 rounded-2xl px-6 py-4 flex items-center gap-3">
+                                      <div className="flex gap-1">
+                                         <div className="w-1.5 h-1.5 bg-primary rounded-full animate-bounce" />
+                                         <div className="w-1.5 h-1.5 bg-primary rounded-full animate-bounce delay-150" />
+                                         <div className="w-1.5 h-1.5 bg-primary rounded-full animate-bounce delay-300" />
+                                      </div>
+                                      <span className="text-[10px] font-black text-primary uppercase tracking-widest">Le médecin réagit...</span>
+                                   </div>
+                                </div>
+                              )}
+                           </div>
+
+                           <div className="absolute bottom-0 left-0 right-0 p-6 bg-gradient-to-t from-white via-white to-transparent">
+                              <form onSubmit={sendMicroMessage} className="relative group">
+                                 <input
+                                   type="text"
+                                   value={microInput}
+                                   onChange={(e) => setMicroInput(e.target.value)}
+                                   placeholder="Développez votre argumentation ici..."
+                                   className="w-full bg-slate-50 border border-slate-200 rounded-[2rem] pl-8 pr-16 py-5 text-sm font-bold text-slate-700 focus:ring-4 focus:ring-primary/10 focus:border-primary outline-none transition-all"
+                                 />
+                                 <button type="submit" className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-primary text-white rounded-full flex items-center justify-center shadow-lg shadow-primary/20 hover:scale-110 active:scale-95 transition-all">
+                                    <Send size={18} />
+                                 </button>
+                              </form>
+                           </div>
+                           
+                           <div className="absolute top-6 right-6 flex gap-2">
+                              <button onClick={evaluateMicroSim} disabled={isLoading || microMessages.length < 2} className="px-4 py-2 bg-slate-900/90 backdrop-blur rounded-xl text-[10px] font-black text-white uppercase tracking-widest hover:bg-black transition-all disabled:opacity-20">
+                                Analyser
+                              </button>
+                               <button onClick={resetMicroSim} className="p-2 bg-white/90 backdrop-blur border border-slate-100 rounded-xl text-slate-400 hover:text-red-500 transition-colors">
+                                <Trash2 size={16} />
+                              </button>
+                           </div>
+                        </>
+                      )}
+                   </div>
+                </div>
+              </motion.div>
+            </TabsContent>
+
+            {/* Progression - UI améliorée avec données intactes */}
+            <TabsContent value="progress" className="mt-0 outline-none">
+              <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="space-y-8">
+                 <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                    {[
+                      { label: "Niveau", value: progression?.summary?.level?.current?.name || "Stagiaire", icon: Trophy, color: "text-amber-500", bg: "bg-amber-50" },
+                      { label: "Points Exp", value: progression?.summary?.level?.points || 0, icon: Star, color: "text-primary", bg: "bg-primary/5" },
+                      { label: "Simulations", value: progression?.summary?.simulations || 0, icon: LayoutDashboard, color: "text-blue-500", bg: "bg-blue-50" },
+                      { label: "Meilleur Score", value: `${progression?.summary?.best_score || 0}/10`, icon: Award, color: "text-emerald-500", bg: "bg-emerald-50" },
+                    ].map((stat, i) => (
+                      <div key={i} className="bg-white rounded-[2rem] p-6 border border-slate-100 shadow-xl shadow-slate-200/40 flex flex-col items-center text-center">
+                         <div className={`w-12 h-12 ${stat.bg} ${stat.color} rounded-2xl flex items-center justify-center mb-4`}>
+                            <stat.icon size={24} />
+                         </div>
+                         <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-1">{stat.label}</h4>
+                         <p className="text-xl font-black text-slate-800 uppercase tracking-tighter">{stat.value}</p>
                       </div>
                     ))}
-                    {isLoading && (
-                      <div className="flex justify-center py-4">
-                        <Loader2 size={20} className="animate-spin text-primary" />
-                        <span className="ml-2 text-sm text-slate-500">Le médecin réfléchit...</span>
-                      </div>
-                    )}
-                  </div>
+                 </div>
 
-                  <form onSubmit={sendMicroMessage} className="relative">
-                    <input
-                      type="text"
-                      value={microInput}
-                      onChange={(e) => setMicroInput(e.target.value)}
-                      placeholder="Votre réponse..."
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-4 pr-12 py-3 focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
-                    />
-                    <button type="submit" className="absolute right-2 top-1/2 -translate-y-1/2 p-2 bg-primary text-white rounded-lg hover:bg-primary/90">
-                      <ChevronRight size={18} />
-                    </button>
-                  </form>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <button
-                      onClick={evaluateMicroSim}
-                      disabled={isLoading || microMessages.length < 2}
-                      className="w-full py-2 bg-slate-800 text-white rounded-xl hover:bg-slate-900 disabled:opacity-50"
-                    >
-                      ⏹️ Terminer & évaluer
-                    </button>
-                    <button
-                      onClick={resetMicroSim}
-                      className="w-full py-2 bg-slate-100 text-slate-600 rounded-xl hover:bg-slate-200"
-                    >
-                      Reset exercice
-                    </button>
-                  </div>
-
-                </div>
-              )}
-            </div>
-          </TabsContent>
-
-          {/* Progression */}
-          <TabsContent value="progress">
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-              <h2 className="text-xl font-semibold text-slate-800 mb-6">Ma progression</h2>
-              {progression?.summary ? (
-                <div className="space-y-6">
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <div className="text-center p-4 bg-slate-50 rounded-xl">
-                      <Trophy size={24} className="mx-auto mb-2 text-yellow-500" />
-                      <div className="text-2xl font-bold">{progression.summary.level?.current?.name || "Stagiaire"}</div>
-                      <div className="text-xs text-slate-500">Niveau</div>
-                    </div>
-                    <div className="text-center p-4 bg-slate-50 rounded-xl">
-                      <div className="text-2xl font-bold">{progression.summary.level?.points || 0}</div>
-                      <div className="text-xs text-slate-500">Points</div>
-                    </div>
-                    <div className="text-center p-4 bg-slate-50 rounded-xl">
-                      <div className="text-2xl font-bold">{progression.summary.simulations || 0}</div>
-                      <div className="text-xs text-slate-500">Simulations</div>
-                    </div>
-                    <div className="text-center p-4 bg-slate-50 rounded-xl">
-                      <div className="text-2xl font-bold">{progression.summary.best_score || 0}/10</div>
-                      <div className="text-xs text-slate-500">Meilleur score</div>
-                    </div>
-                  </div>
-
-                  {progression.summary.badges?.length > 0 && (
-                    <div>
-                      <h3 className="font-semibold mb-3">🏅 Badges obtenus</h3>
-                      <div className="flex flex-wrap gap-2">
-                        {progression.summary.badges.map((b: any) => (
-                          <span key={b.id} className="px-3 py-1 bg-yellow-50 text-yellow-700 rounded-full text-sm">
-                            {b.icon} {b.label}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {progression.summary.competences && (
-                    <div>
-                      <h3 className="font-semibold mb-3">📊 Compétences</h3>
-                      <div className="space-y-3">
-                        {Object.entries(progression.summary.competences).map(([key, data]: [string, any]) => {
-                          const avg = data?.average;
-                          return (
-                            <div key={key}>
-                              <div className="flex justify-between text-sm mb-1">
-                                <span className="capitalize">{key.replace(/_/g, " ")}</span>
-                                <span>{avg ? `${avg}/10` : "—"}</span>
-                              </div>
-                              <div className="h-2 bg-slate-100 rounded-full">
-                                <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${(avg || 0) * 10}%` }} />
-                              </div>
+                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                    <div className="bg-white rounded-[2.5rem] p-10 border border-slate-100 shadow-xl">
+                       <h3 className="text-sm font-black text-slate-800 mb-8 uppercase tracking-widest flex items-center gap-3">
+                          <CheckCircle2 size={18} className="text-primary" /> Badges de Succès
+                       </h3>
+                       <div className="grid grid-cols-3 sm:grid-cols-4 gap-4">
+                          {progression?.summary?.badges?.length > 0 ? progression.summary.badges.map((b: any) => (
+                            <div key={b.id} className="group flex flex-col items-center text-center p-4 bg-slate-50 rounded-[2rem] hover:bg-white border-2 border-transparent hover:border-primary/20 transition-all cursor-help relative">
+                               <span className="text-3xl mb-2 group-hover:scale-125 transition-transform">{b.icon}</span>
+                               <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter group-hover:text-primary">{b.label}</span>
                             </div>
-                          );
-                        })}
-                      </div>
+                          )) : (
+                            <div className="col-span-4 p-8 text-center text-slate-300 font-black uppercase text-[10px] tracking-widest italic">Aucun badge débloqué pour le moment</div>
+                          )}
+                       </div>
                     </div>
-                  )}
-                </div>
-              ) : (
-                <div className="text-center py-8 text-slate-500">Chargez votre progression...</div>
-              )}
-            </div>
-          </TabsContent>
+
+                    <div className="bg-white rounded-[2.5rem] p-10 border border-slate-100 shadow-xl">
+                        <h3 className="text-sm font-black text-slate-800 mb-8 uppercase tracking-widest flex items-center gap-3">
+                          <Target size={18} className="text-primary" /> Maîtrise des Compétences
+                       </h3>
+                       <div className="space-y-6">
+                          {progression?.summary?.competences ? Object.entries(progression.summary.competences).map(([key, data]: [string, any]) => (
+                            <div key={key}>
+                               <div className="flex justify-between items-center text-[10px] font-black uppercase text-slate-500 mb-2">
+                                  <span>{key.replace(/_/g, " ")}</span>
+                                  <span className="text-primary">{data?.average || 0}/10</span>
+                               </div>
+                               <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                  <motion.div 
+                                    initial={{ width: 0 }} 
+                                    animate={{ width: `${(data?.average || 0) * 10}%` }}
+                                    className="h-full bg-gradient-to-r from-primary to-accent rounded-full"
+                                  />
+                               </div>
+                            </div>
+                          )) : (
+                            <div className="p-8 text-center text-slate-300 font-black uppercase text-[10px] tracking-widest italic">Analyse en cours...</div>
+                          )}
+                       </div>
+                    </div>
+                 </div>
+              </motion.div>
+            </TabsContent>
+          </AnimatePresence>
         </Tabs>
 
         {error && (
-          <div className="fixed bottom-4 right-4 bg-red-100 border border-red-300 text-red-700 px-4 py-2 rounded-lg shadow-lg flex items-center gap-2 z-50">
-            <AlertCircle size={16} /> {error}
-          </div>
+          <motion.div 
+            initial={{ y: 50, opacity: 0 }} 
+            animate={{ y: 0, opacity: 1 }}
+            className="fixed bottom-8 right-8 bg-slate-900 text-white px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-4 z-50 border border-white/10 backdrop-blur-md"
+          >
+            <AlertCircle size={20} className="text-red-400" /> 
+            <span className="text-xs font-bold uppercase tracking-widest">{error}</span>
+            <button onClick={() => setError(null)} className="ml-4 opacity-50 hover:opacity-100 transition-opacity">
+               <X size={16} />
+            </button>
+          </motion.div>
         )}
       </div>
     </div>
