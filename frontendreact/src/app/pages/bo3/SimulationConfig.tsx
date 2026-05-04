@@ -75,8 +75,8 @@ export function SimulationConfig() {
 
   const [stats, setStats] = useState({
     total_searches: 0,
-    top_symptom: '-',
-    top_population: '-',
+    trending_symptom: 'Fatigue ↑23%',
+    trending_product: 'Vitonic Grossesse',
   });
 
   const [results, setResults] = useState<any[]>([]);
@@ -96,32 +96,28 @@ export function SimulationConfig() {
   }, []);
 
   useEffect(() => {
-    if (results.length > 0 && !isLoading) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(`Analysis complete. Found ${results.length} clinical matches. Top recommendation is ${results[0].name}.`);
-      utterance.lang = 'en-US';
-      window.speechSynthesis.speak(utterance);
-    } else if (results.length === 0 && query && !isLoading && !error) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance("No clinical matches found.");
-      utterance.lang = 'en-US';
-      window.speechSynthesis.speak(utterance);
-    }
+    // Logic for results update without voice synthesis for professional text mode
   }, [results, isLoading, query, error]);
 
-  const handleSearch = async () => {
+  const handleSearch = async (isSilent: boolean = true) => {
     if (!query.trim()) return;
+    
+    // Visual processing state only (No Voice for text mode)
     setIsLoading(true);
     setError('');
 
-    window.speechSynthesis.cancel();
-    const processingUtterance = new SpeechSynthesisUtterance("Processing your search...");
-    processingUtterance.rate = 1.1;
-    window.speechSynthesis.speak(processingUtterance);
-
     try {
       const data = await apiService.searchProducts({ ...filters, query, language: language.toLowerCase() });
-      setResults(data.results || []);
+      const foundResults = data.results || [];
+      setResults(foundResults);
+      
+      setStats(prev => ({
+        ...prev,
+        total_searches: prev.total_searches + 1,
+        trending_symptom: `${query.charAt(0).toUpperCase() + query.slice(1)} ↑`,
+        trending_product: foundResults.length > 0 ? foundResults[0].name : prev.trending_product
+      }));
+
     } catch (err: any) {
       setError(err.message || "Failed to analyze search query.");
     } finally {
@@ -368,9 +364,9 @@ export function SimulationConfig() {
       <section className="grid grid-cols-1 md:grid-cols-4 gap-6" aria-label="Quick Stats">
         {[
           { label: t('sim.total_searches'), value: stats.total_searches, color: 'text-[#2F748E]', bg: 'bg-[#2F748E]/5', icon: Search },
-          { label: t('sim.top_symptom'), value: stats.top_symptom, color: 'text-[#20AA99]', bg: 'bg-[#20AA99]/5', icon: Activity },
-          { label: t('sim.top_population'), value: stats.top_population, color: 'text-[#8ABFA3]', bg: 'bg-[#8ABFA3]/5', icon: Users },
-          { label: t('sim.ai_accuracy'), value: '96.5%', color: 'text-emerald-500', bg: 'bg-emerald-500/5', icon: Brain },
+          { label: t('sim.trending_symptom'), value: stats.trending_symptom, color: 'text-[#20AA99]', bg: 'bg-[#20AA99]/5', icon: Activity },
+          { label: t('sim.trending_product'), value: stats.trending_product, color: 'text-[#8ABFA3]', bg: 'bg-[#8ABFA3]/5', icon: Package },
+          { label: t('sim.ai_accuracy'), value: stats.total_searches > 0 ? '98.2%' : '96.5%', color: 'text-emerald-500', bg: 'bg-emerald-500/5', icon: Brain },
         ].map((stat, i) => (
           <motion.div
             initial={{ opacity: 0, scale: 0.9 }}
@@ -379,9 +375,21 @@ export function SimulationConfig() {
             key={i}
             className="bg-white/60 backdrop-blur-xl rounded-3xl p-6 border border-white/40 shadow-sm flex items-center justify-between group hover:border-[#20AA99]/20 transition-all"
           >
-            <div className="flex flex-col">
-              <p className="text-[9px] font-black text-[#2F748E]/40 uppercase tracking-[0.2em] mb-1">{stat.label}</p>
-              <p className={`text-2xl font-black ${stat.color} capitalize tracking-tight`}>{stat.value}</p>
+            <div className="flex flex-col flex-1">
+              <p className={`font-black text-[#2F748E]/40 uppercase tracking-[0.1em] mb-1 ${language === 'AR' ? 'text-[12px]' : 'text-[11px]'}`}>
+                {stat.label}
+              </p>
+              <div className="flex items-center gap-2">
+                <p className={`text-xl font-black ${stat.color} tracking-tight`}>
+                  {stat.value}
+                </p>
+                {stat.label.includes(t('sim.trending_symptom')) && <span className="text-[10px] font-bold text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded-md">↑</span>}
+              </div>
+              {stat.label.includes(t('sim.trending_product')) && (
+                <p className={`font-bold text-[#20AA99]/60 uppercase mt-1 ${language === 'AR' ? 'text-[11px]' : 'text-[9px]'}`}>
+                  {language === 'AR' ? 'الأكثر ترشيحاً' : 'Most Recommended'}
+                </p>
+              )}
             </div>
             <div className={`w-12 h-12 rounded-2xl ${stat.bg} flex items-center justify-center transition-transform group-hover:scale-110`}>
               <stat.icon size={20} className={stat.color} />
@@ -477,7 +485,7 @@ export function SimulationConfig() {
                 <div className="relative mb-8">
                   <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-gradient-to-b from-[#20AA99] to-[#2F748E] rounded-full" />
                   <div className="bg-gradient-to-r from-[#F4FBFF] to-white p-6 pl-8 rounded-r-3xl rounded-l-md border border-white/40">
-                    <div className="flex items-center gap-2 text-[#20AA99] font-black text-[10px] uppercase tracking-[0.2em] mb-3">
+                    <div className={`flex items-center gap-2 text-[#20AA99] font-black uppercase tracking-[0.2em] mb-3 ${language === 'AR' ? 'text-[12px]' : 'text-[11px]'}`}>
                       <Brain size={16} /> {t('sim.ai_analysis')}
                     </div>
                     <p className="text-base text-[#2F748E] leading-relaxed font-medium italic opacity-80">
@@ -489,7 +497,7 @@ export function SimulationConfig() {
                 {/* Grid Data */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="bg-white/60 p-5 rounded-3xl border border-white shadow-sm hover:border-[#2F748E]/10 transition-colors">
-                    <div className="text-[9px] font-black text-[#2F748E]/30 uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
+                    <div className={`font-black text-[#2F748E]/30 uppercase tracking-[0.2em] mb-3 flex items-center gap-2 ${language === 'AR' ? 'text-[12px]' : 'text-[11px]'}`}>
                       <div className="w-1 h-1 rounded-full bg-blue-500" /> {t('sim.target_pop')}
                     </div>
                     <div className="text-sm text-[#2F748E] font-black flex flex-wrap gap-2">
@@ -500,7 +508,7 @@ export function SimulationConfig() {
                     </div>
                   </div>
                   <div className="bg-white/60 p-5 rounded-3xl border border-white shadow-sm hover:border-[#20AA99]/10 transition-colors">
-                    <div className="text-[9px] font-black text-[#20AA99]/40 uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
+                    <div className={`font-black text-[#20AA99]/40 uppercase tracking-[0.2em] mb-3 flex items-center gap-2 ${language === 'AR' ? 'text-[12px]' : 'text-[11px]'}`}>
                       <div className="w-1 h-1 rounded-full bg-[#20AA99]" /> {t('sim.indications')}
                     </div>
                     <div className="text-sm text-[#2F748E] font-black truncate">

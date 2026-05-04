@@ -11,10 +11,22 @@ export function TopNav() {
   const [showA11y, setShowA11y] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [fontSize, setFontSize] = useState('normal');
-  const [voiceNavEnabled, setVoiceNavEnabled] = useState(false);
   const [hoverReaderEnabled, setHoverReaderEnabled] = useState(false);
   const navigate = useNavigate();
-  const recognitionRef = useRef<any>(null);
+  const a11yRef = useRef<HTMLDivElement>(null);
+
+  // Click Outside logic for A11y menu
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (a11yRef.current && !a11yRef.current.contains(event.target as Node)) {
+        setShowA11y(false);
+      }
+    };
+    if (showA11y) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showA11y]);
 
   // Toggle High Contrast
   useEffect(() => {
@@ -32,72 +44,6 @@ export function TopNav() {
       document.documentElement.classList.add(`font-${fontSize}`);
     }
   }, [fontSize]);
-
-  // Voice Navigation Logic
-  useEffect(() => {
-    if (!voiceNavEnabled) {
-      if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch (e) {}
-      }
-      return;
-    }
-
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      toast.error("Voice navigation is not supported in your browser.");
-      setVoiceNavEnabled(false);
-      return;
-    }
-
-    const recognition = new SpeechRecognition();
-    recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.lang = language === 'FR' ? 'fr-FR' : language === 'AR' ? 'ar-SA' : 'en-US';
-    recognitionRef.current = recognition;
-
-    recognition.onresult = (event: any) => {
-      const last = event.results.length - 1;
-      const command = event.results[last][0].transcript.trim().toLowerCase();
-      
-      toast(`🗣️ Heard: "${command}"`, { duration: 2000 });
-      
-      if (command.includes('voice') || command.includes('assistant') || command.includes('simulation')) {
-        navigate('/live-simulation');
-        toast.success("Navigating to Voice Assistant");
-      } else if (command.includes('search') || command.includes('dashboard') || command.includes('home')) {
-        navigate('/');
-        toast.success("Navigating to Dashboard");
-      } else if (command.includes('contrast') || command.includes('dark')) {
-        setHighContrast(prev => !prev);
-        toast.success("Toggled High Contrast");
-      }
-    };
-
-    recognition.onerror = (event: any) => {
-      console.error('Speech recognition error', event.error);
-      if (event.error !== 'no-speech') {
-        toast.error(`Voice error: ${event.error}`);
-      }
-    };
-
-    recognition.onend = () => {
-      // Auto-restart if still enabled (prevents it from shutting down after one phrase)
-      if (voiceNavEnabled) {
-        try { recognition.start(); } catch (e) {}
-      }
-    };
-
-    try {
-      recognition.start();
-      toast.success("Voice Navigation Activated! Try saying 'search' or 'assistant'.", { duration: 4000 });
-    } catch (e) {
-      console.error(e);
-    }
-
-    return () => {
-      try { recognition.stop(); } catch(e) {}
-    };
-  }, [voiceNavEnabled, navigate, language]);
 
   // Hover Reader Logic
   useEffect(() => {
@@ -241,10 +187,10 @@ export function TopNav() {
         <div className="flex items-center gap-4">
           
           {/* Accessibility Settings */}
-          <div className="relative">
+          <div className="relative" ref={a11yRef}>
             <button 
               onClick={() => setShowA11y(!showA11y)}
-              aria-label="Accessibility Settings"
+              aria-label={t('access.title')}
               aria-expanded={showA11y}
               className="p-2 rounded-lg hover:bg-[#F4FBFF] transition-colors flex items-center justify-center text-[#2F748E]"
             >
@@ -254,25 +200,25 @@ export function TopNav() {
             {showA11y && (
               <div className="absolute right-0 top-full mt-2 w-64 bg-white border border-[#20AA99]/20 rounded-xl shadow-xl p-4 z-50">
                 <h3 className="text-sm font-bold text-[#2F748E] mb-3 flex items-center gap-2">
-                  <Eye size={16} /> Accessibility
+                  <Eye size={16} /> {t('access.title')}
                 </h3>
                 
                 {/* High Contrast Toggle */}
                 <label className="flex items-center justify-between py-2 border-b border-[#20AA99]/10 cursor-pointer">
-                  <span className="text-sm font-medium text-[#2F748E]">High Contrast</span>
+                  <span className="text-sm font-medium text-[#2F748E]">{t('access.high_contrast')}</span>
                   <input 
                     type="checkbox" 
                     className="accent-[#20AA99] w-4 h-4"
                     checked={highContrast}
                     onChange={(e) => setHighContrast(e.target.checked)}
-                    aria-label="Toggle High Contrast"
+                    aria-label={t('access.high_contrast')}
                   />
                 </label>
 
                 {/* Font Size Select */}
                 <div className="py-3 border-b border-[#20AA99]/10">
                   <label className="flex items-center gap-2 text-sm font-medium text-[#2F748E] mb-2" htmlFor="font-size-select">
-                    <Type size={14} /> Text Size
+                    <Type size={14} /> {t('access.text_size')}
                   </label>
                   <select 
                     id="font-size-select"
@@ -280,19 +226,17 @@ export function TopNav() {
                     onChange={(e) => setFontSize(e.target.value)}
                     className="w-full bg-[#F4FBFF] border border-[#20AA99]/20 rounded-lg p-2 text-sm text-[#2F748E] focus:outline-none focus:ring-2 focus:ring-[#20AA99]"
                   >
-                    <option value="normal">Normal</option>
-                    <option value="large">Large</option>
-                    <option value="xlarge">Extra Large</option>
+                    <option value="normal">{t('access.normal')}</option>
+                    <option value="large">{t('access.large')}</option>
+                    <option value="xlarge">{t('access.xlarge')}</option>
                   </select>
                 </div>
-
-
 
                 {/* Read on Hover Toggle */}
                 <label className="flex items-center justify-between py-2 pt-3 cursor-pointer">
                   <div className="flex items-center gap-2 text-sm font-medium text-[#2F748E]">
                     <Type size={14} className={hoverReaderEnabled ? "text-[#20AA99]" : ""} />
-                    Read on Hover
+                    {t('access.read_hover')}
                   </div>
                   <input 
                     type="checkbox" 
@@ -309,12 +253,12 @@ export function TopNav() {
                         window.speechSynthesis.cancel();
                       }
                     }}
-                    aria-label="Toggle Read on Hover"
+                    aria-label={t('access.read_hover')}
                   />
                 </label>
               </div>
             )}
-          </div>
+          </div> 
 
           {/* Language Selector */}
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#20AA99]/20">

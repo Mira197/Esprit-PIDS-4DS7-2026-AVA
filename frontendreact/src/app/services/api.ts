@@ -16,6 +16,8 @@ export interface SearchRequest extends SearchFilters {
 }
 
 export const apiService = {
+  resultCache: new Map<string, any>(),
+
   getStats: async () => {
     const response = await fetch(`${API_BASE_URL}/stats`);
     if (!response.ok) throw new Error('Failed to fetch stats');
@@ -23,6 +25,12 @@ export const apiService = {
   },
 
   searchProducts: async (request: SearchRequest) => {
+    const cacheKey = JSON.stringify(request);
+    if (apiService.resultCache.has(cacheKey)) {
+      console.log("[CACHE] Frontend instant hit for results");
+      return apiService.resultCache.get(cacheKey);
+    }
+
     const response = await fetch(`${API_BASE_URL}/search`, {
       method: 'POST',
       headers: {
@@ -31,7 +39,9 @@ export const apiService = {
       body: JSON.stringify(request),
     });
     if (!response.ok) throw new Error('Search failed');
-    return response.json();
+    const data = await response.json();
+    apiService.resultCache.set(cacheKey, data);
+    return data;
   },
 
   processVoice: async (audioBlob: Blob, mode: string, role: string, history: any[], filters: any, currentResults: any[]) => {
@@ -115,9 +125,19 @@ export const apiService = {
     return response.blob();
   },
 
-  getDailyReco: async () => {
-    const response = await fetch(`${API_BASE_URL}/daily-reco`);
+  getDailyReco: async (lang: string = "fr") => {
+    const response = await fetch(`${API_BASE_URL}/daily-reco?lang=${lang}`);
     if (!response.ok) throw new Error('Failed to fetch daily recommendation');
+    return response.json();
+  },
+
+  translate: async (text: string, target_lang: string) => {
+    const response = await fetch(`${API_BASE_URL}/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, target_lang }),
+    });
+    if (!response.ok) throw new Error('Translation failed');
     return response.json();
   }
 };

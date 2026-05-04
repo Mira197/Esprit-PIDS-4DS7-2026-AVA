@@ -152,28 +152,11 @@ export default function AvatarDisplay({
         }
       `}</style>
 
-      <div style={{ marginTop: 20, display: 'flex', gap: 15, alignItems: 'center' }}>
-        <button 
-          onClick={onToggleRecording} 
-          disabled={isLoading}
-          style={{ 
-            padding: '16px 32px', 
-            borderRadius: 40, 
-            border: 'none', 
-            background: isLoading ? '#94a3b8' : (isRecording ? '#ef4444' : '#20AA99'), 
-            color: '#fff', 
-            fontWeight: 800, 
-            cursor: isLoading ? 'not-allowed' : 'pointer',
-            opacity: isLoading ? 0.7 : 1,
-            transition: 'all 0.3s ease'
-          }}
-        >
-          {isLoading ? 'AVA is thinking...' : (isRecording ? 'Stop' : 'Speak to AVA')}
+      <div style={{ marginTop: 15, display: 'flex', gap: 15, alignItems: 'center', opacity: 0.8 }}>
+        <button onClick={onToggleMute} style={{ width: 40, height: 40, borderRadius: '50%', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.05)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
-        <button onClick={onToggleMute} style={{ width: 50, height: 50, borderRadius: '50%', border: '1px solid #fff', background: 'transparent', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          {isMuted ? <VolumeX size={20} /> : <Volume2 size={20} />}
-        </button>
-        <div style={{ padding: '8px 18px', background: 'rgba(0,0,0,0.3)', borderRadius: 30, color: '#94a3b8', fontSize: 11 }}>
+        <div style={{ padding: '6px 14px', background: 'rgba(0,0,0,0.3)', borderRadius: 20, color: '#94a3b8', fontSize: 10, fontWeight: 600 }}>
           {minutes}:{seconds} | {langFlag} {langLabel}
         </div>
       </div>

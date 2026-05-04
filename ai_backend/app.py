@@ -42,13 +42,31 @@ except Exception as e:
     print(f"[INIT ERROR] Failed to initialize engine or ava: {e}")
 
 @app.get("/api/daily-reco")
-def get_daily_reco():
+def get_daily_reco(lang: str = "fr"):
     reco_path = os.path.join(os.path.dirname(__file__), "daily_reco.json")
     if os.path.exists(reco_path):
         try:
             with open(reco_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
+                data = json.load(f)
+                
+            # Localize if not French
+            if lang.lower() in ["ar", "en"]:
+                # Use a simplified localization payload
+                payload = [{
+                    "id": 0,
+                    "name": data.get("product_name", ""),
+                    "explanation": data.get("explanation", ""),
+                    "city": data.get("city", "Tunis")
+                }]
+                translated = engine._smart_batch_localize(payload, lang.lower())
+                if translated and len(translated) > 0:
+                    data["product_name"] = translated[0].get("name", data["product_name"])
+                    data["explanation"] = translated[0].get("explanation", data["explanation"])
+                    data["city"] = translated[0].get("city", data["city"])
+            
+            return data
         except Exception as e:
+            print(f"[RECO ERROR] {e}")
             raise HTTPException(status_code=500, detail=f"Error reading reco: {e}")
     return {"message": "No daily recommendation available yet.", "status": "pending"}
 
@@ -66,6 +84,18 @@ class SearchRequest(BaseModel):
 class FeedbackRequest(BaseModel):
     product_name: str
     is_helpful: bool
+
+class TranslateRequest(BaseModel):
+    text: str
+    target_lang: str
+
+@app.post("/api/translate")
+def translate_text(request: TranslateRequest):
+    try:
+        translated = ava.translate(request.text, request.target_lang)
+        return {"translated_text": translated}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/")
 def health_check():
@@ -340,6 +370,14 @@ def process_voice(
     # 4. Execute Path
     results = []
     clinical_error = None
+    
+    # Initialize filters with a safe default to avoid UnboundLocalError
+    voice_synced_filters = {
+        'budget_max': None,
+        'form': None,
+        'population': None,
+        'min_rating': None
+    }
 
     # PRE-EXECUTION CLINICAL CHECK: Reuse already-computed clinical_concepts (no extra LLM call)
     if clinical_concepts.get('clinical_error'):

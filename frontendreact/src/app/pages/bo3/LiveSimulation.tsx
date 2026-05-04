@@ -300,22 +300,6 @@ export function LiveSimulation() {
     }
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inputText.trim()) return;
-    const newMessage = {
-      id: Date.now(),
-      sender: 'user',
-      text: inputText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    setMessages([...messages, newMessage]);
-    setInputText('');
-    setTimeout(() => {
-      setMessages(prev => [...prev, { id: Date.now() + 1, sender: 'bot', text: "Voice interaction is active. Please use the microphone for the best clinical experience." }]);
-    }, 1000);
-  };
-
   const handleDownloadPrescription = async (product: any) => {
     if (!product) return;
     try {
@@ -334,13 +318,11 @@ export function LiveSimulation() {
 
   return (
     <main className="h-screen max-h-screen flex flex-col gap-4 p-4 overflow-hidden relative" aria-label="Voice Simulation Interface">
-      {/* Background Ambience */}
       <div className="fixed inset-0 pointer-events-none -z-10">
         <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-[#20AA99]/5 rounded-full blur-[120px]" />
         <div className="absolute bottom-[10%] right-[-5%] w-[30%] h-[30%] bg-[#2F748E]/5 rounded-full blur-[100px]" />
       </div>
 
-      {/* Premium Header - Optimized for Space */}
       <section className="bg-white/80 backdrop-blur-2xl rounded-[2rem] p-5 border border-white/40 shadow-sm shrink-0">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -371,25 +353,23 @@ export function LiveSimulation() {
               onClick={() => navigate('/simulation-config')}
               className="px-6 py-3 bg-gradient-to-r from-[#2F748E] to-[#20AA99] text-white font-black rounded-xl text-[10px] tracking-widest uppercase hover:scale-105 active:scale-95 transition-all shadow-lg shadow-[#20AA99]/20 ml-2"
             >
-              Exit Simulation
+              {t('sim.exit')}
             </button>
           </div>
         </div>
       </section>
 
-      {/* Main Simulation Hub */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0">
-        {/* Presence Column */}
         <div className="lg:col-span-5 flex flex-col min-h-0">
           <div className="bg-white/80 backdrop-blur-2xl border border-white/40 rounded-[2.5rem] shadow-sm overflow-hidden flex-1 flex flex-col relative group">
             <div className="p-6 flex items-center justify-between shrink-0 relative z-10">
               <div className="flex flex-col">
-                <span className="text-[9px] font-black text-[#2F748E]/40 uppercase tracking-[0.3em]">Visual Stream</span>
-                <span className="text-lg font-black text-[#2F748E]">AVA <span className="text-[#20AA99]">INTERFACE</span></span>
+                <span className="text-[9px] font-black text-[#2F748E]/40 uppercase tracking-[0.3em]">{t('sim.visual_stream')}</span>
+                <span className="text-lg font-black text-[#2F748E]">{t('sim.ava_interface')}</span>
               </div>
               <div className="px-3 py-1 bg-emerald-500 text-white rounded-full flex items-center gap-2 shadow-lg shadow-emerald-500/10 border border-emerald-400/20">
                 <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                <span className="text-[9px] font-black uppercase tracking-widest leading-none">Active</span>
+                <span className="text-[9px] font-black uppercase tracking-widest leading-none">{t('sim.active')}</span>
               </div>
             </div>
 
@@ -413,10 +393,8 @@ export function LiveSimulation() {
           </div>
         </div>
 
-        {/* Interaction Column */}
         <div className="lg:col-span-7 flex flex-col min-h-0">
           <div className="bg-white/80 backdrop-blur-2xl border border-white/40 rounded-[2.5rem] shadow-sm flex-1 flex flex-col min-h-0 relative overflow-hidden">
-            {/* Conditional Matches Bande - Original Bar Style */}
             <AnimatePresence>
               {results.length > 0 && (
                 <motion.div
@@ -430,20 +408,19 @@ export function LiveSimulation() {
                       <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
                         <Sparkles size={18} />
                       </div>
-                      <span className="text-sm font-black uppercase tracking-tight">{results.length} Matches Found for this simulation</span>
+                      <span className="text-sm font-black uppercase tracking-tight">{results.length} {t('sim.matches_found')}</span>
                     </div>
                     <button
                       onClick={() => setIsResultsDrawerOpen(true)}
                       className="px-4 py-1.5 bg-white text-[#20AA99] text-[9px] font-black uppercase tracking-widest rounded-lg"
                     >
-                      Show Results
+                      {t('sim.show_results')}
                     </button>
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
 
-            {/* Message Feed */}
             <div
               ref={messagesContainerRef}
               className="flex-1 overflow-y-auto space-y-6 p-8 pr-6 scrollbar-hide"
@@ -466,66 +443,83 @@ export function LiveSimulation() {
                         : 'bg-white border border-[#20AA99]/10 text-[#2F748E] rounded-tl-none shadow-[0_4px_20px_rgba(32,170,153,0.04)]'
                       }`}>
                       <p className="text-base font-medium leading-relaxed">{msg.text}</p>
-
                       {msg.audio_base64 && (
                         <CustomAudioPlayer
                           audioBase64={msg.audio_base64}
                           msgId={msg.id}
                           onToggleSpeaking={(val) => setIsSpeaking(val)}
-                          autoPlay={msg.id === messages[messages.length - 1].id && !msg.isAvatarMessage && !didVideoUrl}
+                          autoPlay={false}
                         />
                       )}
                     </div>
                   </div>
                 </motion.div>
               ))}
-
               {isLoading && (
                 <div className="flex justify-start">
                   <div className="bg-white border border-[#20AA99]/10 rounded-2xl p-5 flex items-center gap-4">
                     <Loader2 className="animate-spin text-[#20AA99]" size={20} />
-                    <span className="text-xs font-black text-[#2F748E]/40 uppercase tracking-widest">Processing Clinical Intelligence...</span>
+                    <span className="text-xs font-black text-[#2F748E]/40 uppercase tracking-widest">{t('sim.thinking')}</span>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Interaction Dock */}
-            <div className="mt-4 pt-4 border-t border-[#2F748E]/5">
-              <div className="flex items-center gap-3">
-                <div className="flex-1 relative group">
-                  <div className="absolute inset-0 bg-gradient-to-r from-[#20AA99]/5 to-[#2F748E]/5 rounded-xl blur-xl opacity-0 group-focus-within:opacity-100 transition-opacity" />
-                  <input
-                    type="text"
-                    value={inputText}
-                    onChange={(e) => setInputText(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleSendMessage(e as any)}
-                    placeholder={t('sim.search_placeholder')}
-                    className="w-full h-14 bg-[#F4FBFF]/80 border border-[#20AA99]/10 rounded-xl px-5 outline-none focus:border-[#20AA99]/30 focus:shadow-lg transition-all text-[#2F748E] font-medium text-sm"
-                  />
-                  <button
-                    onClick={toggleRecording}
-                    className={`absolute right-1.5 top-1.5 w-11 h-11 rounded-lg flex items-center justify-center transition-all ${isRecording
-                        ? 'bg-red-500 text-white shadow-lg shadow-red-500/20'
-                        : 'bg-white border border-[#20AA99]/10 text-[#20AA99] hover:bg-[#20AA99] hover:text-white'
-                      }`}
-                  >
-                    {isRecording ? <MicOff size={18} /> : <Mic size={18} />}
-                  </button>
+            {/* Clinical Interaction Dock */}
+            <div className="mt-auto p-8 pt-4 bg-gradient-to-t from-white to-transparent shrink-0">
+              <div className="bg-white/60 backdrop-blur-3xl border border-[#20AA99]/20 rounded-[2.5rem] p-6 shadow-2xl shadow-[#20AA99]/5 flex items-center justify-between group">
+                <div className="flex items-center gap-6">
+                  <div className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-all duration-500 shadow-lg ${
+                    isRecording 
+                      ? 'bg-red-500 shadow-red-500/30 scale-110 animate-pulse' 
+                      : 'bg-[#20AA99] shadow-[#20AA99]/30'
+                  }`}>
+                    <button 
+                      onClick={toggleRecording}
+                      className="w-full h-full flex items-center justify-center text-white"
+                    >
+                      {isRecording ? <MicOff size={24} /> : <Mic size={24} />}
+                    </button>
+                  </div>
+                  
+                  <div className="flex flex-col">
+                    <span className="text-[10px] font-black text-[#20AA99] uppercase tracking-[0.3em] mb-1">
+                      {isRecording ? t('sim.active') : t('sim.ava_interface')}
+                    </span>
+                    <h3 className="text-xl font-black text-[#2F748E] uppercase tracking-tight">
+                      {isRecording ? t('sim.stop') : t('sim.speak_to_ava')}
+                    </h3>
+                  </div>
                 </div>
-                <button
-                  onClick={handleSendMessage}
-                  className="w-14 h-14 bg-gradient-to-br from-[#2F748E] to-[#20AA99] text-white rounded-xl flex items-center justify-center shadow-xl shadow-[#20AA99]/20 hover:scale-105 active:scale-95 transition-all"
-                >
-                  <ChevronRight size={24} />
-                </button>
+
+                <div className="flex items-center gap-1 h-8 px-8 border-l border-slate-100">
+                  {[...Array(12)].map((_, i) => (
+                    <motion.div
+                      key={i}
+                      animate={isRecording ? { height: [8, 24, 8] } : { height: 8 }}
+                      transition={{ duration: 0.5, repeat: Infinity, delay: i * 0.05 }}
+                      className={`w-1 rounded-full ${isRecording ? 'bg-red-400' : 'bg-[#20AA99]/20'}`}
+                    />
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <div className="flex flex-col items-end">
+                    <span className="text-[9px] font-black text-[#2F748E]/30 uppercase tracking-widest">{t('sim.visual_stream')}</span>
+                    <div className="flex items-center gap-2 mt-1">
+                      <div className={`w-2 h-2 rounded-full ${isRecording ? 'bg-red-500 animate-ping' : 'bg-[#20AA99]'}`} />
+                      <span className="text-[10px] font-black text-[#2F748E] uppercase tracking-tighter">
+                        {isLoading ? t('sim.thinking') : (isRecording ? 'Listening...' : 'Standby')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Intelligent Drawer Integration */}
       <AnimatePresence>
         {isResultsDrawerOpen && (
           <>

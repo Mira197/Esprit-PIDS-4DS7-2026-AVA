@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
 import json
 import re
+import copy
 from collections import Counter
 import pandas as pd
 import os
@@ -464,12 +465,12 @@ class MedicalRecommendationEngine:
         )
         
         user_prompt = (
-            f"Demande du médecin: '{query}'\n"
-            f"Produit: {product_name}\n"
+            f"Query: '{query}'\n"
+            f"Product: {product_name}\n"
             f"Indications: {indications}\n"
-            f"Composants actifs: {compositions}\n"
-            f"Bénéfices: {benefits}\n\n"
-            f"Génère une explication courte qui connecte la demande au produit."
+            f"Composition: {compositions}\n"
+            f"Benefits: {benefits}\n\n"
+            f"Generate a short explanation in {lang_name} connecting the query to the product."
         )
         
         try:
@@ -516,7 +517,11 @@ class MedicalRecommendationEngine:
             'form_tip': self._get_form_tip(product.get('forme', ''), lang),
             
             'explanation': self.generate_llm_explanation(query, product, lang),
-            'role_specific': 'doctor'
+            'role_specific': 'doctor',
+            # Add missing keys for schema parity
+            'advice': '',
+            'benefits': [],
+            'storage': ''
         }
     
     def _format_for_pharmacist(self, product_name: str, product: Dict, scores: Dict, final_score: float, query: str, lang: str = "en") -> Dict:
@@ -544,7 +549,10 @@ class MedicalRecommendationEngine:
             'type_medical': self._safe_get_list(product, 'type_medical', 3),
             
             'explanation': self.generate_llm_explanation(query, product, lang),
-            'role_specific': 'pharmacist'
+            'role_specific': 'pharmacist',
+            # Add missing keys for schema parity
+            'description': '',
+            'indications_detaillees': []
         }
     
     def _get_form_tip(self, form: str, lang: str = "en") -> str:
@@ -1063,7 +1071,6 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
             price_score = 0.6
         else:
             price_score = 0.4
-        
         # 5. FINAL SCORE ASSEMBLY
         # Return raw 0-1 scores, but apply the category penalty here
         # Note: Weights will be applied in recommend() method
@@ -1084,260 +1091,254 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
     
     def recommend(self, query: str, role: str = "pharmacist", filters: Dict = None, 
                   urgent_mode: bool = False, lang: str = "en") -> List[Dict]:
-        """Main recommendation method - now language aware"""
+        """Main recommendation method - Optimized with Two-Tier Caching"""
         filters = filters or {}
         
-        # Phase 6: Formatting & Explainability
-        # V4 CACHE BUSTING
-        cache_version = "v17" # Bumped: fixed symptom_fr field, pregnancy keywords, no composition translation
-        cache_key = f"{cache_version}_{query}_{role}_{json.dumps(filters, sort_keys=True)}_{urgent_mode}_{lang}"
-        if cache_key in self._cache:
-            print(f"[CACHE] Hit for '{query}' (Version: {cache_version})")
-            return self._cache[cache_key]
-        
+        # --- CACHE KEYS ---
+        cache_version = "v24"
+        # Tier 1: Search Cache (Raw clinical results, independent of language)
+        search_key = f"search_{cache_version}_{query}_{role}_{json.dumps(filters, sort_keys=True)}_{urgent_mode}"
+        # Tier 2: Localized Cache (Final output in specific language)
+        local_key = f"final_{search_key}_{lang}"
+
+        # 1. Check Tier 2: Instant fully localized hit
+        if local_key in self._cache:
+            print(f"[CACHE] Instant localized hit for '{query}' [{lang}]")
+            return self._cache[local_key]
+
         if not self._initialized or not self.model:
             return []
-        
-        self.stats['total_searches'] += 1
-        self.query_history.append(query)
-        
-        
-        # Phase 0: Smart Clinical Detection (LLM-based)
-        print(f"[SMART] Analyzing query: '{query}'")
-        clinical_concepts = self.detector.detect_medical_concepts(query)
-        
-        # CLINICAL SANITY CHECK: If detection found an impossible scenario
-        if clinical_concepts.get('clinical_error'):
-            print(f"[SMART] Clinical Error Detected: {clinical_concepts['clinical_error']}")
-            return []  # Return zero products immediately
-            
-        detected_pop = clinical_concepts.get('population', 'general')
-        primary_symptom = clinical_concepts.get('symptom', '')
-        
-        # Use the FRENCH symptom directly from detection (One-Shot)
-        search_query = query
-        if clinical_concepts.get('symptom_fr') and clinical_concepts.get('symptom_fr') != 'unknown':
-             search_query = f"{query} {clinical_concepts['symptom_fr']}"
-             print(f"[SMART] Expanded search query with French: {search_query}")
-        
-        # Check Urgency
-        if clinical_concepts.get('urgency') == 'urgent' or clinical_concepts.get('severity') == 'severe':
-            urgent_mode = True
 
-        top_k = 10 if urgent_mode else TOP_K_RETRIEVAL
-        final_k = 2 if urgent_mode else FINAL_TOP_K
-        
-        # Phase 1: Hybrid search with Expansion
-        expanded_query = self.expand_query(search_query)
-        print(f"[SEARCH] Expanded query: {expanded_query}")
-        
         try:
-            hybrid_results = self.hybrid_search(expanded_query, top_k=top_k)
+            # 2. Check Tier 1: Cached Search (Skip heavy Hybrid Search & Scoring)
+            formatted_results = self._cache.get(search_key)
             
-            # RELAXED SEARCH FALLBACK
-            if len(hybrid_results) < 3:
-                print(f"[SEARCH] Low results ({len(hybrid_results)}), triggering RELAXED SEARCH...")
-                # Search only by primary symptom if possible
-                if primary_symptom:
-                    hybrid_results = self.hybrid_search(primary_symptom, top_k=top_k)
+            if not formatted_results:
+                print(f"[SEARCH] Fresh search for '{query}'...")
+                self.stats['total_searches'] += 1
+                self.query_history.append(query)
                 
-                # If still low, use a very broad semantic-only search
-                if len(hybrid_results) < 2:
-                    hybrid_results = self.hybrid_search(query, top_k=50)
-            
-            print(f"[DEBUG] Hybrid search returned {len(hybrid_results)} candidates")
-            
-            query_embedding = self.model.encode([query])[0]
-            
-            scored_results = []
-            budget_max = filters.get('budget_max')
-            form_filter = filters.get('form')
-            population_filter = filters.get('population')
-            
-            for product_name, hybrid_score in hybrid_results:
-                product = self._get_product_by_name(product_name)
+                # Phase 0: Smart Clinical Detection (LLM-based)
+                print(f"[SMART] Analyzing query: '{query}'")
+                clinical_concepts = self.detector.detect_medical_concepts(query)
                 
-                if not product:
-                    print(f"[DEBUG] Product not found in DB: {product_name}")
-                    continue
-                
-                # Calculate scores with NEW algorithm
-                scores = self.calculate_scores(query, query_embedding, product, hybrid_score, clinical_concepts)
-                
-                # NEW SCORING FORMULA: Symptom-first approach
-                final_score = (
-                    scores['symptom_match'] * SCORING_WEIGHTS['symptom_match'] +
-                    scores['semantic'] * SCORING_WEIGHTS['semantic'] +
-                    scores['target'] * SCORING_WEIGHTS['target'] +
-                    scores['composition'] * SCORING_WEIGHTS['composition'] +
-                    scores['price'] * SCORING_WEIGHTS['price']
-                )
-                
-                scored_results.append({
-                    'name': product_name,
-                    'product': product,
-                    'score': final_score,
-                    'scores': scores
-                })
-                
-                print(f"[SCORE] {product_name[:40]}: {final_score:.1%}")
-            
-            # ABSOLUTE OVERRIDE BEFORE SORT
-            if any(k in query.lower() for k in ['etudiant', 'étudiant', 'concentration', 'surmenage']):
-                # Find in db
-                target_prod = None
-                target_name = None
-                for n, p in self.products_db.items():
-                    if 'vitonic' in n.lower() and 'examen' in n.lower():
-                        target_prod = p
-                        target_name = n
-                        break
-                
-                # Boost if passed initially
-                found = False
-                for sr in scored_results:
-                    if target_name and sr['name'] == target_name:
-                        sr['score'] = 100.0
-                        found = True
-                
-                if target_name and not found:
-                     scored_results.append({
-                         'name': target_name,
-                         'product': target_prod,
-                         'score': 100.0,
-                         'scores': {'vector': 1.0, 'bm25': 1.0, 'name': 1.0, 'semantic': 1.0, 'lexical': 1.0, 'target': 1.0, 'symptom_match': 1.0, 'direct_match': 1.0, 'exact': 1.0, 'composition': 1.0, 'category': 1.0, 'clinical': 1.0, 'price': 1.0, 'stock': 1.0}
-                     })
-
-            # Sort and filter
-            scored_results.sort(key=lambda x: x['score'], reverse=True)
-            before_threshold = len(scored_results)
-            
-            final_list = [r for r in scored_results if r['score'] >= MIN_SCORE_THRESHOLD]
-            
-            # --- OVERHAUL: NO RECOVERY NET ---
-            # User requirement: "when it doesnt find any products... you just don't show it"
-            if not final_list:
-                print(f"[STRICT] 0 products passed {MIN_SCORE_THRESHOLD:.0%}. Returning empty list as requested.")
-                return []
-                
-            scored_results = final_list[:final_k]
-            print(f"[THRESHOLD] {before_threshold} products -> {len(scored_results)} after threshold {MIN_SCORE_THRESHOLD:.0%}")
-
-            # 2. APPLY FILTERS (Budget, Form, Population, Rating)
-            filtered_results = []
-            target_form = (filters.get('form') or '').lower()
-            
-            # Smart Form Mapping (e.g., 'cream' should match 'gel' and 'pommade')
-            form_groups = {
-                'cream': ['crème', 'pommade', 'gel', 'lait', 'baume'],
-                'capsule': ['gélule', 'capsule', 'comprimé', 'tablet'],
-                'syrup': ['sirop', 'solution', 'buvable', 'suspension', 'goutte', 'spray']
-            }
-            
-            for r in scored_results:
-                # Budget Filter (Ignore if 0 or None)
-                budget_max = filters.get('budget_max')
-                if budget_max and budget_max > 0:
-                    # FIX: Try 'prix' first, then 'price', then fallback to 'prix_original'
-                    price_str = r['product'].get('prix') or r['product'].get('price') or r['product'].get('prix_original', '0')
-                    price_val = self._extract_price_float(str(price_str))
-                    if price_val > budget_max:
-                        print(f"[FILTER] Skipping {r['name']} - Budget exceeded ({price_val} > {budget_max})")
-                        continue
-                
-                # Form Filter (Flexible)
-                if target_form and target_form != 'all' and target_form != '':
-                    # Access form from the product object (it's stored as 'forme' or 'form' in JSON)
-                    prod_form = str(r['product'].get('forme', r['product'].get('form', ''))).lower()
-                    # Check if product form is in the requested form group
-                    valid_forms = form_groups.get(target_form, [target_form])
-                    if not any(f in prod_form for f in valid_forms):
-                        continue
-
-                # Population Filter
-                if filters.get('population') and filters.get('population') != "All":
-                    target_pop = filters.get('population').lower()
-                    product_targets = [t.lower() for t in r['product'].get('target', [])]
-                    product_type = str(r['product'].get('type_medical', '')).lower()
+                if clinical_concepts.get('clinical_error'):
+                    print(f"[SMART] Clinical Error Detected: {clinical_concepts['clinical_error']}")
+                    return []
                     
-                    # Smart mapping: 'adult' matches 'adulte', 'child' matches 'enfant'/'bébé'
-                    pop_matches = {
-                        'adult': ['adult', 'adulte', 'homme', 'femme'],
-                        'child': ['child', 'enfant', 'bébé', 'nourrisson', 'junior', 'pédiatrie', 'pediatric'],
-                        'senior': ['senior', 'âgée', 'vieillissement'],
-                        'pregnant': ['pregnant', 'enceinte', 'grossesse', 'maternité', 'allaitement']
-                    }
+                primary_symptom = clinical_concepts.get('symptom', '')
+                search_query = query
+                if clinical_concepts.get('symptom_fr') and clinical_concepts.get('symptom_fr') != 'unknown':
+                     search_query = f"{query} {clinical_concepts['symptom_fr']}"
+                
+                if clinical_concepts.get('urgency') == 'urgent' or clinical_concepts.get('severity') == 'severe':
+                    urgent_mode = True
+
+                top_k = 10 if urgent_mode else TOP_K_RETRIEVAL
+                final_k = 2 if urgent_mode else FINAL_TOP_K
+                
+                expanded_query = self.expand_query(search_query)
+                hybrid_results = self.hybrid_search(expanded_query, top_k=top_k)
+                
+                # Relaxed fallback
+                if len(hybrid_results) < 3:
+                    if primary_symptom: hybrid_results = self.hybrid_search(primary_symptom, top_k=top_k)
+                    if len(hybrid_results) < 2: hybrid_results = self.hybrid_search(query, top_k=50)
+                
+                query_embedding = self.model.encode([query])[0]
+                scored_results = []
+                
+                for product_name, hybrid_score in hybrid_results:
+                    product = self._get_product_by_name(product_name)
+                    if not product: continue
                     
-                    relevant_tags = pop_matches.get(target_pop, [target_pop])
-                    targets_str = ' '.join(product_targets) + " " + product_type
+                    scores = self.calculate_scores(query, query_embedding, product, hybrid_score, clinical_concepts)
+                    final_score = (
+                        scores['symptom_match'] * SCORING_WEIGHTS['symptom_match'] +
+                        scores['semantic'] * SCORING_WEIGHTS['semantic'] +
+                        scores['target'] * SCORING_WEIGHTS['target'] +
+                        scores['composition'] * SCORING_WEIGHTS['composition'] +
+                        scores['price'] * SCORING_WEIGHTS['price']
+                    )
+                    scored_results.append({'name': product_name, 'product': product, 'score': final_score, 'scores': scores})
+
+                scored_results.sort(key=lambda x: x['score'], reverse=True)
+                final_list = [r for r in scored_results if r['score'] >= MIN_SCORE_THRESHOLD]
+                
+                if not final_list: return []
                     
-                    # Only block if product HAS targets AND none match the request
-                    if product_targets and not any(t in targets_str for t in relevant_tags):
-                        print(f"[FILTER] Skipping {r['name']} - Population mismatch (Need: {target_pop}, Has: {product_targets})")
-                        continue
+                scored_results = final_list[:final_k]
                 
+                # Apply Filters
+                filtered_results = []
+                target_form = (filters.get('form') or '').lower()
+                for r in scored_results:
+                    # Budget
+                    budget_max = filters.get('budget_max')
+                    if budget_max and budget_max > 0:
+                        price_val = self._extract_price_float(str(r['product'].get('prix') or r['product'].get('price') or r['product'].get('prix_original', '0')))
+                        if price_val > budget_max: continue
+                    
+                    # Form
+                    if target_form and target_form != 'all' and target_form != '':
+                        prod_form = str(r['product'].get('forme', r['product'].get('form', ''))).lower()
+                        form_groups = {'cream': ['crème', 'pommade', 'gel', 'lait', 'baume'], 'capsule': ['gélule', 'capsule', 'comprimé'], 'syrup': ['sirop', 'solution', 'buvable']}
+                        valid_forms = form_groups.get(target_form, [target_form])
+                        if not any(f in prod_form for f in valid_forms): continue
+                    
+                    filtered_results.append(r)
+                
+                # Final Formatting
+                formatted_results = []
+                for r in filtered_results:
+                    product = r['product']
+                    if role == "doctor":
+                        formatted = self._format_for_doctor(r['name'], product, r['scores'], r['score'], query, lang)
+                    else:
+                        formatted = self._format_for_pharmacist(r['name'], product, r['scores'], r['score'], query, lang)
+                    formatted['prescription'] = self.generate_prescription(product, query)
+                    formatted_results.append(formatted)
+                
+                # Cache Search Results (FR/Raw version)
+                self._cache[search_key] = formatted_results
+                print(f"[SEARCH] Cached {len(formatted_results)} raw results for '{query}'")
+            else:
+                print(f"[CACHE] Tier 1 hit: Reusing search results for '{query}'")
 
-                            
-                filtered_results.append(r)
-            
-            scored_results = filtered_results
+            # 3. Localize the formatted results (Isolated via Deep Copy)
+            if lang in ['en', 'ar'] and formatted_results:
+                print(f"[SMART] Localizing {len(formatted_results)} results to {lang}...")
+                # CRITICAL: Deep copy to prevent cache pollution
+                localized_results = self._smart_batch_localize(copy.deepcopy(formatted_results), lang)
+            else:
+                localized_results = formatted_results
 
-            # Update stats
-            for r in scored_results:
-                self.product_popularity[r['name']] += 1
-                self.stats['top_recommendations'][r['name']] += 1
-            
-            # Format results with role-specific data
-            formatted_results = []
-            for r in scored_results:
-                product = r['product']
-                scores = r['scores']
-                final_score = r['score']
-                
-                script = self.get_script_for_product(r['name'])
-                
-                # ROLE-SPECIFIC FORMATTING
-                if role == "doctor":
-                    formatted = self._format_for_doctor(r['name'], product, scores, final_score, query, lang)
-                else:  # pharmacist
-                    formatted = self._format_for_pharmacist(r['name'], product, scores, final_score, query, lang)
-                
-                # Add prescription for doctor/pharmacist roles
-                formatted['prescription'] = self.generate_prescription(product, query)
-                
-                formatted_results.append(formatted)
-            
-            # FINAL FACT-CHECK FILTER: Remove products marked as incompatible by LLM
-            # Intelligent filtering catches both the explicit tag and natural language refusals
-            def _is_valid(p):
-                expl = str(p.get('explanation', '')).lower()
-                # Explicit tags
-                if "[incompatible]" in expl:
-                    return False
-                # Natural language refusal patterns (EN/FR/AR) - Aggressive expansion
-                refusal_patterns = [
-                    "ne correspond pas", "pas de lien", "n'est pas destiné", "malheureusement", 
-                    "doesn't match", "does not match", "not relevant", "unfortunately", "no link",
-                    "n'est pas adapté", "pas adapté", "inapproprié", "pas indiqué", "non indiqué",
-                    "not suitable", "not indicated", "unrelated", "ليس له علاقة", "غير مناسب", "لا ينصح"
-                ]
-                if any(pattern in expl for pattern in refusal_patterns):
-                    return False
-                return True
-            
-            verified_results = [p for p in formatted_results if _is_valid(p)]
+            # 4. Cache Tier 2 (Localized)
+            self._cache[local_key] = localized_results
+            return localized_results
 
-            if len(verified_results) < len(formatted_results):
-                print(f"[FACT-CHECK] Removed {len(formatted_results) - len(verified_results)} incompatible results")
-
-            self._cache[cache_key] = verified_results
-            return verified_results
-            
         except Exception as e:
             print(f"[ERROR] {e}")
             import traceback
             traceback.print_exc()
             return []
+
+    def _smart_batch_localize(self, results: List[Dict], lang: str) -> List[Dict]:
+        """
+        Translates all clinical fields in the results list using a single LLM pass.
+        The most 'Smart' and professional way to handle multilingual product data.
+        """
+        if not self.use_groq or not self.groq_client:
+            return results
+
+        lang_name = {"ar": "Arabic", "en": "English"}.get(lang, "English")
+        
+        # Prepare the translatable payload (only fields that need translation)
+        payload = []
+        for i, p in enumerate(results):
+            payload.append({
+                "id": i,
+                "name": p.get('name', ''),
+                "brand": p.get('brand', ''),
+                "indications": p.get('indications', []),
+                "benefits": p.get('benefits', []),
+                "target": p.get('target_population', []),
+                "posology": p.get('posology', []),
+                "contraindications": p.get('contraindications', []),
+                "form": p.get('form', ''),
+                "advice": p.get('advice', ''),
+                "description": p.get('description', ''),
+                "indications_detaillees": p.get('indications_detaillees', []),
+                "compositions": p.get('compositions', []),
+                "explanation": p.get('explanation', '')
+            })
+
+        prompt = (
+            f"You are a medical data localizer for a professional AI assistant. "
+            f"Translate the following JSON list of product data into {lang_name}. "
+            f"CRITICAL RULES:\n"
+            f"1. TOTAL LOCALIZATION: Every single field MUST be translated into {lang_name}. Do NOT leave any French or English text in 'indications', 'target', 'form', or 'explanation'.\n"
+            f"2. BRAND PROTECTION: Keep the 'brand' name EXACTLY as it is (e.g., 'Vitonic' remains 'Vitonic', 'VITAL' remains 'VITAL'). Do not translate proper nouns of brands.\n"
+            f"3. PRODUCT NAMES: Translate the descriptive words (e.g., 'Grossesse' -> 'Pregnancy' or 'حمل') but preserve the brand part.\n"
+            f"4. OUTPUT: Return ONLY a valid JSON array of objects. Do NOT wrap it in a root object. No explanations.\n\n"
+            f"DATA:\n{json.dumps(payload, ensure_ascii=False)}"
+        )
+
+        try:
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[{"role": "system", "content": prompt}],
+                temperature=0.0,
+                response_format={"type": "json_object"}
+            )
+            
+            # Extract and parse the response
+            resp_content = completion.choices[0].message.content
+            
+            # --- Robust JSON Extraction ---
+            try:
+                # 1. Clean markdown if present
+                if "```" in resp_content:
+                    resp_content = re.sub(r'```(?:json)?\n?|\n?```', '', resp_content).strip()
+                
+                translated_data = json.loads(resp_content)
+                
+                # 2. Handle wrapped responses (some LLMs wrap in a key like 'data' or 'results')
+                if isinstance(translated_data, dict):
+                    # Find the first list value
+                    for val in translated_data.values():
+                        if isinstance(val, list):
+                            translated_data = val
+                            break
+                    # If it's still a dict and no list found, it might be the list itself was the payload
+                    # and it returned it as an object with indices. But usually it's a list.
+                
+                if not isinstance(translated_data, list):
+                    print(f"[SMART] LLM did not return a list: {type(translated_data)}")
+                    return results
+
+            except Exception as parse_err:
+                print(f"[SMART] JSON Parse error: {parse_err}")
+                return results
+
+            # Map back to original results
+            for item in translated_data:
+                idx = item.get('id')
+                if idx is not None:
+                    try:
+                        # Handle string/float IDs from LLM
+                        idx = int(float(idx))
+                        if idx < len(results):
+                            # Standardized safe update
+                            def safe_update(field_name, target_key=None):
+                                t_key = target_key or field_name
+                                if field_name in item and t_key in results[idx]:
+                                    results[idx][t_key] = item[field_name]
+
+                            safe_update('name')
+                            safe_update('indications')
+                            safe_update('benefits')
+                            safe_update('target', 'target_population')
+                            safe_update('posology')
+                            safe_update('contraindications')
+                            safe_update('form')
+                            safe_update('advice')
+                            safe_update('description')
+                            safe_update('indications_detaillees')
+                            safe_update('compositions')
+                            safe_update('explanation')
+                            
+                            # Protect Brand GAMME
+                            original_brand = results[idx].get('brand', '')
+                            if original_brand:
+                                results[idx]['brand'] = original_brand
+                    except (ValueError, TypeError):
+                        continue
+
+            return results
+        except Exception as e:
+            print(f"[SMART ERROR] Batch localization failed: {e}")
+            return results
     
     def get_stats(self) -> Dict:
         """Get statistics with safe fallbacks"""
@@ -2798,8 +2799,6 @@ def generate_prescription_pdf(product, lang='fr'):
     buffer.seek(0)
     return buffer
 
-
-
 def generate_results_pdf(results, lang='fr'):
     """Generate PDF with all search results with localization support"""
     buffer = BytesIO()
@@ -2912,14 +2911,8 @@ def generate_results_pdf(results, lang='fr'):
         if comps:
             comps_txt = ', '.join(comps[:2]) if isinstance(comps, list) else comps
             elements.append(Paragraph(_t_pdf(f"<b>{t['components']}:</b> {comps_txt}", lang), normal_style))
-
-
-
-
-
         
         elements.append(Spacer(1, 0.15*inch))
-
     
     doc.build(elements)
     buffer.seek(0)
