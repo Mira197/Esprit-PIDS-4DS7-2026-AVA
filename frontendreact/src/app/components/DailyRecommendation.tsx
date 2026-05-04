@@ -2,10 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, CloudRain, Activity, X, ChevronRight, Bell, Info, Thermometer } from 'lucide-react';
 import { apiService } from '../services/api';
-import { useLanguage } from '../contexts/LanguageContext';
 
 export function DailyRecommendation() {
-  const { t } = useLanguage();
   const [reco, setReco] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -38,22 +36,21 @@ export function DailyRecommendation() {
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0, opacity: 0 }}
             onClick={() => setIsExpanded(true)}
-            aria-expanded={false}
-            aria-label="Open daily clinical insight"
             className="group relative flex items-center gap-3 bg-white border border-[#20AA99]/20 p-2 pl-4 rounded-full shadow-2xl hover:shadow-[#20AA99]/20 transition-all duration-500 overflow-hidden"
           >
             {/* Pulse Effect */}
             <div className="absolute inset-0 bg-[#20AA99]/5 animate-pulse" />
-
+            
             <div className="flex flex-col items-start pr-2 border-r border-[#20AA99]/10 relative z-10">
-              <span className="text-[9px] font-black text-[#20AA99] uppercase tracking-tighter leading-none">{t('daily.assistant')}</span>
-              <span className="text-[11px] font-bold text-[#2F748E] leading-tight">{t('daily.insight')}</span>
+              <span className="text-[9px] font-black text-[#20AA99] uppercase tracking-tighter leading-none">Clinical</span>
+              <span className="text-[11px] font-bold text-[#2F748E] leading-tight">Insight</span>
             </div>
 
-            <div className={`w-10 h-10 rounded-full flex items-center justify-center relative z-10 ${isHighPollen ? 'bg-gradient-to-br from-amber-400 to-orange-500 shadow-amber-200' : 'bg-gradient-to-br from-[#20AA99] to-[#2F748E] shadow-[#20AA99]/30'
-              } shadow-lg group-hover:scale-110 transition-transform`}>
+            <div className={`w-10 h-10 rounded-full flex items-center justify-center relative z-10 ${
+              isHighPollen ? 'bg-gradient-to-br from-amber-400 to-orange-500 shadow-amber-200' : 'bg-gradient-to-br from-[#20AA99] to-[#2F748E] shadow-[#20AA99]/30'
+            } shadow-lg group-hover:scale-110 transition-transform`}>
               {isHighPollen ? <CloudRain size={20} className="text-white" /> : <Sparkles size={20} className="text-white" />}
-
+              
               {/* Notification Badge */}
               <div className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 border-2 border-white rounded-full flex items-center justify-center">
                 <div className="w-1.5 h-1.5 bg-white rounded-full animate-ping" />
@@ -75,18 +72,16 @@ export function DailyRecommendation() {
                   <div className="bg-white/20 p-1.5 rounded-lg backdrop-blur-sm">
                     {isHighPollen ? <Activity size={18} /> : <Sparkles size={18} />}
                   </div>
-                  <span className="text-[10px] font-black uppercase tracking-widest opacity-90">{t('daily.assistant')}</span>
+                  <span className="text-[10px] font-black uppercase tracking-widest opacity-90">Assistant Clinique</span>
                 </div>
-                <button
+                <button 
                   onClick={() => setIsExpanded(false)}
-                  aria-expanded={true}
-                  aria-label="Close daily clinical insight"
                   className="hover:bg-white/20 p-1 rounded-lg transition-colors"
                 >
                   <X size={18} />
                 </button>
               </div>
-              <h3 className="text-lg font-bold leading-tight">{t('daily.recommendation')}</h3>
+              <h3 className="text-lg font-bold leading-tight">Recommandation du jour</h3>
               <div className="flex items-center gap-2 mt-1 opacity-80 text-[10px] font-bold">
                 <span className="bg-white/20 px-2 py-0.5 rounded uppercase">{reco.city}</span>
                 <span>•</span>
@@ -98,7 +93,7 @@ export function DailyRecommendation() {
             <div className="p-5 space-y-4">
               <div className="flex items-start gap-4">
                 <div className="flex-1">
-                  <p className="text-[10px] font-black text-[#20AA99] uppercase tracking-widest mb-1">{t('daily.product')}</p>
+                  <p className="text-[10px] font-black text-[#20AA99] uppercase tracking-widest mb-1">Produit Recommandé</p>
                   <h4 className="text-base font-black text-[#2F748E] leading-tight">{reco.product_name}</h4>
                 </div>
               </div>
@@ -109,8 +104,8 @@ export function DailyRecommendation() {
                     <Thermometer size={16} />
                   </div>
                   <div>
-                    <div className="text-[9px] font-black text-amber-700 uppercase leading-none">{t('daily.alert')}</div>
-                    <div className="text-[11px] font-bold text-amber-900">{t('daily.pollen')}: {reco.pollen_level}</div>
+                    <div className="text-[9px] font-black text-amber-700 uppercase leading-none">Alerte Environnement</div>
+                    <div className="text-[11px] font-bold text-amber-900">Pollen Élevé: {reco.pollen_level}</div>
                   </div>
                 </div>
               )}
@@ -124,12 +119,12 @@ export function DailyRecommendation() {
 
               <div className="pt-4 border-t border-[#20AA99]/10 flex items-center justify-between">
                 <div className="flex flex-col">
-                  <span className="text-[9px] font-black text-slate-400 uppercase">{t('daily.last_update')}</span>
+                  <span className="text-[9px] font-black text-slate-400 uppercase">Dernière mise à jour</span>
                   <span className="text-[10px] font-bold text-slate-500">{reco.last_updated}</span>
                 </div>
                 <div className="flex items-center gap-1 text-[10px] font-bold text-[#20AA99] bg-[#20AA99]/5 px-2 py-1 rounded-lg">
-                  <Info size={12} />
-                  {t('daily.source')}
+                   <Info size={12} />
+                   Source: Open-Meteo
                 </div>
               </div>
 

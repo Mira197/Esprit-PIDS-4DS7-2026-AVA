@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { useLanguage } from '../contexts/LanguageContext';
 
+const avaLogo = new URL('../../assets/ava_logo.png', import.meta.url).href;
+
 export function TopNav() {
   const { language, setLanguage, t } = useLanguage();
   const [showA11y, setShowA11y] = useState(false);
@@ -207,13 +209,13 @@ export function TopNav() {
   }, [hoverReaderEnabled, language]);
 
   return (
-    <header className="relative z-[100] h-16 bg-white/80 backdrop-blur-xl border-b border-[#20AA99]/10 shadow-sm" role="banner">
+    <header className="relative z-40 h-16 bg-white/80 backdrop-blur-xl border-b border-[#20AA99]/10 shadow-sm" role="banner">
       <div className="h-full px-8 flex items-center justify-between">
         {/* AVA Logo and Title */}
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-lg" aria-hidden="true">
-              <span className="text-white font-bold text-xl">A</span>
+            <div className="w-10 h-10 rounded-xl bg-white border border-[#20AA99]/10 flex items-center justify-center shadow-md overflow-hidden" aria-hidden="true">
+              <img src={avaLogo} alt="AVA Logo" className="w-8 h-8 object-contain" />
             </div>
             <div>
               <h1 className="font-bold text-[#2F748E] text-lg">{t('header.title')}</h1>
@@ -284,23 +286,7 @@ export function TopNav() {
                   </select>
                 </div>
 
-                {/* Voice Navigation Toggle */}
-                <label className="flex items-center justify-between py-2 pt-3 cursor-pointer border-b border-[#20AA99]/10">
-                  <div className="flex items-center gap-2 text-sm font-medium text-[#2F748E]">
-                    {voiceNavEnabled ? <Mic size={14} className="text-[#20AA99] animate-pulse" /> : <MicOff size={14} />}
-                    Voice Navigation
-                  </div>
-                  <input 
-                    type="checkbox" 
-                    className="accent-[#20AA99] w-4 h-4"
-                    checked={voiceNavEnabled}
-                    onChange={(e) => {
-                      setVoiceNavEnabled(e.target.checked);
-                      if (e.target.checked) toast.success("Starting voice engine...", { duration: 1000 });
-                    }}
-                    aria-label="Toggle Voice Navigation"
-                  />
-                </label>
+
 
                 {/* Read on Hover Toggle */}
                 <label className="flex items-center justify-between py-2 pt-3 cursor-pointer">

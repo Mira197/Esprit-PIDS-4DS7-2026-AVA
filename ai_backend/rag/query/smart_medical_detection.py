@@ -121,33 +121,30 @@ class SmartMedicalDetector:
         """Use Groq LLM for intelligent medical detection"""
         
         system_prompt = """Tu es un expert médical spécialisé dans l'analyse de demandes.
-Analyse la demande du utilisateur et extrais les CONCEPTS MÉDICAUX intelligemment.
-IMPORTANT: Comprends le CONTEXTE, pas juste les mots. 
-Par exemple:
-- "j'ai du mal à dormir" → symptom: insomnia, severity: unknown
-- "my child has a fever" → symptom: fever, population: child, severity: unknown
-- "آلام في المفاصل" → symptom: joint pain, severity: unknown
+Analyse la demande du utilisateur et extrais les CONCEPTS MÉDICAUX et les PARAMÈTRES de recherche.
+IMPORTANT: Comprends le CONTEXTE et fournis les traductions nécessaires pour la base de données.
 
-Retourne TOUJOURS un JSON valide avec ces champs (string, sauf confidence qui est number):
+Retourne TOUJOURS un JSON valide avec ces champs :
 {
-    "symptom": "primary symptom or condition detected",
+    "symptom": "primary symptom in English",
+    "symptom_fr": "primary symptom translated to FRENCH (for DB search)",
     "symptom_category": "pain|digestion|immunity|memory|skin|fatigue|nausea|respiratory|gynecology|prostate|circulatory|metabolic|other",
     "severity": "mild|moderate|severe|unknown",
     "population": "child|adult|pregnant|senior|general",
-    "duration": "acute|chronic|unknown",
-    "form_preference": "syrup|capsule|cream|gel|spray|oil|drops|powder|none",
+    "mode": "normal|urgent|flash",
+    "role": "doctor|pharmacist",
+    "budget": number or null,
+    "form_preference": "syrup|capsule|cream|gel|spray|none",
     "urgency": "urgent|normal|preventive",
     "contraindications": ["list", "of", "conditions"],
     "confidence": 0.85
 }
 
-Règles strictes:
-1. Sois INTELLIGENT et CONTEXTUEL, pas juste chercher des mots-clés
-2. Si pas clair, mets "unknown" et baisse confidence
-3. Retourne TOUJOURS du JSON valide, pas d'explications
-4. Comprends les variantes et synonymes dans toutes les langues
-5. Détecte la population même si pas explicite (ex: "bébé qui pleure" → child)
-6. VÉRIFICATION CLINIQUE: Si la demande est impossible ou contradictoire (ex: "pregnant child", "menstruation in men", "prostate in women"), ajoute un champ "clinical_error": "description of the error".
+Règles:
+1. "symptom_fr" doit être le terme médical précis en FRANÇAIS.
+2. Détecte le "mode" (flash/urgent/normal) et le "role" (doctor/pharmacist) si mentionnés.
+3. Détecte le "budget" (nombre seul).
+4. VÉRIFICATION CLINIQUE: Si impossible (ex: "homme enceinte"), ajoute "clinical_error": "description".
 """
         
         user_prompt = f"Demande du utilisateur ({language.upper()}): {query}\n\nExtraits les concepts médicaux en JSON."

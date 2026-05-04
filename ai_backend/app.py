@@ -7,6 +7,18 @@ import os
 import json
 import re
 from fastapi.responses import Response
+from dotenv import load_dotenv
+
+# Load environment variables (ElevenLabs, D-ID, Groq keys)
+load_dotenv(override=True)
+
+# Startup verification
+print("--- STARTUP: ENVIRONMENT CHECK ---")
+print(f"GROQ_API_KEY: {'OK' if os.environ.get('GROQ_API_KEY') else 'MISSING'}")
+print(f"DID_API_KEY: {'OK' if os.environ.get('DID_API_KEY') else 'MISSING'}")
+print(f"ELEVEN_LABS_API_KEY: {'OK' if os.environ.get('ELEVEN_LABS_API_KEY') else 'MISSING'}")
+print(f"DID_SOURCE_URL: {os.environ.get('DID_SOURCE_URL', 'MISSING')}")
+print("----------------------------------")
 
 from rag.query.query_bo3_medical import get_engine, VoiceAssistant, generate_results_pdf, generate_prescription_pdf
 
@@ -82,23 +94,20 @@ def get_stats():
 @app.post("/api/search")
 def search_products(request: SearchRequest):
     try:
+        target_lang = str(request.language).lower()
         results = engine.recommend(
             query=request.query,
-            role=request.role,
+            role=request.role.lower(),
             filters={
                 "budget_max": request.budget,
                 "form": request.form,
                 "population": request.target,
                 "min_rating": request.rating
-            }
+            },
+            lang=target_lang
         )
         # Apply clinical mode limits (Normal: 5, Urgent: 2, Flash: 1)
         results = ava.limit_by_mode(results, request.mode)
-        
-        # Translate products if language is not French
-        if results and request.language != "fr":
-            print(f"[SEARCH] Translating {len(results)} products to {request.language}")
-            results = ava.translate_product_descriptions(results, request.language)
             
         return {"results": results}
     except Exception as e:
@@ -142,15 +151,21 @@ def process_voice(
     transcribed_lower = transcribed_text.lower()
     detected_role = ava.detect_role_from_input(transcribed_text) or role
     
-    # 1. Parameter Extraction
-    extracted_params = ava.extract_parameters_from_speech(transcribed_text, detected_lang)
+    # ONE-SHOT DETECTION: Merged Clinical + Parameter Extraction
+    clinical_concepts = engine.detector.detect_medical_concepts(transcribed_text, detected_lang)
+    extracted_params = {
+        'budget': clinical_concepts.get('budget'),
+        'form': clinical_concepts.get('form_preference'),
+        'population': clinical_concepts.get('population'),
+        'mode': clinical_concepts.get('mode'),
+        'role': clinical_concepts.get('role')
+    }
+    clinical_error = clinical_concepts.get('clinical_error')
     
     # 2. STRICT MODE DETECTION (Highest Priority)
-    current_mode = "normal" 
+    current_mode = extracted_params.get('mode') or mode or "normal"
     if "flash" in transcribed_lower: current_mode = "flash"
-    elif "urgent" in transcribed_lower or "urgency" in transcribed_lower or "ru" in transcribed_lower: current_mode = "urgent"
-    elif "normal" in transcribed_lower: current_mode = "normal"
-    else: current_mode = extracted_params.get('mode') or mode or "normal"
+    elif "urgent" in transcribed_lower or "urgency" in transcribed_lower: current_mode = "urgent"
 
     # 3. INTENT DETECTION
     search_keywords = {
@@ -259,14 +274,27 @@ def process_voice(
         is_new_search = False
         print(f"[INTENT] Forced Follow-up (Context/Name Detected)")
 
-    # Mode change always wins — switching modes resets to a fresh search
-    if extracted_params.get('mode') and any(
-        kw in transcribed_lower for kw in ['normal', 'flash', 'urgent']
-    ):
-        is_new_search = True
-        is_followup = False
-        mentioning_prev_product = False
-        print(f"[INTENT] Mode change detected → forced new search")
+    # Mode change logic: Refinement vs Expansion
+    if extracted_params.get('mode') and any(kw in transcribed_lower for kw in ['normal', 'flash', 'urgent']):
+        new_mode = extracted_params.get('mode')
+        prev_mode = ui_filters.get('mode', 'normal')
+        
+        # Rank: flash(1) < urgent(2) < normal(5)
+        mode_ranks = {'flash': 1, 'urgent': 2, 'normal': 5}
+        new_rank = mode_ranks.get(new_mode, 5)
+        prev_rank = mode_ranks.get(prev_mode, 5)
+
+        if not prev_results or new_rank > prev_rank:
+            # Expansion: Trigger a fresh search to get more products
+            is_new_search = True
+            is_followup = False
+            mentioning_prev_product = False
+            print(f"[INTENT] Mode expansion detected ({prev_mode} -> {new_mode}) → forced new search")
+        else:
+            # Refinement: Just filter the existing results
+            is_new_search = False
+            is_followup = True
+            print(f"[INTENT] Mode refinement detected ({prev_mode} -> {new_mode}) → refining current view")
 
     # Disambiguate: Search vs Followup
     if is_new_search and is_followup:
@@ -290,6 +318,15 @@ def process_voice(
             # Follow-up question starters
             "what are", "what is", "tell me", "give me", "show me",
             "for this", "about this", "for that", "about that",
+            # CLINICAL POPULATION SAFETY QUESTIONS — "Can I use this for children?" is ALWAYS a follow-up
+            "can i use", "puis-je utiliser", "هل يمكن استخدام",
+            "is it safe for", "est-ce sûr pour", "هل هو آمن",
+            "suitable for children", "for kids", "for a child",
+            "is it for children", "is this for children", "for babies",
+            "convient aux enfants", "pour les enfants", "pour bébé",
+            "للأطفال", "للرضع", "هل مناسب للأطفال",
+            "is it for pregnant", "for pregnant women", "for pregnancy",
+            "est-ce pour", "convient aux", "adapté pour", "destiné à",
             # Arabic strong followup terms
             "أي واحد", "أيهما", "الأول", "الثاني", "الثالث", "المكونات", "السعر", "الثمن", "الجرعة", "الفوائد", "الأعراض", "كيف", "هذا", "ذلك"
         ]
@@ -303,29 +340,38 @@ def process_voice(
     # 4. Execute Path
     results = []
     clinical_error = None
-    
-    # PRE-EXECUTION CLINICAL CHECK
-    detection = engine.detector.detect_medical_concepts(transcribed_text)
-    if detection.get('clinical_error'):
-        clinical_error = detection['clinical_error']
+
+    # PRE-EXECUTION CLINICAL CHECK: Reuse already-computed clinical_concepts (no extra LLM call)
+    if clinical_concepts.get('clinical_error'):
+        clinical_error = clinical_concepts.get('clinical_error')
         print(f"[CLINICAL] Hard blocking request: {clinical_error}")
         results = []
     elif is_new_search and not is_followup:
-        budget_match = re.search(r'(?:under|below|less than|sous|moins de|inf[eé]rieur[s]?(?: à|à)?)\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:dinar|tnd|dt)\b', transcribed_lower, re.I)
+        budget_match = re.search(r'(?:under|below|less than|sous|moins de|inf[eé]rieur[s]?(?: à|à)?)\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:dinar|tnd|dt|dinner)\b', transcribed_lower, re.I)
         if budget_match:
             try: extracted_params['budget'] = float((budget_match.group(1) or budget_match.group(2)).replace(',', '.'))
             except: pass
             
-        # RESET LOGIC: For a brand new search, we ignore previous budget filters 
-        # unless a new budget is explicitly mentioned in this specific query.
         budget_in_query = extracted_params.get('budget')
+        
+        # Detect population from voice (e.g. 'child', 'pregnant', 'senior')
+        detected_population = extracted_params.get('population') or clinical_concepts.get('population')
+        if detected_population in ('general', 'unknown', None, 'All'): detected_population = None
+        
         voice_synced_filters = {
             'budget_max': float(budget_in_query) if budget_in_query and float(budget_in_query) > 0 else None,
-            'form': None,
-            'population': None,
+            'form': extracted_params.get('form') if extracted_params.get('form') not in ('none', None) else None,
+            'population': detected_population,
             'min_rating': None
         }
         
+    # 4.7 UI-LANGUAGE SYNCHRONIZATION
+    # We prioritize the language detected from speech for product metadata translation
+    # to ensure consistency between the voice response and the results panel.
+    target_ui_lang = detected_lang if detected_lang in ['ar', 'fr', 'en'] else ui_filters.get('language', 'en')
+
+    # 4. Execute Path
+    if is_new_search:
         # Strip mode/role/param words so they don't pollute the clinical search
         _noise = r'\b(flash|urgent|normal|mode|doctor|médecin|pharmacist|pharmacien|docteur|i\'m a|je suis|im a)\b'
         search_query = re.sub(_noise, '', transcribed_text, flags=re.I).strip()
@@ -335,7 +381,8 @@ def process_voice(
             query=search_query,
             role=detected_role.lower(),
             filters=voice_synced_filters,
-            urgent_mode=(current_mode == "urgent" or current_mode == "flash")
+            urgent_mode=(current_mode == "urgent" or current_mode == "flash"),
+            lang=target_ui_lang
         )
     else:
         results = prev_results
@@ -369,20 +416,22 @@ def process_voice(
 
     # PHYSICAL LIMITING
     results = ava.limit_by_mode(results, current_mode)
+    
+    # SINGLE TRANSLATION POINT: Translate once here, before LLM response generation.
+    # Products are passed pre-translated to generate_llm_response — no translation happens there.
+    if results and target_ui_lang != "fr":
+        print(f"[TRANSLATE] Translating {len(results)} products to {target_ui_lang}")
+        results = ava.translate_product_descriptions(results, target_ui_lang)
 
-    # 4.7 UI-LANGUAGE TRANSLATION: Translate products to the selected UI language
-    ui_lang = ui_filters.get('language', 'en')
-    if results and ui_lang != "fr":
-        print(f"[VOICE] Translating {len(results)} products to UI language: {ui_lang}")
-        results = ava.translate_product_descriptions(results, ui_lang)
 
     # 5. Generate Response
+    # Pass target_ui_lang to ensure internal consistency
     ava_response, final_lang = ava.generate_llm_response(
         user_message=transcribed_text,
         conversation_history=conversation_history,
         results=results,
         mode=current_mode,
-        force_lang=detected_lang,
+        force_lang=target_ui_lang,
         user_role=detected_role,
         clinical_error=clinical_error,
         is_new_search=is_new_search
@@ -505,6 +554,162 @@ def tts_endpoint(request: Dict[str, Any]):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/did/talk")
+async def did_talk(request: Dict[str, Any]):
+    """
+    Calls D-ID API to generate a talking avatar video using ElevenLabs voices (primary)
+    or Microsoft Neural voices (fallback). Returns the result_url once processing is done.
+    """
+    import httpx, asyncio
+
+    text = request.get("text", "")
+    lang = request.get("lang", "fr")
+    if not text:
+        raise HTTPException(status_code=400, detail="No text provided")
+
+    did_api_key = os.environ.get("DID_API_KEY", "")
+    did_source_url = os.environ.get("DID_SOURCE_URL", "")
+    eleven_key = os.environ.get("ELEVEN_LABS_API_KEY", "")
+
+    if not did_api_key or not did_source_url:
+        raise HTTPException(status_code=500, detail="D-ID credentials not configured")
+
+    # Build Authorization header — D-ID expects Base64(email:key) as Basic auth
+    import base64
+    if ":" in did_api_key:
+        auth_value = base64.b64encode(did_api_key.encode()).decode()
+    else:
+        auth_value = did_api_key
+
+    headers = {
+        "Authorization": f"Basic {auth_value}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+
+    # Premade ElevenLabs voices (work on free/starter plan, multilingual v2)
+    MATILDA = "XrExE9yKIg1WjnnlVkGX"  # Professional female - EN/FR
+    ALICE   = "Xb7hH8MSUJpSbSDYk0k2"  # Clear educator - great for Arabic
+    JESSICA = "cgSgspJ2msm6clMCkdW9"  # Warm female - EN
+    library_voice_ids = {"21m00Tcm4TlvDq8ikWAM", "aF9wTE4apSrh9D2pdwwI", "G1HOkzin3NMwRHSq60UI"}
+
+    eleven_voices_raw = {
+        "en": os.environ.get("ELEVEN_LABS_VOICE_EN", JESSICA),
+        "fr": os.environ.get("ELEVEN_LABS_VOICE_FR", MATILDA),
+        "ar": os.environ.get("ELEVEN_LABS_VOICE_AR", ALICE),
+    }
+    # Auto-correct old library voice IDs to working premade ones
+    eleven_voices = {}
+    for k, v in eleven_voices_raw.items():
+        eleven_voices[k] = v if v not in library_voice_ids else {"en": JESSICA, "fr": MATILDA, "ar": ALICE}[k]
+
+    # Microsoft fallback voice map
+    ms_voices = {
+        "ar": "ar-SA-ZariyahNeural",
+        "fr": "fr-FR-DeniseNeural",
+        "en": "en-US-JennyNeural",
+    }
+
+    async def _attempt(provider_obj):
+        """POST to D-ID and poll for result_url. Returns None on any failure or no credits."""
+        payload = {
+            "source_url": did_source_url,
+            "script": {
+                "type": "text",
+                "input": text[:400],
+                "provider": provider_obj
+            },
+            "config": {"stitch": True, "fluent": True}
+        }
+        async with httpx.AsyncClient(timeout=30) as client:
+            create_res = await client.post("https://api.d-id.com/talks", headers=headers, json=payload)
+            print(f"[D-ID] Create ({create_res.status_code}): {create_res.text[:300]}")
+
+            # 402 = no credits — fast fail, no point retrying
+            if create_res.status_code == 402:
+                raise HTTPException(status_code=402, detail="D-ID insufficient credits")
+
+            if create_res.status_code not in (200, 201):
+                return None
+            talk_id = create_res.json().get("id")
+            if not talk_id:
+                return None
+
+            # Poll up to 45 s
+            for _ in range(22):
+                await asyncio.sleep(2)
+                status_res = await client.get(f"https://api.d-id.com/talks/{talk_id}", headers=headers)
+                data = status_res.json()
+                status = str(data.get("status", "")).lower()
+                print(f"[D-ID] Poll: {status}")
+                if status == "done":
+                    return data.get("result_url")
+                if status in ("error", "failed", "canceled"):
+                    print(f"[D-ID] Failed: {data}")
+                    return None
+            return None
+
+    try:
+        video_url = None
+
+        # Level 1: ElevenLabs premade voice provider
+        if eleven_key and eleven_voices.get(lang):
+            print(f"[D-ID] Level 1: ElevenLabs premade voice ({lang}, voice={eleven_voices[lang][:8]}...)")
+            video_url = await _attempt({
+                "type": "elevenlabs",
+                "voice_id": eleven_voices[lang],
+                "model_id": "eleven_multilingual_v2",
+                "api_key": eleven_key
+            })
+            if video_url:
+                print(f"[D-ID] ✅ ElevenLabs video ready: {video_url}")
+                return {"video_url": video_url}
+            print("[D-ID] Level 1 failed, trying Microsoft fallback")
+
+        # Level 2: Microsoft Neural (fallback)
+        print(f"[D-ID] Level 2: Microsoft provider ({lang})")
+        video_url = await _attempt({
+            "type": "microsoft",
+            "voice_id": ms_voices.get(lang, "en-US-JennyNeural"),
+            "language": {"ar": "ar-SA", "fr": "fr-FR", "en": "en-US"}.get(lang, "en-US")
+        })
+        if video_url:
+            print(f"[D-ID] ✅ Microsoft video ready: {video_url}")
+            return {"video_url": video_url}
+
+        raise HTTPException(status_code=502, detail="D-ID video generation failed on all providers")
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"D-ID network error: {e}")
+
+
+@app.get("/api/did/video-proxy")
+async def did_video_proxy(url: str):
+    """CORS proxy for D-ID video URLs so the browser can play them directly."""
+    import httpx
+    if not url:
+        raise HTTPException(status_code=400, detail="Missing url parameter")
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            upstream = await client.get(url)
+            if not upstream.is_success:
+                raise HTTPException(status_code=upstream.status_code, detail="Upstream fetch failed")
+            return Response(
+                content=upstream.content,
+                media_type=upstream.headers.get("content-type", "video/mp4"),
+                headers={
+                    "Access-Control-Allow-Origin": "*",
+                    "Cache-Control": "public, max-age=86400"
+                }
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Video proxy error: {e}")
+
 
 if __name__ == "__main__":
     import uvicorn

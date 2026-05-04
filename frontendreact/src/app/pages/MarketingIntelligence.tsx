@@ -42,9 +42,9 @@ export function MarketingIntelligence() {
               <div className="text-center mb-4">
                 <div className="w-32 h-32 mx-auto rounded-full bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-xl relative overflow-hidden ring-4 ring-white/20">
                   <div className="absolute inset-0 bg-[#20AA99]/20 blur-2xl animate-pulse"></div>
-                  <img 
-                    src={avaDoctorImage} 
-                    alt="Dr. AVA" 
+                  <img
+                    src={avaDoctorImage}
+                    alt="Dr. AVA"
                     className="w-full h-full object-cover object-top"
                   />
                 </div>
@@ -73,11 +73,10 @@ export function MarketingIntelligence() {
                 <button
                   key={target}
                   onClick={() => setSelectedTarget(target)}
-                  className={`w-full p-3 rounded-lg text-left transition-all ${
-                    selectedTarget === target
+                  className={`w-full p-3 rounded-lg text-left transition-all ${selectedTarget === target
                       ? 'bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white shadow-lg'
                       : 'bg-[#F4FBFF] text-[#2F748E] hover:bg-white'
-                  }`}
+                    }`}
                 >
                   <span className="font-medium">{target}</span>
                 </button>
@@ -97,11 +96,10 @@ export function MarketingIntelligence() {
                 <button
                   key={lang}
                   onClick={() => setSelectedLanguage(lang)}
-                  className={`w-full p-3 rounded-lg text-left transition-all ${
-                    selectedLanguage === lang
+                  className={`w-full p-3 rounded-lg text-left transition-all ${selectedLanguage === lang
                       ? 'bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white shadow-lg'
                       : 'bg-[#F4FBFF] text-[#2F748E] hover:bg-white'
-                  }`}
+                    }`}
                 >
                   <span className="font-medium">{lang}</span>
                 </button>

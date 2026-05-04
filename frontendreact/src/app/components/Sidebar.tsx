@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 
+const avaLogo = new URL('../../assets/ava_logo.png', import.meta.url).href;
+
 export function Sidebar() {
   const location = useLocation();
   const { t } = useLanguage();
@@ -55,8 +57,8 @@ export function Sidebar() {
         {/* Logo */}
         <div className="p-6 border-b border-[#20AA99]/10">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-lg">
-              <span className="text-white font-bold text-xl">A</span>
+            <div className="w-10 h-10 rounded-xl bg-white border border-[#20AA99]/10 flex items-center justify-center shadow-md overflow-hidden">
+              <img src={avaLogo} alt="AVA Logo" className="w-8 h-8 object-contain" />
             </div>
             <div>
               <h1 className="font-semibold text-[#2F748E]">{t('header.title')}</h1>

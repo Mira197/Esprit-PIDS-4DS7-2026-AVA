@@ -4,6 +4,8 @@ import dotenv from "dotenv";
 import cors from "cors";
 
 import testRoute from "./routes/testRoute.js";
+import avatarRoute from "./routes/avatar.routes.js";
+
 
 dotenv.config();
 
@@ -19,6 +21,8 @@ mongoose.connect(process.env.MONGO_URI)
     console.log("✅ MongoDB connecté");
 
     app.use("/test", testRoute);
+    app.use("/api/avatar", avatarRoute);
+
 
     app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);
