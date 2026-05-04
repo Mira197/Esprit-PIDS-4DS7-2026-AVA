@@ -1434,7 +1434,29 @@ export default function LiveVisitSimulation() {
               <div style={{ background: 'linear-gradient(180deg,#1e3a4a,#0d2030)', aspectRatio: '16/9', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden' }}>
                 <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.15)', backdropFilter: 'blur(1px)', zIndex: 1 }} />
                 <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0 }}>
-                  <div style={{ width: 220, height: 220, borderRadius: '50%', background: 'linear-gradient(135deg,rgba(32,170,153,0.3),rgba(47,116,142,0.2))', border: '2px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', boxShadow: '0 0 0 12px rgba(32,170,153,0.08)', overflow: 'hidden' }}>
+                  {/* Rectangular Card Avatar */}
+                  <div style={{ width: 300, height: 400, borderRadius: 20, background: 'linear-gradient(135deg,rgba(32,170,153,0.2),rgba(47,116,142,0.15))', border: '2px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', boxShadow: '0 20px 60px rgba(0,0,0,0.5), 0 0 30px rgba(32,170,153,0.2)', overflow: 'hidden', transition: 'all 0.3s ease', cursor: 'pointer' }}>
+                    
+                    {/* Static Avatar Image (shown when no video) */}
+                    {!avatarVideoUrl && (
+                      <img
+                        src="https://i.postimg.cc/xTtnwW0n/Capture-d-ecran-2026-05-03-132249.png"
+                        alt="AVA Avatar"
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          borderRadius: 20,
+                          opacity: 1,
+                          transition: 'opacity 0.4s ease',
+                          zIndex: avatarVideoUrl ? 0 : 10
+                        }}
+                      />
+                    )}
+                    
+                    {/* Video (replaces image when available) */}
                     <video
                       ref={avatarVideoRef}
                       key={avatarVideoUrl}
@@ -1442,15 +1464,13 @@ export default function LiveVisitSimulation() {
                       autoPlay
                       playsInline
                       muted={isMuted}
-                      controls={true}
+                      controls={false}
                       crossOrigin="anonymous"
                       onError={(e) => {
-                        // e is a React SyntheticEvent; extract the underlying HTMLMediaElement error
                         const videoEl = e.currentTarget as HTMLVideoElement | null;
                         const mediaErr = videoEl?.error ?? null;
                         console.error("🎥 Video load error:", mediaErr || e);
                         if (mediaErr) {
-                          // MediaError codes: 1=MEDIA_ERR_ABORTED,2=MEDIA_ERR_NETWORK,3=MEDIA_ERR_DECODE,4=MEDIA_ERR_SRC_NOT_SUPPORTED
                           const code = (mediaErr as any).code ?? 'unknown';
                           setAvatarStatus(`Erreur chargement vidéo (code ${code})`);
                         } else {
@@ -1458,25 +1478,29 @@ export default function LiveVisitSimulation() {
                         }
                       }}
                       style={{
-                        width: "100%",
-                        height: "100%",
-                        objectFit: "cover",
-                        background: "#000"
+                        position: 'absolute',
+                        inset: 0,
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        borderRadius: 20,
+                        background: '#000',
+                        opacity: avatarVideoUrl ? 1 : 0,
+                        transition: 'opacity 0.4s ease',
+                        zIndex: avatarVideoUrl ? 20 : -1
                       }}
-                      
                     />
-                    {!avatarVideoUrl && (
-                      <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'radial-gradient(circle at 40% 20%,rgba(255,255,255,0.1),transparent 60%)', color: '#fff' }}>
-                        <div style={{ fontSize: 54, fontWeight: 700, opacity: 0.95 }}>AVA</div>
-                      </div>
-                    )}
+                    
+                    {/* Loading State */}
                     {avatarLoading && (
-                      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'rgba(15,23,42,0.34)', color: '#fff' }}>
-                        <div style={{ width: 24, height: 24, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.35)', borderTopColor: '#fff', animation: 'livePulse 1s linear infinite' }} />
-                        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>D-ID en cours…</div>
+                      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'rgba(15,23,42,0.4)', color: '#fff', zIndex: 30, borderRadius: 20 }}>
+                        <div style={{ width: 28, height: 28, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.3)', borderTopColor: '#fff', animation: 'livePulse 1s linear infinite' }} />
+                        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>Génération…</div>
                       </div>
                     )}
-                    <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: 'radial-gradient(circle at 40% 20%,rgba(255,255,255,0.1),transparent 60%)', pointerEvents: 'none' }} />
+                    
+                    {/* Gradient overlay for premium feel */}
+                    <div style={{ position: 'absolute', inset: 0, borderRadius: 20, background: 'radial-gradient(circle at 40% 20%,rgba(255,255,255,0.08),transparent 70%)', pointerEvents: 'none', zIndex: 5 }} />
                   </div>
                 </div>
                 {/* Waveform */}

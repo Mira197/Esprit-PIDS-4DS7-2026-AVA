@@ -228,7 +228,7 @@ const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
       // ✅ Sanitize initial visit date (skip weekends)
       const sanitizedDate = sanitizeVisitDate(v.date).toISOString();
       events.push({
-        title: `🏥 Visite réelle — ${v.doctorName}`,
+        title: `Visite réelle — ${v.doctorName}`,
         start: sanitizedDate,
         color: CONFIG.COLORS.visit,
         extendedProps: {
@@ -251,7 +251,7 @@ const fetchVisitsFromMongo = async (): Promise<CalendarEvent[]> => {
         // ✅ Use business days helper (skips weekends)
         const followUpDate = addBusinessDays(visitDate, decision.days);
         events.push({
-          title: `🤖 Follow-up — ${v.doctorName}`,
+          title: `Follow-up — ${v.doctorName}`,
           start: followUpDate.toISOString(),
           color: decision.reasonKey === 'engagement' ? CONFIG.COLORS.followUp : decision.reasonKey === 'objection' ? CONFIG.COLORS.objection : CONFIG.COLORS.visit,
           extendedProps: {
@@ -375,7 +375,7 @@ const IntelligentCalendar: React.FC = () => {
       setSchedule(scheduleData);
       const workingHours = getWorkingHoursForDoctor(doctor);
       const scheduleEvents = scheduleData.map((v) => ({
-        title: `🤖 Follow-up — ${doctor.name}`,
+        title: ` Follow-up — ${doctor.name}`,
         start: combineDateAndTime(v.date, v.time) || v.date,
         color: v.priority === 'HIGH' ? CONFIG.COLORS.highPriority : CONFIG.COLORS.visit,
         extendedProps: {
@@ -432,10 +432,10 @@ const IntelligentCalendar: React.FC = () => {
     <>
       {/* ── INLINE STYLES (FullCalendar theme overrides + AVA palette) ─── */}
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300;400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
         .ava-cal *, .ava-cal *::before, .ava-cal *::after { box-sizing: border-box; }
-        .ava-cal { font-family: 'Geist', sans-serif; }
+        .ava-cal { font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif; }
 
         /* FullCalendar AVA overrides */
         .ava-cal .fc {
@@ -451,16 +451,16 @@ const IntelligentCalendar: React.FC = () => {
           --fc-button-active-bg-color: ${CONFIG.COLORS.accentDark};
           --fc-button-active-border-color: ${CONFIG.COLORS.accentDark};
           --fc-event-border-color: transparent;
-          font-family: 'Geist', sans-serif;
+          font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
           font-size: 12px;
           color: #1e293b;
         }
 
         .ava-cal .fc .fc-toolbar-title {
-          font-family: 'Instrument Serif', serif;
+          font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
           font-size: 20px;
           color: #1e293b;
-          font-weight: 400;
+          font-weight: 600;
         }
 
         .ava-cal .fc .fc-col-header-cell-cushion,
@@ -522,7 +522,7 @@ const IntelligentCalendar: React.FC = () => {
           border: 1px solid rgba(32,170,153,0.2);
           background: rgba(244,251,255,0.8);
           color: #1e293b;
-          font-family: 'Geist', sans-serif;
+          font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif;
           font-size: 12px;
           outline: none;
           transition: border-color 0.2s, box-shadow 0.2s;
@@ -553,7 +553,7 @@ const IntelligentCalendar: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div style={{ width: 42, height: 42, borderRadius: 12, background: `linear-gradient(135deg,${CONFIG.COLORS.followUp},${CONFIG.COLORS.accentDark})`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>🧠</div>
             <div>
-              <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 22, color: '#1e293b', lineHeight: 1.1 }}>{CONFIG.LABELS.calendarTitle}</div>
+              <div style={{ fontWeight: 600, fontSize: 22, color: '#1e293b', lineHeight: 1.1 }}>{CONFIG.LABELS.calendarTitle}</div>
               <div style={{ fontSize: 10, color: '#94a3b8', letterSpacing: '0.1em', textTransform: 'uppercase', marginTop: 2 }}>{CONFIG.LABELS.calendarSubtitle}</div>
             </div>
           </div>
@@ -666,6 +666,59 @@ const IntelligentCalendar: React.FC = () => {
                   })}
                 </div>
               </div>
+
+              {/* Export buttons */}
+              <div style={{ marginTop: 12, padding: '12px 14px', borderRadius: 12, background: 'rgba(32,170,153,0.05)', border: '1px solid rgba(32,170,153,0.10)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#64748b' }}>Exporter</div>
+                <button
+                  onClick={handleExportICS}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    border: '1px solid rgba(32,170,153,0.25)',
+                    background: 'rgba(32,170,153,0.08)',
+                    color: '#20AA99',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    transition: 'background 0.2s',
+                    textAlign: 'left',
+                  }}
+                >
+                  ⬇️ Exporter en .ics
+                </button>
+                <button
+                  onClick={() => {
+                    const dataStr = JSON.stringify(schedule, null, 2);
+                    const blob = new Blob([dataStr], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `schedule_${doctor.name}_${format(new Date(), 'yyyyMMdd')}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    border: '1px solid rgba(47,116,142,0.25)',
+                    background: 'rgba(47,116,142,0.08)',
+                    color: '#2F748E',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    textAlign: 'left',
+                  }}
+                >
+                  📋 Exporter JSON
+                </button>
+              </div>
             </div>
 
             {/* Style tips */}
@@ -713,49 +766,14 @@ const IntelligentCalendar: React.FC = () => {
               ].map(({ label, value, sub, icon, color }) => (
                 <div key={label} style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: 16, border: '1px solid rgba(32,170,153,0.10)', boxShadow: '0 4px 20px rgba(0,0,0,0.04)', padding: '18px 20px' }}>
                   <div style={{ fontSize: 18, marginBottom: 6 }}>{icon}</div>
-                  <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 28, color, lineHeight: 1, marginBottom: 4 }}>{value}</div>
+                  <div style={{ fontWeight: 700, fontSize: 28, color, lineHeight: 1, marginBottom: 4 }}>{value}</div>
                   <div style={{ fontSize: 11, fontWeight: 600, color: '#1e293b', marginBottom: 2 }}>{label}</div>
                   {sub && <div style={{ fontSize: 10, color: '#94a3b8' }}>{sub}</div>}
                 </div>
               ))}
             </div>
 
-            {/* ── NEXT VISIT BANNER ── */}
-            {nextVisit && (
-              <div style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: 16, border: '1px solid rgba(32,170,153,0.15)', boxShadow: '0 4px 20px rgba(0,0,0,0.04)', padding: '16px 20px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: CONFIG.COLORS.followUp, animation: 'avaPulse 1.5s infinite' }} />
-                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: CONFIG.COLORS.followUp }}>{CONFIG.LABELS.nextVisitRecommended}</span>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
-                  {[
-                    ['Date', nextVisit.date],
-                    ['Jour', nextVisit.day_name],
-                    ['Horaire', nextVisit.time.split(' ')[0]],
-                    ['Confiance', `${Math.round((nextVisit.confidence ?? 0) * 100)}%`],
-                  ].map(([label, val]) => (
-                    <div key={label} style={{ background: 'rgba(32,170,153,0.05)', border: '1px solid rgba(32,170,153,0.10)', borderRadius: 10, padding: '10px 12px', textAlign: 'center' }}>
-                      <div style={{ fontSize: 9, fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>{label}</div>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#2F748E' }}>{val}</div>
-                    </div>
-                  ))}
-                </div>
-                {nextRecommendation && (
-                  <div style={{ marginTop: 14, padding: '12px 14px', borderRadius: 12, background: 'rgba(32,170,153,0.05)', border: '1px solid rgba(32,170,153,0.10)' }}>
-                    <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#64748b', marginBottom: 5 }}>Raison IA</div>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', marginBottom: 4 }}>
-                      {(nextRecommendation.extendedProps?.decisionReason as string) || nextRecommendation.title}
-                    </div>
-                    <div style={{ fontSize: 11, color: '#475569', lineHeight: 1.5 }}>
-                      Score visite: <strong>{String(nextRecommendation.extendedProps?.score_visite ?? '—')}</strong> ·
-                      Engagement: <strong>{String(nextRecommendation.extendedProps?.engagement_obtained ? 'oui' : 'non')}</strong> ·
-                      Objection: <strong>{String(nextRecommendation.extendedProps?.objection ?? 'aucune')}</strong>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
+        
             {/* ── TABS + CONTENT ── */}
             <div style={{ background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(12px)', borderRadius: 20, border: '1px solid rgba(32,170,153,0.10)', boxShadow: '0 4px 24px rgba(0,0,0,0.05)', overflow: 'hidden' }}>
               {/* Tab bar */}
@@ -773,7 +791,7 @@ const IntelligentCalendar: React.FC = () => {
                       fontSize: 12, fontWeight: activeTab === tab.id ? 700 : 500,
                       color: activeTab === tab.id ? CONFIG.COLORS.followUp : '#64748b',
                       borderBottom: activeTab === tab.id ? `2px solid ${CONFIG.COLORS.followUp}` : '2px solid transparent',
-                      fontFamily: "'Geist', sans-serif",
+
                       transition: 'color 0.2s, border-color 0.2s',
                     }}
                   >
@@ -896,31 +914,6 @@ const IntelligentCalendar: React.FC = () => {
                   </div>
                 )}
               </div>
-            </div>
-
-            {/* ── EXPORT BUTTONS ── */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              <button
-                onClick={handleExportICS}
-                style={{ padding: '10px 18px', borderRadius: 12, border: '1px solid rgba(32,170,153,0.25)', background: 'rgba(32,170,153,0.08)', color: '#20AA99', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7, transition: 'background 0.2s' }}
-              >
-                ⬇️ Exporter en .ics (Google Calendar)
-              </button>
-              <button
-                onClick={() => {
-                  const dataStr = JSON.stringify(schedule, null, 2);
-                  const blob = new Blob([dataStr], { type: 'application/json' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `schedule_${doctor.name}_${format(new Date(), 'yyyyMMdd')}.json`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                }}
-                style={{ padding: '10px 18px', borderRadius: 12, border: '1px solid rgba(47,116,142,0.25)', background: 'rgba(47,116,142,0.08)', color: '#2F748E', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}
-              >
-                📋 Exporter JSON
-              </button>
             </div>
 
             {loading && (
