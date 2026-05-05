@@ -28,7 +28,10 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 const PORT = process.env.PORT || 5000;
 
-mongoose.connect(process.env.MONGO_URI)
+// Use fallback MongoDB URI if not defined
+const MONGO_URI = process.env.MONGO_URI || "mongodb://localhost:27017/ava";
+
+mongoose.connect(MONGO_URI)
   .then(() => {
     console.log("✅ MongoDB connecté");
 
@@ -56,5 +59,15 @@ mongoose.connect(process.env.MONGO_URI)
 
   })
   .catch(err => {
-    console.error("❌ Erreur Mongo:", err);
+    console.error("❌ Erreur MongoDB:", err.message);
+    console.error("\n⚠️  MongoDB connection failed!");
+    console.error("Make sure MongoDB is running on localhost:27017");
+    console.error("Or set MONGO_URI in .env file");
+    console.error(`Current MONGO_URI: ${MONGO_URI}`);
+    console.error("\nServer will still start but database operations will fail.\n");
+    
+    // Still start the server for API endpoints that don't need DB
+    app.listen(PORT, () => {
+      console.log(`🚀 Server running on port ${PORT} (DB unavailable)`);
+    });
   });

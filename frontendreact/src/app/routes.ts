@@ -12,8 +12,8 @@ import { Reports } from "./pages/Reports";
 import { KnowledgeBase } from "./pages/KnowledgeBase";
 import { Settings } from "./pages/Settings";
 import { AdminPanel } from "./pages/AdminPanel";
-import { SimulationConfig } from "./pages/SimulationConfig";
-import { LiveSimulation } from "./pages/LiveSimulation";
+import { SimulationConfig } from "./pages/bo3/SimulationConfig";
+import { LiveSimulation } from "./pages/bo3/LiveSimulation";
 import { PerformanceReport } from "./pages/PerformanceReport";
 
 export const router = createBrowserRouter([
@@ -34,11 +34,8 @@ export const router = createBrowserRouter([
       { path: "settings", Component: Settings },
       { path: "admin", Component: AdminPanel },
       { path: "simulation-config", Component: SimulationConfig },
+      { path: "live-simulation", Component: LiveSimulation },
       { path: "performance-report", Component: PerformanceReport },
     ],
-  },
-  {
-    path: "/live-simulation",
-    Component: LiveSimulation,
   },
 ]);

@@ -5,9 +5,13 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.base import MIMEBase
 from email import encoders
 import os
+import sys
+from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+# Load from project root .env
+project_root = Path(__file__).parent.parent.parent.parent
+load_dotenv(project_root / ".env")
 
 def send_email(to_email: str, subject: str, body: str,
                attachment_path: str = None, cc_emails: list = None) -> bool | str:
