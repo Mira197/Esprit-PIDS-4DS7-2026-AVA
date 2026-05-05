@@ -2,71 +2,86 @@
 
 :root {
   --font-size: 16px;
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --background: #F4FBFF;
+  --foreground: #1a202c;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #1a202c;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
+  --popover-foreground: #1a202c;
   --primary: #20AA99;
   --primary-foreground: #ffffff;
   --secondary: #8ABFA3;
-  --secondary-foreground: #0f172a;
-  --muted: #f1f5f9;
+  --secondary-foreground: #1a202c;
+  --muted: #e2f2f8;
   --muted-foreground: #64748b;
   --accent: #2F748E;
   --accent-foreground: #ffffff;
-  --destructive: #ef4444;
+  --destructive: #d4183d;
   --destructive-foreground: #ffffff;
-  --border: #e2e8f0;
-  --input: #ffffff;
+  --border: rgba(47, 116, 142, 0.1);
+  --input: transparent;
+  --input-background: #ffffff;
+  --switch-background: #cbd5e1;
+  --font-weight-medium: 500;
+  --font-weight-normal: 400;
   --ring: #20AA99;
-  --radius: 0.75rem;
-
-  /* AVA Brand Colors - Premium HSL variations */
-  --ava-teal: 171 68% 39%; /* #20AA99 */
-  --ava-blue: 196 50% 37%; /* #2F748E */
-  --ava-green: 148 29% 64%; /* #8ABFA3 */
+  --chart-1: #20AA99;
+  --chart-2: #2F748E;
+  --chart-3: #8ABFA3;
+  --chart-4: #20AA99;
+  --chart-5: #2F748E;
+  --radius: 0.625rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1a202c;
+  --sidebar-primary: #20AA99;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #F4FBFF;
+  --sidebar-accent-foreground: #1a202c;
+  --sidebar-border: rgba(47, 116, 142, 0.1);
+  --sidebar-ring: #20AA99;
   
-  --primary-gradient: linear-gradient(135deg, #20AA99 0%, #2F748E 100%);
-  --secondary-gradient: linear-gradient(135deg, #2F748E 0%, #8ABFA3 100%);
-  --accent-gradient: linear-gradient(135deg, #8ABFA3 0%, #20AA99 100%);
-  
-  --glass-bg: rgba(255, 255, 255, 0.7);
-  --glass-border: rgba(255, 255, 255, 0.4);
-  --glass-blur: 16px;
-  
-  /* Animations */
-  --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --transition-slow: 0.5s var(--ease-out-expo);
-  --transition-base: 0.3s var(--ease-out-expo);
-  --transition-fast: 0.15s var(--ease-out-expo);
+  /* AVA Brand Colors */
+  --ava-primary: #20AA99;
+  --ava-accent: #2F748E;
+  --ava-secondary: #8ABFA3;
+  --ava-background: #F4FBFF;
 }
 
 .dark {
-  --background: #020617;
-  --foreground: #f8fafc;
-  --card: #0f172a;
-  --card-foreground: #f8fafc;
-  --popover: #0f172a;
-  --popover-foreground: #f8fafc;
-  --primary: #20AA99;
-  --primary-foreground: #ffffff;
-  --secondary: #2F748E;
-  --secondary-foreground: #ffffff;
-  --muted: #1e293b;
-  --muted-foreground: #94a3b8;
-  --accent: #2F748E;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
-  --destructive-foreground: #ffffff;
-  --border: #1e293b;
-  --input: #1e293b;
-  --ring: #20AA99;
-  
-  --glass-bg: rgba(15, 23, 42, 0.7);
-  --glass-border: rgba(255, 255, 255, 0.1);
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.145 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.145 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.985 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.396 0.141 25.723);
+  --destructive-foreground: oklch(0.637 0.237 25.331);
+  --border: oklch(0.269 0 0);
+  --input: oklch(0.269 0 0);
+  --ring: oklch(0.439 0 0);
+  --font-weight-medium: 500;
+  --font-weight-normal: 400;
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(0.269 0 0);
+  --sidebar-ring: oklch(0.439 0 0);
 }
 
 @theme inline {
@@ -88,95 +103,85 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-background: var(--input-background);
+  --color-switch-background: var(--switch-background);
   --color-ring: var(--ring);
-  
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  
-  --animate-in: in var(--transition-slow);
-  --animate-out: out var(--transition-base);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 @layer base {
   * {
-    @apply border-border;
+    @apply border-border outline-ring/50;
   }
 
   body {
-    @apply bg-background text-foreground antialiased selection:bg-primary/30;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    @apply bg-background text-foreground;
   }
 
-  h1, h2, h3, h4, h5, h6 {
-    @apply font-semibold tracking-tight;
+  /**
+  * Default typography styles for HTML elements (h1-h4, p, label, button, input).
+  * These are in @layer base, so Tailwind utility classes (like text-sm, text-lg) automatically override them.
+  */
+
+  html {
+    font-size: var(--font-size);
   }
 
-  h1 { @apply text-4xl; }
-  h2 { @apply text-3xl; }
-  h3 { @apply text-2xl; }
-  h4 { @apply text-xl; }
-}
-
-@layer components {
-  .glass {
-    background-color: rgba(255, 255, 255, 0.7);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  h1 {
+    font-size: var(--text-2xl);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
   }
 
-  :is(.dark .glass) {
-    background-color: rgba(15, 23, 42, 0.7);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-  }
-  
-  .glass-card {
-    background-color: rgba(255, 255, 255, 0.7);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-    border-radius: 1rem;
-    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  h2 {
+    font-size: var(--text-xl);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
   }
 
-  .glass-card:hover {
-    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-    border-color: rgba(32, 170, 153, 0.2);
-    transform: translateY(-4px);
+  h3 {
+    font-size: var(--text-lg);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
   }
 
-  :is(.dark .glass-card) {
-    background-color: rgba(15, 23, 42, 0.7);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+  h4 {
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
   }
 
-  .btn-primary {
-    @apply px-6 py-2.5 rounded-xl text-white font-medium transition-all duration-300;
-    background: linear-gradient(135deg, #20AA99 0%, #2F748E 100%);
-    box-shadow: 0 4px 14px 0 rgba(32, 170, 153, 0.39);
+  label {
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
   }
 
-  .btn-primary:hover {
-    box-shadow: 0 6px 20px rgba(32, 170, 153, 0.23);
-    transform: scale(1.02);
+  button {
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
   }
 
-  .btn-primary:active {
-    transform: scale(0.95);
-  }
-  
-  .brand-gradient {
-    background: linear-gradient(to right, #20AA99, #2F748E, #8ABFA3);
-  }
-  
-  .text-brand-gradient {
-    background: linear-gradient(to right, #20AA99, #2F748E, #8ABFA3);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+  input {
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-normal);
+    line-height: 1.5;
   }
 }

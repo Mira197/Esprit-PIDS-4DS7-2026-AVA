@@ -1,20 +1,20 @@
 import React from 'react';
-import {
-  Radar,
-  RadarChart,
-  PolarGrid,
-  PolarAngleAxis,
-  PolarRadiusAxis,
-  ResponsiveContainer
+import { 
+  Radar, 
+  RadarChart, 
+  PolarGrid, 
+  PolarAngleAxis, 
+  PolarRadiusAxis, 
+  ResponsiveContainer 
 } from 'recharts';
-import { motion } from 'framer-motion';
-import {
-  Trophy,
-  Target,
-  TrendingUp,
-  AlertTriangle,
-  CheckCircle,
-  Download,
+import { motion } from 'motion/react';
+import { 
+  Trophy, 
+  Target, 
+  TrendingUp, 
+  AlertTriangle, 
+  CheckCircle, 
+  Download, 
   Share2,
   FileText,
   BarChart2,
@@ -63,18 +63,18 @@ export function PerformanceReport() {
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-
+        
         {/* LEFT COLUMN - Score & Radar */}
         <div className="lg:col-span-4 space-y-8">
           {/* Overall Score Card */}
-          <motion.div
+          <motion.div 
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             className="bg-card rounded-2xl shadow-sm border border-border p-8 flex flex-col items-center justify-center text-center relative overflow-hidden"
           >
             <div className="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-primary to-accent" />
             <h3 className="text-lg font-medium text-muted-foreground mb-6 uppercase tracking-wider">Overall Performance Score</h3>
-
+            
             <div className="relative w-48 h-48 flex items-center justify-center mb-6">
               {/* Custom SVG Circular Progress */}
               <svg className="w-full h-full transform -rotate-90">
@@ -105,14 +105,14 @@ export function PerformanceReport() {
                 <span className="text-sm font-medium text-primary bg-primary/10 px-2 py-0.5 rounded-full mt-1">Excellent</span>
               </div>
             </div>
-
+            
             <p className="text-sm text-muted-foreground max-w-xs mx-auto">
               You performed better than <span className="font-semibold text-foreground">92%</span> of peers in this scenario.
             </p>
           </motion.div>
 
           {/* Radar Chart Card */}
-          <motion.div
+          <motion.div 
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.1 }}
@@ -142,11 +142,11 @@ export function PerformanceReport() {
 
         {/* RIGHT COLUMN - Insights & Details */}
         <div className="lg:col-span-8 space-y-8">
-
+          
           {/* Strengths & Weaknesses Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Strengths */}
-            <motion.div
+            <motion.div 
               initial={{ opacity: 0, x: -20 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: 0.2 }}
@@ -173,7 +173,7 @@ export function PerformanceReport() {
             </motion.div>
 
             {/* Improvements */}
-            <motion.div
+            <motion.div 
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: 0.2 }}
@@ -201,7 +201,7 @@ export function PerformanceReport() {
           </div>
 
           {/* Detailed KPI Table */}
-          <motion.div
+          <motion.div 
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.3 }}
@@ -214,7 +214,7 @@ export function PerformanceReport() {
               </h3>
               <span className="text-xs text-muted-foreground font-medium uppercase tracking-wider">Session ID: #SIM-2024-88A</span>
             </div>
-
+            
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -235,10 +235,11 @@ export function PerformanceReport() {
                         </div>
                       </td>
                       <td className="p-4">
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${row.status === 'Excellent' || row.status === 'Perfect' ? 'bg-green-100 text-green-800 border-green-200' :
-                            row.status === 'Good' ? 'bg-blue-100 text-blue-800 border-blue-200' :
-                              'bg-yellow-100 text-yellow-800 border-yellow-200'
-                          }`}>
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                          row.status === 'Excellent' || row.status === 'Perfect' ? 'bg-green-100 text-green-800 border-green-200' :
+                          row.status === 'Good' ? 'bg-blue-100 text-blue-800 border-blue-200' :
+                          'bg-yellow-100 text-yellow-800 border-yellow-200'
+                        }`}>
                           {row.status}
                         </span>
                       </td>

@@ -7,7 +7,7 @@ const router = express.Router();
 router.get("/add", async (req, res) => {
   try {
     const doc = new Test({
-      name: "farah",
+      name: "MAHDI IS DADDY",
       message: "MongoDB is working 🚀"
     });
 
@@ -17,6 +17,7 @@ router.get("/add", async (req, res) => {
       message: "Document ajouté avec succès",
       data: doc
     });
+
 
   } catch (error) {
     res.status(500).json({ error: error.message });

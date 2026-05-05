@@ -12,4 +12,13 @@ reportlab>=4.2.0
 openai-whisper
 edge-tts
 imageio-ffmpeg
-plotly>=5.22.0
+plotly>=5.22.0
+gradio_client
+google-generativeai
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+fpdf2>=2.7.9
+Pillow>=10.0.0
+requests>=2.32.0
+langdetect

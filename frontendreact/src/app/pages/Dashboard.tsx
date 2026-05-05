@@ -1,6 +1,5 @@
 import { TrendingUp, Target, MessageSquare, CheckCircle2, Activity, Sparkles, FileText } from 'lucide-react';
 import { LineChart, Line, AreaChart, Area, BarChart, Bar, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { useLanguage } from '../contexts/LanguageContext';
 
 const performanceData = [
   { name: 'Jan', performance: 75, target: 80 },
@@ -27,61 +26,59 @@ const skillAnalysis = [
   { skill: 'Data Presentation', score: 85 },
 ];
 
+const kpiCards = [
+  {
+    title: 'Training Sessions Completed',
+    value: '127',
+    change: '+12%',
+    icon: Target,
+    color: 'from-[#20AA99] to-[#2F748E]',
+  },
+  {
+    title: 'Average Performance Score',
+    value: '88.5%',
+    change: '+5.2%',
+    icon: TrendingUp,
+    color: 'from-[#2F748E] to-[#8ABFA3]',
+  },
+  {
+    title: 'Objection Handling Accuracy',
+    value: '92%',
+    change: '+8%',
+    icon: MessageSquare,
+    color: 'from-[#8ABFA3] to-[#20AA99]',
+  },
+  {
+    title: 'Compliance Rate',
+    value: '98.7%',
+    change: '+2.1%',
+    icon: CheckCircle2,
+    color: 'from-[#20AA99] to-[#2F748E]',
+  },
+  {
+    title: 'Marketing Campaign Engagement',
+    value: '85%',
+    change: '+15%',
+    icon: Sparkles,
+    color: 'from-[#2F748E] to-[#8ABFA3]',
+  },
+  {
+    title: 'Visit Reports Generated',
+    value: '342',
+    change: '+24%',
+    icon: FileText,
+    color: 'from-[#8ABFA3] to-[#20AA99]',
+  },
+];
+
+const recentActivity = [
+  { user: 'Sarah Johnson', action: 'Completed Advanced Training Module', time: '2 hours ago' },
+  { user: 'Michael Chen', action: 'Generated Marketing Campaign', time: '4 hours ago' },
+  { user: 'Emma Williams', action: 'Submitted Visit Report with AI', time: '5 hours ago' },
+  { user: 'David Martinez', action: 'Commercial Presentation Completed', time: '6 hours ago' },
+];
+
 export function Dashboard() {
-  const { t } = useLanguage();
-
-  const kpiCards = [
-    {
-      title: t('dash.kpi.training'),
-      value: '127',
-      change: '+12%',
-      icon: Target,
-      color: 'from-[#20AA99] to-[#2F748E]',
-    },
-    {
-      title: t('dash.kpi.performance'),
-      value: '88.5%',
-      change: '+5.2%',
-      icon: TrendingUp,
-      color: 'from-[#2F748E] to-[#8ABFA3]',
-    },
-    {
-      title: t('dash.kpi.objection'),
-      value: '92%',
-      change: '+8%',
-      icon: MessageSquare,
-      color: 'from-[#8ABFA3] to-[#20AA99]',
-    },
-    {
-      title: t('dash.kpi.compliance'),
-      value: '98.7%',
-      change: '+2.1%',
-      icon: CheckCircle2,
-      color: 'from-[#20AA99] to-[#2F748E]',
-    },
-    {
-      title: t('dash.kpi.marketing'),
-      value: '85%',
-      change: '+15%',
-      icon: Sparkles,
-      color: 'from-[#2F748E] to-[#8ABFA3]',
-    },
-    {
-      title: t('dash.kpi.reports'),
-      value: '342',
-      change: '+24%',
-      icon: FileText,
-      color: 'from-[#8ABFA3] to-[#20AA99]',
-    },
-  ];
-
-  const recentActivity = [
-    { user: 'Sarah Johnson', action: 'Completed Advanced Training Module', time: '2 hours ago' },
-    { user: 'Michael Chen', action: 'Generated Marketing Campaign', time: '4 hours ago' },
-    { user: 'Emma Williams', action: 'Submitted Visit Report with AI', time: '5 hours ago' },
-    { user: 'David Martinez', action: 'Commercial Presentation Completed', time: '6 hours ago' },
-  ];
-
   return (
     <div className="space-y-8">
       {/* Welcome Header */}
@@ -89,14 +86,14 @@ export function Dashboard() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-semibold text-[#2F748E] mb-2">
-              {t('dash.welcome')}
+              Welcome back, Medical Manager 👋
             </h1>
             <p className="text-[#2F748E]/70">
-              {t('dash.overview')}
+              Here's your AI-powered pharmaceutical performance overview
             </p>
           </div>
           <div className="px-6 py-3 rounded-xl bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white font-medium shadow-lg hover:shadow-xl transition-shadow cursor-pointer">
-            {t('dash.start_training')}
+            Start AI Training
           </div>
         </div>
       </div>
@@ -152,8 +149,8 @@ export function Dashboard() {
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg">
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h3 className="text-xl font-semibold text-[#2F748E]">{t('dash.chart.performance')}</h3>
-              <p className="text-[#2F748E]/60 text-sm">{t('dash.chart.performance_sub')}</p>
+              <h3 className="text-xl font-semibold text-[#2F748E]">Performance Over Time</h3>
+              <p className="text-[#2F748E]/60 text-sm">Monthly performance trends</p>
             </div>
             <Activity className="w-5 h-5 text-[#20AA99]" />
           </div>
@@ -204,8 +201,8 @@ export function Dashboard() {
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg">
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h3 className="text-xl font-semibold text-[#2F748E]">{t('dash.chart.team')}</h3>
-              <p className="text-[#2F748E]/60 text-sm">{t('dash.chart.team_sub')}</p>
+              <h3 className="text-xl font-semibold text-[#2F748E]">Team Comparison</h3>
+              <p className="text-[#2F748E]/60 text-sm">Individual performance scores</p>
             </div>
           </div>
           <ResponsiveContainer width="100%" height={300}>
@@ -243,8 +240,8 @@ export function Dashboard() {
         {/* Skill Analysis Radar */}
         <div className="lg:col-span-2 bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg">
           <div className="mb-6">
-            <h3 className="text-xl font-semibold text-[#2F748E]">{t('dash.chart.skills')}</h3>
-            <p className="text-[#2F748E]/60 text-sm">{t('dash.chart.skills_sub')}</p>
+            <h3 className="text-xl font-semibold text-[#2F748E]">Skill Analysis</h3>
+            <p className="text-[#2F748E]/60 text-sm">Competency breakdown</p>
           </div>
           <ResponsiveContainer width="100%" height={300}>
             <RadarChart data={skillAnalysis}>
@@ -273,7 +270,7 @@ export function Dashboard() {
 
         {/* Recent Activity */}
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg">
-          <h3 className="text-xl font-semibold text-[#2F748E] mb-6">{t('dash.recent_activity')}</h3>
+          <h3 className="text-xl font-semibold text-[#2F748E] mb-6">Recent Activity</h3>
           <div className="space-y-4">
             {recentActivity.map((activity, index) => (
               <div key={index} className="flex gap-3">
@@ -292,20 +289,20 @@ export function Dashboard() {
       {/* Quick Actions */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
         <div className="bg-gradient-to-br from-[#20AA99] to-[#2F748E] rounded-2xl p-6 text-white shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer">
-          <h3 className="text-lg font-semibold mb-2">{t('dash.action.training')}</h3>
-          <p className="text-white/80 text-sm">{t('dash.action.training_sub')}</p>
+          <h3 className="text-lg font-semibold mb-2">AI Training</h3>
+          <p className="text-white/80 text-sm">Start simulation</p>
         </div>
         <div className="bg-gradient-to-br from-[#2F748E] to-[#8ABFA3] rounded-2xl p-6 text-white shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer">
-          <h3 className="text-lg font-semibold mb-2">{t('dash.action.marketing')}</h3>
-          <p className="text-white/80 text-sm">{t('dash.action.marketing_sub')}</p>
+          <h3 className="text-lg font-semibold mb-2">Marketing AI</h3>
+          <p className="text-white/80 text-sm">Generate campaign</p>
         </div>
         <div className="bg-gradient-to-br from-[#8ABFA3] to-[#20AA99] rounded-2xl p-6 text-white shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer">
-          <h3 className="text-lg font-semibold mb-2">{t('dash.action.visit')}</h3>
-          <p className="text-white/80 text-sm">{t('dash.action.visit_sub')}</p>
+          <h3 className="text-lg font-semibold mb-2">Visit Report</h3>
+          <p className="text-white/80 text-sm">AI-powered insights</p>
         </div>
         <div className="bg-gradient-to-br from-[#20AA99] to-[#2F748E] rounded-2xl p-6 text-white shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer">
-          <h3 className="text-lg font-semibold mb-2">{t('dash.action.analytics')}</h3>
-          <p className="text-white/80 text-sm">{t('dash.action.analytics_sub')}</p>
+          <h3 className="text-lg font-semibold mb-2">View Analytics</h3>
+          <p className="text-white/80 text-sm">Deep dive metrics</p>
         </div>
       </div>
     </div>
