@@ -72,7 +72,7 @@ function getGridColumns(sidebarCollapsed: boolean): string {
   return sidebarCollapsed ? '0fr 1.5fr 0.9fr' : 'minmax(280px, 320px) 1.5fr 0.9fr';
 }
 
-// ElevenLabs voice IDs per language
+// ElevenLabs voice IDs per language (FR , AR, EN) - update with actual Arabic voice ID if/when available
 const ELEVENLABS_VOICE_IDS: Record<string, string> = {
   FR: 'EXAVITQu4vr4xnSDxMaL', // Sarah — French-capable voice
   EN: 'EXAVITQu4vr4xnSDxMaL', // Sarah
