@@ -70,6 +70,56 @@ export function Sidebar() {
                 <div className="w-1.5 h-1.5 rounded-full bg-[#20AA99] animate-pulse"></div>
                 <p className="text-[10px] font-bold text-[#20AA99] uppercase tracking-widest">Medical AI</p>
               </div>
+  Calendar,
+} from 'lucide-react';
+
+const navigation = [
+  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
+  {
+    name: 'AI Modes',
+    items: [
+      { name: 'Training & Simulation', href: '/training', icon: GraduationCap },
+      { name: 'Start New Simulation', href: '/simulation-config', icon: Play },
+      { name: 'Commercial Interaction', href: '/commercial', icon: Briefcase },
+      { name: 'Live Visit Simulation', href: '/live-visit-simulation', icon: FileText },
+      { name: 'Intelligent Calendar', href: '/intelligent-calendar', icon: Calendar },
+      { name: 'Marketing AI', href: '/marketing', icon: Sparkles },
+      { name: 'Visit Intelligence', href: '/visit-intelligence', icon: FileText },
+    ],
+  },
+  {
+    name: 'Analytics & Reports',
+    items: [
+      { name: 'Performance Analytics', href: '/analytics', icon: BarChart3 },
+      { name: 'Reports', href: '/reports', icon: FileSpreadsheet },
+    ],
+  },
+  {
+    name: 'System',
+    items: [
+      { name: 'CRM Integration', href: '/crm', icon: Database },
+      { name: 'Knowledge Base', href: '/knowledge-base', icon: BookOpen },
+      { name: 'Settings', href: '/settings', icon: Settings },
+      { name: 'Admin Panel', href: '/admin', icon: Shield },
+    ],
+  },
+];
+
+export function Sidebar() {
+  const location = useLocation();
+
+  return (
+    <aside className="w-64 bg-white/80 backdrop-blur-xl border-r border-[#20AA99]/10 shadow-lg">
+      <div className="h-full flex flex-col">
+        {/* Logo */}
+        <div className="p-6 border-b border-[#20AA99]/10">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-lg">
+              <span className="text-white font-bold text-lg">A</span>
+            </div>
+            <div>
+              <h1 className="font-semibold text-[#2F748E]">AVA</h1>
+              <p className="text-xs text-[#20AA99]">Medical Excellence</p>
             </div>
           </div>
         </div>
