@@ -513,6 +513,7 @@ export default function LiveVisitSimulation() {
 
   // ── Refs ───────────────────────────────────────────────────────────────────
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const conversationScrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -544,6 +545,11 @@ export default function LiveVisitSimulation() {
     touchStartX.current = null;
   };
 
+  // ── Scroll to top on mount ────────────────────────────────────────────────
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+
   // ── Timers + animations ────────────────────────────────────────────────────
   useEffect(() => {
     if (visitFinished) return;
@@ -559,8 +565,11 @@ export default function LiveVisitSimulation() {
     return () => clearInterval(t);
   }, [isRecording]);
 
+  // Scroll only within the conversation container, not the entire page
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = conversationScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
   }, [messages, isTyping]);
 
   // Auto-update visit duration and time range from actual messages
@@ -634,7 +643,7 @@ export default function LiveVisitSimulation() {
     setAvatarLoading(true);
 
     try {
-      const res = await fetch("http://127.0.0.1:5000/avatar/talk", {
+      const res = await fetch("http://127.0.0.1:5000/api/avatar/talk", {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
@@ -649,7 +658,7 @@ export default function LiveVisitSimulation() {
       if (data.video_url) {
         // 🎥 Use backend proxy to bypass CORS
         const s3Url = data.video_url;
-        const proxyUrl = `http://127.0.0.1:5000/avatar/video-proxy?url=${encodeURIComponent(s3Url)}`;
+        const proxyUrl = `http://127.0.0.1:5000/api/avatar/video-proxy?url=${encodeURIComponent(s3Url)}`;
 
         setAvatarVideoUrl(proxyUrl);
 
@@ -1073,7 +1082,7 @@ export default function LiveVisitSimulation() {
         .hover-row:hover { background: rgba(32,170,153,0.06) !important; }
       `}</style>
 
-      <div className="live-visit-simulation h-full flex flex-col gap-6">
+      <div className="live-visit-simulation flex flex-col gap-6">
 
         {/* ── TOPBAR KPI ── */}
         <div className="relative z-50 flex-shrink-0">
@@ -1627,7 +1636,11 @@ export default function LiveVisitSimulation() {
               </div>
             </div>
 
-            <div className="scrollbar-light" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div
+              ref={conversationScrollRef}
+              className="scrollbar-light"
+              style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px', display: 'flex', flexDirection: 'column', gap: 14 }}
+            >
               {apiError && (
                 <div style={{ padding: '10px 12px', borderRadius: 14, background: '#fef2f2', border: '1px solid #fecaca', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                   <AlertCircle size={16} color="#dc2626" style={{ marginTop: 1, flexShrink: 0 }} />

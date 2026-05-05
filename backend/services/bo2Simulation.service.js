@@ -1,8 +1,7 @@
 // backend/services/bo2Simulation.service.js
 import { createBo2Visit } from "./bo2Visit.service.js";
-import fetch from "node-fetch";
 
-const AI_BRIDGE_URL = process.env.AI_BRIDGE_URL || "http://127.0.0.1:8001";
+const AI_BRIDGE_URL = process.env.AI_BRIDGE_URL || "http://127.0.0.1:8000";
 
 async function postJson(path, body, { timeoutMs = 20000 } = {}) {
   const controller = new AbortController();
@@ -19,7 +18,7 @@ async function postJson(path, body, { timeoutMs = 20000 } = {}) {
       });
     } catch (e) {
       const err = new Error(
-        `AI bridge unreachable at ${AI_BRIDGE_URL}. Start it with: python -m uvicorn ai_backend.bridge_bo2:app --host 127.0.0.1 --port 8001`,
+        `AI bridge unreachable at ${AI_BRIDGE_URL}. Start it with: python -m uvicorn ai_backend.bridge_bo2:app --host 127.0.0.1 --port 8000`,
       );
       err.cause = e;
       throw err;

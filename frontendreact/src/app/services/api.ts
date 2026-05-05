@@ -24,24 +24,52 @@ export const apiService = {
     return response.json();
   },
 
-  searchProducts: async (request: SearchRequest) => {
+  searchProducts: async (request: SearchRequest, options?: { forceFresh?: boolean }) => {
     const cacheKey = JSON.stringify(request);
-    if (apiService.resultCache.has(cacheKey)) {
+
+    // If not forcing a fresh backend call, allow instant cache hit
+    if (!options?.forceFresh && apiService.resultCache.has(cacheKey)) {
       console.log("[CACHE] Frontend instant hit for results");
       return apiService.resultCache.get(cacheKey);
     }
 
-    const response = await fetch(`${API_BASE_URL}/search`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-    });
-    if (!response.ok) throw new Error('Search failed');
-    const data = await response.json();
-    apiService.resultCache.set(cacheKey, data);
-    return data;
+    // Always log the outbound payload when calling backend
+    console.log('[SEARCH] calling backend', request);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/search`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(request),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        // Capture FastAPI validation errors (422)
+        if (response.status === 422) {
+          console.error('[SEARCH] Validation error (422):', data);
+          const details = data.detail || 'Validation error';
+          const errorMsg = Array.isArray(details) 
+            ? details.map((d: any) => `${d.loc?.join('.')} - ${d.msg}`).join('; ')
+            : String(details);
+          throw new Error(`Validation error: ${errorMsg}`);
+        }
+        throw new Error(`HTTP ${response.status}: ${data.detail || 'Search failed'}`);
+      }
+
+      // Log the backend response
+      console.log('[SEARCH] backend response', data);
+
+      // Cache only when not forcing a fresh request
+      if (!options?.forceFresh) apiService.resultCache.set(cacheKey, data);
+      return data;
+    } catch (err) {
+      console.error('[SEARCH] Request error:', err);
+      throw err;
+    }
   },
 
   processVoice: async (audioBlob: Blob, mode: string, role: string, history: any[], filters: any, currentResults: any[]) => {

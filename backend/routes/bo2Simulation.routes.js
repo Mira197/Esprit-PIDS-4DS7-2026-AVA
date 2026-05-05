@@ -101,7 +101,7 @@ router.post("/tts", async (req, res) => {
     if (!text) return res.status(400).json({ error: "Missing text" });
     
     const lang = language || "FR";
-    const AI_BRIDGE_URL = process.env.AI_BRIDGE_URL || "http://127.0.0.1:8001";
+    const AI_BRIDGE_URL = process.env.AI_BRIDGE_URL || "http://127.0.0.1:8000";
     
     const response = await fetch(`${AI_BRIDGE_URL}/bo2/tts`, {
       method: "POST",

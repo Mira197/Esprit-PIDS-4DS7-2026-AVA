@@ -92,6 +92,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+try:
+	from bridge_bo2 import router as bo2_router
+except ImportError:
+	from .bridge_bo2 import router as bo2_router
+
+app.include_router(bo2_router)
+
 # Initialize singletons
 engine = None
 ava = None
@@ -652,39 +659,78 @@ def get_daily_reco(lang: str = "fr"):
 
 
 @app.post("/api/search")
-def search_products(request: SearchRequest):
-	"""Search for products."""
-	if engine:
+def search_products(req: Request, payload: SearchRequest):
+	"""Search for products with lazy engine initialization and proper error handling."""
+	# Try to get engine/ava from app.state first
+	engine_obj = getattr(req.app.state, "engine", None)
+	ava_obj = getattr(req.app.state, "ava", None)
+
+	# Fall back to global variables
+	if not engine_obj:
+		engine_obj = globals().get("engine")
+	if not ava_obj:
+		ava_obj = globals().get("ava")
+
+	# If still missing, attempt lazy init
+	if not engine_obj or not ava_obj:
+		print("[SEARCH] engine available: False (attempting lazy init)")
+		if not ensure_engine():
+			print("[SEARCH] lazy init failed — engine unavailable")
+			return {"success": False, "matches": [], "message": "Engine not initialized"}
+		# After lazy init, get from globals
+		engine_obj = globals().get("engine")
+		ava_obj = globals().get("ava")
+		# Also update app.state for next time
 		try:
-			target_lang = str(request.language).lower()
-			results = engine.recommend(
-				query=request.query,
-				role=request.role.lower(),
-				filters={
-					"budget_max": request.budget,
-					"form": request.form,
-					"population": request.target,
-					"min_rating": request.rating
-				},
-				lang=target_lang
-			)
-			if ava:
-				results = ava.limit_by_mode(results, request.mode)
-			return {"results": results}
-		except Exception as e:
-			raise HTTPException(status_code=500, detail=str(e))
-	
-	# Fallback response
-	return {
-		"results": [
-			{
-				"id": 1,
-				"name": "Sample Product",
-				"description": "Product description",
-				"efficacy": 85,
+			req.app.state.engine = engine_obj
+			req.app.state.ava = ava_obj
+		except Exception:
+			pass
+
+	print(f"[SEARCH] engine available: {bool(engine_obj)}")
+	try:
+		if not engine_obj or not ava_obj:
+			raise RuntimeError("Engine initialization failed")
+
+		print(f"[INIT] engine object id: {id(engine_obj)}")
+
+		# Build filters defensively
+		filters = {
+			"budget_max": getattr(payload, "budget", None) or None,
+			"form": getattr(payload, "form", None) or None,
+			"population": getattr(payload, "target", None) or None,
+			"min_rating": getattr(payload, "rating", None) or None,
+		}
+
+		# Call recommendation engine
+		results = engine_obj.recommend(
+			query=getattr(payload, "query", "") or "",
+			role=getattr(payload, "role", "pharmacist"),
+			filters=filters,
+			lang=getattr(payload, "language", "en"),
+		)
+
+		# Apply mode limits safely
+		try:
+			results = ava_obj.limit_by_mode(results, getattr(payload, "mode", "normal"))
+		except Exception as limit_err:
+			print(f"[WARN] limit_by_mode failed: {limit_err}")
+			pass
+
+		if not results:
+			return {
+				"success": True,
+				"matches": [],
+				"message": "No matches found. Try another keyword or remove filters.",
 			}
-		],
-	}
+
+		return {"success": True, "matches": results}
+
+	except Exception as e:
+		print(f"[SEARCH ERROR] {e}")
+		traceback.print_exc()
+		return {"success": False, "matches": [], "error": str(e)}
+
 
 
 @app.post("/api/text/process")

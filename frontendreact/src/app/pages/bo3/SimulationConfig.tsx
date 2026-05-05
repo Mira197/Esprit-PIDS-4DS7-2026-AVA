@@ -68,13 +68,15 @@ export function SimulationConfig() {
   useEffect(() => {
     setFilters(prev => ({ ...prev, language: language.toLowerCase() }));
     if (query.trim()) {
-      handleSearch();
+      handleSearch(false);
     }
   }, [language]);
 
 
+  // Local session search counter (not from backend)
+  const [sessionSearchCount, setSessionSearchCount] = useState(0);
+
   const [stats, setStats] = useState({
-    total_searches: 0,
     trending_symptom: 'Fatigue ↑23%',
     trending_product: 'Vitonic Grossesse',
   });
@@ -82,44 +84,67 @@ export function SimulationConfig() {
   const [results, setResults] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [hasSearched, setHasSearched] = useState(false);
 
-  useEffect(() => {
-    apiService.getStats()
-      .then(data => {
-        setStats({
-          total_searches: data.total_searches || 0,
-          top_symptom: data.top_symptom || '-',
-          top_population: data.top_population || '-',
-        });
-      })
-      .catch(err => console.error("Failed to load stats", err));
-  }, []);
+  // No longer fetch backend stats on mount; trending data comes from successful searches
 
   useEffect(() => {
     // Logic for results update without voice synthesis for professional text mode
   }, [results, isLoading, query, error]);
 
-  const handleSearch = async (isSilent: boolean = true) => {
+  const handleSearch = async (isAnalyze: boolean = false) => {
     if (!query.trim()) return;
     
     // Visual processing state only (No Voice for text mode)
     setIsLoading(true);
     setError('');
+    setHasSearched(true);
 
     try {
-      const data = await apiService.searchProducts({ ...filters, query, language: language.toLowerCase() });
-      const foundResults = data.results || [];
+      // Construct payload with all required SearchRequest fields
+      const payload = {
+        query_req: query.trim(),
+        role: filters.role || "Pharmacist",
+        mode: filters.mode || "normal",
+        budget: Number(filters.budget) || 50,
+        target: filters.target || "All",
+        form: filters.form || "All",
+        rating: "All", // Backend expects this field
+        language: language.toLowerCase() || "en"
+      };
+      
+      console.log("[SEARCH] payload sent to backend", payload);
+      
+      const data = await apiService.searchProducts(payload, { forceFresh: isAnalyze });
+      console.log('[SEARCH] backend response', data);
+      
+      const foundResults = data.results || data.matches || [];
       setResults(foundResults);
       
+      // Increment session search count only on successful response
+      if (data.success || data.matches !== undefined) {
+        const newCount = sessionSearchCount + 1;
+        setSessionSearchCount(newCount);
+        console.log('[SEARCH] session count', newCount);
+      }
+      
+      // Update trending data from this search
       setStats(prev => ({
         ...prev,
-        total_searches: prev.total_searches + 1,
         trending_symptom: `${query.charAt(0).toUpperCase() + query.slice(1)} ↑`,
         trending_product: foundResults.length > 0 ? foundResults[0].name : prev.trending_product
       }));
 
     } catch (err: any) {
-      setError(err.message || "Failed to analyze search query.");
+      console.error('[SEARCH] Error:', err);
+      // Try to extract FastAPI validation error if available
+      if (err.response && err.response.status === 422) {
+        const detail = err.response.data?.detail || err.message;
+        console.error('[SEARCH] Validation error (422):', detail);
+        setError(`Validation error: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
+      } else {
+        setError(err.message || "Failed to analyze search query.");
+      }
     } finally {
       setIsLoading(false);
     }
@@ -263,7 +288,7 @@ export function SimulationConfig() {
                 <motion.button
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
-                  onClick={handleSearch}
+                  onClick={() => handleSearch(true)}
                   disabled={isLoading}
                   className="bg-gradient-to-r from-[#20AA99] via-[#2F748E] to-[#20AA99] bg-[length:200%_auto] hover:bg-right text-white px-8 py-3.5 rounded-xl font-black shadow-lg shadow-[#20AA99]/20 transition-all flex items-center gap-3 disabled:opacity-50 text-xs tracking-[0.2em] uppercase"
                 >
@@ -272,6 +297,20 @@ export function SimulationConfig() {
                 </motion.button>
               </div>
             </div>
+
+            {/* Initial state: show neutral message before any search */}
+            {!hasSearched && (
+              <div className="mt-3 px-2">
+                <p className="text-sm text-muted-foreground">Enter a query and click Analyze to get recommendations.</p>
+              </div>
+            )}
+
+            {/* No matches indicator (only after receiving backend response) */}
+            {hasSearched && !isLoading && !error && results.length === 0 && (
+              <div className="mt-3 px-2">
+                <p className="text-sm text-muted-foreground">No matches found</p>
+              </div>
+            )}
 
             {/* Filter Dashboard */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -363,10 +402,10 @@ export function SimulationConfig() {
       {/* Clinical Intelligence Dashboard */}
       <section className="grid grid-cols-1 md:grid-cols-4 gap-6" aria-label="Quick Stats">
         {[
-          { label: t('sim.total_searches'), value: stats.total_searches, color: 'text-[#2F748E]', bg: 'bg-[#2F748E]/5', icon: Search },
+          { label: t('sim.total_searches'), value: sessionSearchCount, color: 'text-[#2F748E]', bg: 'bg-[#2F748E]/5', icon: Search },
           { label: t('sim.trending_symptom'), value: stats.trending_symptom, color: 'text-[#20AA99]', bg: 'bg-[#20AA99]/5', icon: Activity },
           { label: t('sim.trending_product'), value: stats.trending_product, color: 'text-[#8ABFA3]', bg: 'bg-[#8ABFA3]/5', icon: Package },
-          { label: t('sim.ai_accuracy'), value: stats.total_searches > 0 ? '98.2%' : '96.5%', color: 'text-emerald-500', bg: 'bg-emerald-500/5', icon: Brain },
+          { label: t('sim.ai_accuracy'), value: sessionSearchCount > 0 ? '98.2%' : '96.5%', color: 'text-emerald-500', bg: 'bg-emerald-500/5', icon: Brain },
         ].map((stat, i) => (
           <motion.div
             initial={{ opacity: 0, scale: 0.9 }}

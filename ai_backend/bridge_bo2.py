@@ -1,15 +1,15 @@
 """
-BO2 Bridge API (FastAPI)
+BO2 Bridge API (FastAPI router)
 
 Purpose:
 - Expose the existing BO2 simulation engine (rag.bo2.main_dynamic + llm_engine)
-  over HTTP so non-Streamlit frontends (React) can reuse the same logic.
+    over HTTP so non-Streamlit frontends (React) can reuse the same logic.
 - Keep per-session state in-memory (history/profile/stage/product/etc.).
 
 Notes:
-- This file intentionally does NOT touch ai_backend/app.py.
-- Run with: `python -m uvicorn ai_backend.bridge_bo2:app --host 127.0.0.1 --port 8001`
-    (from the repo root) or `python ai_backend/bridge_bo2.py`.
+- This module is mounted by ai_backend/app.py.
+- Run the full backend with: `uvicorn app:app --host 0.0.0.0 --port 8000 --reload`
+    from inside the ai_backend folder.
 """
 
 from __future__ import annotations
@@ -22,12 +22,18 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import sys
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+_THIS_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = str(_THIS_DIR.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 for _stream_name in ("stdout", "stderr"):
     _stream = getattr(sys, _stream_name, None)
@@ -38,9 +44,7 @@ for _stream_name in ("stdout", "stderr"):
             pass
 
 try:
-    from fastapi import FastAPI, HTTPException
-    from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.responses import JSONResponse
+    from fastapi import APIRouter, HTTPException
     from pydantic import BaseModel, Field
 except Exception as e:  # pragma: no cover
     raise RuntimeError(
@@ -65,28 +69,52 @@ except Exception:
 
 # ---- BO2 engine imports ------------------------------------------------------
 try:
-    from ai_backend.rag.bo2.main_dynamic import (
-        SOURCE_ICON,
-        auto_detect_doctor_type_comprehensive,
-        detect_language,
-        detect_conversation_stage,
-        detect_need,
-        detect_sentiment,
-        detect_specialty,
-        detect_style,
-        detect_time_pressure,
-        detect_objection as detect_objection_backend,
-        enrich_profile_from_specialty,   # 🔥 SUPPRIMÉ – ne plus appeler
-        evaluate_simulation,
-        generate_crm_output,
-        generate_response,
-        get_fallback_product,
-        get_patient_segment_label,
-        make_fresh_session_profile,
-        retrieve_product_dynamic,
-        validate_product_consistency,
-    )
-    from ai_backend.rag.bo2.llm_engine import check_groq_available, remove_duplicate_product_intro
+    try:
+        from rag.bo2.main_dynamic import (
+            SOURCE_ICON,
+            auto_detect_doctor_type_comprehensive,
+            detect_language,
+            detect_conversation_stage,
+            detect_need,
+            detect_sentiment,
+            detect_specialty,
+            detect_style,
+            detect_time_pressure,
+            detect_objection as detect_objection_backend,
+            enrich_profile_from_specialty,   # 🔥 SUPPRIMÉ – ne plus appeler
+            evaluate_simulation,
+            generate_crm_output,
+            generate_response,
+            get_fallback_product,
+            get_patient_segment_label,
+            make_fresh_session_profile,
+            retrieve_product_dynamic,
+            validate_product_consistency,
+        )
+        from rag.bo2.llm_engine import check_groq_available, remove_duplicate_product_intro
+    except ImportError:
+        from ai_backend.rag.bo2.main_dynamic import (
+            SOURCE_ICON,
+            auto_detect_doctor_type_comprehensive,
+            detect_language,
+            detect_conversation_stage,
+            detect_need,
+            detect_sentiment,
+            detect_specialty,
+            detect_style,
+            detect_time_pressure,
+            detect_objection as detect_objection_backend,
+            enrich_profile_from_specialty,   # 🔥 SUPPRIMÉ – ne plus appeler
+            evaluate_simulation,
+            generate_crm_output,
+            generate_response,
+            get_fallback_product,
+            get_patient_segment_label,
+            make_fresh_session_profile,
+            retrieve_product_dynamic,
+            validate_product_consistency,
+        )
+        from ai_backend.rag.bo2.llm_engine import check_groq_available, remove_duplicate_product_intro
 
     BACKEND_OK = True
     GROQ_LLM_AVAILABLE = check_groq_available() if callable(check_groq_available) else False
@@ -544,23 +572,14 @@ def _process_input(s: BO2Session, user_text: str, detected_lang: str, api_key: O
 
 
 # =============================================================================
-# FastAPI app
+# FastAPI router
 # =============================================================================
 
 
-app = FastAPI(title="AVA BO2 Bridge", version="1.0.0")
-
-# Allow local dev frontends
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"] ,
-    allow_headers=["*"] ,
-)
+router = APIRouter()
 
 
-@app.get("/health")
+@router.get("/bo2/health")
 def health() -> Dict[str, Any]:
     return {
         "ok": True,
@@ -570,13 +589,13 @@ def health() -> Dict[str, Any]:
     }
 
 
-@app.post("/bo2/session/new", response_model=SessionNewResponse)
+@router.post("/bo2/session/new", response_model=SessionNewResponse)
 def session_new(req: SessionNewRequest) -> SessionNewResponse:
     s, assistant = _start_session(req.doctor_name, req.language)
     return SessionNewResponse(session_id=s.session_id, assistant_message=assistant, state=s.snapshot())
 
 
-@app.post("/bo2/chat", response_model=ChatResponse)
+@router.post("/bo2/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
     s = _get_session_or_404(req.session_id)
 
@@ -589,14 +608,14 @@ def chat(req: ChatRequest) -> ChatResponse:
     return ChatResponse(session_id=s.session_id, assistant_message=assistant, state=s.snapshot())
 
 
-@app.post("/bo2/session/reset", response_model=ResetResponse)
+@router.post("/bo2/session/reset", response_model=ResetResponse)
 def session_reset(req: ResetRequest) -> ResetResponse:
     if req.session_id in _SESSIONS:
         del _SESSIONS[req.session_id]
     return ResetResponse(session_id=req.session_id, ok=True)
 
 
-@app.post("/bo2/tts", response_model=TTSResponse)
+@router.post("/bo2/tts", response_model=TTSResponse)
 def tts(req: TTSRequest) -> TTSResponse:
     if not TTS_OK:
         raise HTTPException(status_code=500, detail="gTTS not installed")
@@ -611,7 +630,7 @@ def tts(req: TTSRequest) -> TTSResponse:
     return TTSResponse(audio_b64=audio_b64)
 
 
-@app.post("/bo2/stt", response_model=STTResponse)
+@router.post("/bo2/stt", response_model=STTResponse)
 def stt(req: STTRequest) -> STTResponse:
     if not GROQ_STT_OK:
         raise HTTPException(status_code=500, detail="groq python package not installed")
@@ -636,18 +655,26 @@ def stt(req: STTRequest) -> STTResponse:
         return STTResponse(text=str(text).strip(), language=_normalize_language_code(lang), method="Groq Whisper")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"STT error: {str(e)[:120]}")
-    # dans ai_backend/bridge_bo2.py
 
-@app.post("/bo2/calendar/profile/analyze")
+@router.post("/bo2/calendar/profile/analyze")
 def analyze_doctor_profile(payload: dict):
-    from ai_backend.rag.bo2.calendar_engine import IntelligentCalendarEngine
+    try:
+        from rag.bo2.calendar_engine import IntelligentCalendarEngine
+    except ImportError:
+        from ai_backend.rag.bo2.calendar_engine import IntelligentCalendarEngine
+
     engine = IntelligentCalendarEngine()
     result = engine.analyze_doctor_profile(payload.get("doctor", {}), payload.get("doctor_name", "Visiteur"))
     return result
 
-@app.post("/bo2/calendar/schedule")
+
+@router.post("/bo2/calendar/schedule")
 def generate_schedule(payload: dict):
-    from ai_backend.rag.bo2.calendar_engine import IntelligentCalendarEngine
+    try:
+        from rag.bo2.calendar_engine import IntelligentCalendarEngine
+    except ImportError:
+        from ai_backend.rag.bo2.calendar_engine import IntelligentCalendarEngine
+
     engine = IntelligentCalendarEngine()
     start_date = _parse_iso_datetime(payload.get("start_date", datetime.now().isoformat()))
     schedule = engine.generate_visit_schedule(
@@ -658,9 +685,14 @@ def generate_schedule(payload: dict):
     )
     return schedule
 
-@app.post("/bo2/calendar/ics")
+
+@router.post("/bo2/calendar/ics")
 def generate_ics(payload: dict):
-    from ai_backend.rag.bo2.calendar_engine import IntelligentCalendarEngine
+    try:
+        from rag.bo2.calendar_engine import IntelligentCalendarEngine
+    except ImportError:
+        from ai_backend.rag.bo2.calendar_engine import IntelligentCalendarEngine
+
     engine = IntelligentCalendarEngine()
     ics = engine.generate_ics_calendar(
         doctor_name=payload.get("doctor_name", "Visiteur"),
@@ -670,7 +702,9 @@ def generate_ics(payload: dict):
 
 
 if __name__ == "__main__":
-    # Convenience: run dev server directly
     import uvicorn
+    from fastapi import FastAPI
 
-    uvicorn.run("bridge_bo2:app", host="127.0.0.1", port=int(os.getenv("AI_BRIDGE_PORT", "8001")), reload=False)
+    dev_app = FastAPI(title="AVA BO2 Bridge Dev")
+    dev_app.include_router(router)
+    uvicorn.run(dev_app, host="127.0.0.1", port=int(os.getenv("AI_BRIDGE_PORT", "8000")))

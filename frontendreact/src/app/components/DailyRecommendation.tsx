@@ -18,8 +18,7 @@ export function DailyRecommendation() {
         }
         setLoading(false);
       })
-      .catch(err => {
-        console.error("Daily reco failed", err);
+      .catch(() => {
         setLoading(false);
       });
   }, [language]);

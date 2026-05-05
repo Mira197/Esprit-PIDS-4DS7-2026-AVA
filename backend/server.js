@@ -6,14 +6,12 @@ import cors from "cors";
 
 import testRoute from "./routes/testRoute.js";
 import avatarRoute from "./routes/avatar.routes.js";
-
+import avatarAyaRoute from "./routes/avatarAya.routes.js";
 
 import bo4Routes from "./routes/bo4.js"; // ✅ FIX
 import doctorRoutes from "./routes/bo4Doctor.js";
 
 import reportRoute from "./routes/reportRoute.js";
-
-import avatarRoutes from "./routes/avatar.routes.js";
 import bo2VisitRoutes from "./routes/bo2Visit.routes.js";
 import bo2SimulationRoutes from "./routes/bo2Simulation.routes.js";
 
@@ -29,7 +27,8 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 
-app.use("/avatar", avatarRoutes);
+//app.use("/avatar", avatarRoutes);
+//app.use("/avatarAya", avatarAyaRoutes);
 app.use("/api/bo2-visits", bo2VisitRoutes);
 app.use("/api/bo2-simulation", bo2SimulationRoutes);
 const PORT = process.env.PORT || 5000;
@@ -43,6 +42,7 @@ mongoose.connect(MONGO_URI)
 
     app.use("/test", testRoute);
     app.use("/api/avatar", avatarRoute);
+    app.use("/api/avatarAya", avatarAyaRoute);
 
 
     app.use("/api/bo4", bo4Routes); // ✅ METTRE ICI

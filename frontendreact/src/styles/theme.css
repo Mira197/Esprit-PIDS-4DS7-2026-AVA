@@ -180,3 +180,71 @@
     color: transparent;
   }
 }
+
+/* ============ ACCESSIBILITY STYLES ============ */
+
+/* High Contrast Mode */
+html.high-contrast {
+  --background: #ffffff;
+  --foreground: #000000;
+  --card: #ffffff;
+  --card-foreground: #000000;
+  --primary: #000080;
+  --secondary: #008000;
+  --accent: #0000ff;
+  --border: #000000;
+  --muted: #f0f0f0;
+  --muted-foreground: #333333;
+}
+
+html.high-contrast body {
+  @apply border-2 border-foreground;
+  background-color: #ffffff;
+  color: #000000;
+  font-weight: 600;
+}
+
+html.high-contrast button,
+html.high-contrast a,
+html.high-contrast input,
+html.high-contrast select {
+  @apply border-2 border-black;
+  font-weight: 700;
+}
+
+html.high-contrast h1, 
+html.high-contrast h2, 
+html.high-contrast h3, 
+html.high-contrast h4,
+html.high-contrast h5,
+html.high-contrast h6 {
+  @apply font-bold text-black;
+  text-decoration: underline;
+}
+
+html.high-contrast .glass {
+  background-color: rgba(255, 255, 255, 0.95);
+  border: 2px solid #000000;
+}
+
+/* Font Size: Large */
+html.font-large {
+  --font-size: 18px;
+}
+
+html.font-large h1 { @apply text-5xl; }
+html.font-large h2 { @apply text-4xl; }
+html.font-large h3 { @apply text-3xl; }
+html.font-large h4 { @apply text-2xl; }
+html.font-large body { @apply text-lg; }
+
+/* Font Size: Extra Large */
+html.font-xlarge {
+  --font-size: 20px;
+}
+
+html.font-xlarge h1 { @apply text-6xl; }
+html.font-xlarge h2 { @apply text-5xl; }
+html.font-xlarge h3 { @apply text-4xl; }
+html.font-xlarge h4 { @apply text-3xl; }
+html.font-xlarge body { @apply text-xl; }

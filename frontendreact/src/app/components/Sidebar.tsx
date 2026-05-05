@@ -28,11 +28,13 @@ export function Sidebar() {
       items: [
         { name: t('nav.training'), href: '/training', icon: GraduationCap },
         { name: t('nav.start_sim'), href: '/simulation-config', icon: Play },
+        { name: t('nav.live_visit_simulation'), href: '/live-visit-simulation', icon: Play },
+        { name: t('nav.intelligent_calendar'), href: '/intelligent-calendar', icon: Play },
         { name: t('nav.commercial'), href: '/commercial', icon: Briefcase },
         { name: t('nav.marketing'), href: '/marketing', icon: Sparkles },
         { name: t('nav.bo5'), href: '/bo5', icon: FileText },
         { name: t('nav.visit'), href: '/visit-intelligence', icon: FileText },
-      ],
+          ],
     },
     {
       name: t('nav.analytics_reports'),
@@ -70,56 +72,6 @@ export function Sidebar() {
                 <div className="w-1.5 h-1.5 rounded-full bg-[#20AA99] animate-pulse"></div>
                 <p className="text-[10px] font-bold text-[#20AA99] uppercase tracking-widest">Medical AI</p>
               </div>
-  Calendar,
-} from 'lucide-react';
-
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  {
-    name: 'AI Modes',
-    items: [
-      { name: 'Training & Simulation', href: '/training', icon: GraduationCap },
-      { name: 'Start New Simulation', href: '/simulation-config', icon: Play },
-      { name: 'Commercial Interaction', href: '/commercial', icon: Briefcase },
-      { name: 'Live Visit Simulation', href: '/live-visit-simulation', icon: FileText },
-      { name: 'Intelligent Calendar', href: '/intelligent-calendar', icon: Calendar },
-      { name: 'Marketing AI', href: '/marketing', icon: Sparkles },
-      { name: 'Visit Intelligence', href: '/visit-intelligence', icon: FileText },
-    ],
-  },
-  {
-    name: 'Analytics & Reports',
-    items: [
-      { name: 'Performance Analytics', href: '/analytics', icon: BarChart3 },
-      { name: 'Reports', href: '/reports', icon: FileSpreadsheet },
-    ],
-  },
-  {
-    name: 'System',
-    items: [
-      { name: 'CRM Integration', href: '/crm', icon: Database },
-      { name: 'Knowledge Base', href: '/knowledge-base', icon: BookOpen },
-      { name: 'Settings', href: '/settings', icon: Settings },
-      { name: 'Admin Panel', href: '/admin', icon: Shield },
-    ],
-  },
-];
-
-export function Sidebar() {
-  const location = useLocation();
-
-  return (
-    <aside className="w-64 bg-white/80 backdrop-blur-xl border-r border-[#20AA99]/10 shadow-lg">
-      <div className="h-full flex flex-col">
-        {/* Logo */}
-        <div className="p-6 border-b border-[#20AA99]/10">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-lg">
-              <span className="text-white font-bold text-lg">A</span>
-            </div>
-            <div>
-              <h1 className="font-semibold text-[#2F748E]">AVA</h1>
-              <p className="text-xs text-[#20AA99]">Medical Excellence</p>
             </div>
           </div>
         </div>
@@ -188,11 +140,11 @@ export function Sidebar() {
           <div className="relative group cursor-pointer overflow-hidden p-5 rounded-2xl bg-gradient-to-br from-[#20AA99]/5 to-[#2F748E]/5 border border-white/20 hover:border-[#20AA99]/30 transition-all duration-500">
             <div className="absolute top-0 right-0 w-24 h-24 brand-gradient opacity-[0.03] rounded-full blur-2xl -mr-12 -mt-12 group-hover:opacity-[0.08] transition-opacity"></div>
             <div className="relative z-10 flex flex-col gap-1">
-              <p className="text-xs font-bold text-[#2F748E] flex items-center gap-2">
+              <div className="text-xs font-bold text-[#2F748E] flex items-center gap-2">
                 <div className="w-1.5 h-1.5 rounded-full bg-[#20AA99]"></div>
                 {t('nav.help')}
-              </p>
-              <p className="text-[10px] font-bold text-[#20AA99] uppercase tracking-wider">{t('nav.support')}</p>
+              </div>
+              <div className="text-[10px] font-bold text-[#20AA99] uppercase tracking-wider">{t('nav.support')}</div>
             </div>
           </div>
         </div>

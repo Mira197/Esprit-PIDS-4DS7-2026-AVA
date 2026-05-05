@@ -24,9 +24,6 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
 
-import arabic_reshaper
-from bidi.algorithm import get_display
-
 def _reshape_arabic(text):
     """
     Robust Arabic reshaper.
@@ -78,6 +75,7 @@ from functools import lru_cache
 import groq
 import edge_tts
 from dotenv import load_dotenv
+from pathlib import Path
 
 load_dotenv(override=True)
 
@@ -90,10 +88,13 @@ except ImportError:
     from smart_medical_detection import get_detector
 
 # ============================================================================
-# CONFIGURATION
+# CONFIGURATION (module-relative, robust paths)
 # ============================================================================
 
-CHROMA_PATH = "C:/Users/elkou/OneDrive/Bureau/AVA/ai_backend/rag/chroma_db"
+# Base directory: ai_backend (three levels up from this file: query -> rag -> ai_backend)
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+CHROMA_PATH = os.getenv("CHROMA_PATH", str(BASE_DIR / "rag" / "chroma_db"))
 COLLECTION_NAME = "products"
 EMBEDDING_MODEL = "BAAI/bge-m3"
 TOP_K_RETRIEVAL = 40  # Increased for better recall with BGE-M3
@@ -102,8 +103,13 @@ FINAL_TOP_K = 5
 MIN_SCORE_THRESHOLD = 0.05  # Lowered significantly to guarantee products are returned even for weak matches
 
 # Data paths
-PRODUCTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\parapharmacie_vital_final_v2.json"
-SCRIPTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\scripts_top_sellers.json"
+PRODUCTS_JSON_PATH = os.getenv("PRODUCTS_JSON_PATH", str(BASE_DIR / "data" / "parapharmacie_vital_final_v2.json"))
+SCRIPTS_JSON_PATH = os.getenv("SCRIPTS_JSON_PATH", str(BASE_DIR / "data" / "scripts_top_sellers.json"))
+
+# Print resolved data paths at import time for clearer diagnostics
+print(f"[INFO] Resolved PRODUCTS_JSON_PATH = {PRODUCTS_JSON_PATH}")
+print(f"[INFO] Resolved SCRIPTS_JSON_PATH  = {SCRIPTS_JSON_PATH}")
+print(f"[INFO] Resolved CHROMA_PATH       = {CHROMA_PATH}")
 
 # SCORING WEIGHTS - AI-FIRST OVERHAUL (100% Accuracy for Synonyms)
 SCORING_WEIGHTS = {
@@ -202,9 +208,9 @@ class MedicalRecommendationEngine:
         self.bm25_index = None
         self.bm25_docs = []
         
-        # Initialize components
-        self._init_chroma()
+        # Initialize components (load embeddings model before seeding chroma)
         self._init_embeddings()
+        self._init_chroma()
         self._init_bm25()
         
         self.use_groq = True
@@ -228,27 +234,32 @@ class MedicalRecommendationEngine:
     def _load_products_json(self) -> Dict:
         """Load and index products from JSON"""
         products_dict = {}
+        attempted = []
         paths = [
             PRODUCTS_JSON_PATH,
-            "C:/Users/elkou/OneDrive/Bureau/AVA/parapharmacie_vital_final_v2.json",
-            os.path.join(os.path.dirname(__file__), "../../../parapharmacie_vital_final_v2.json")
+            str(BASE_DIR / "data" / "parapharmacie_vital_final_v2.json"),
+            str(Path(__file__).resolve().parent.parent / "parapharmacie_vital_final_v2.json")
         ]
-        
+
         for path in paths:
-            if os.path.exists(path):
-                try:
-                    with open(path, 'r', encoding='utf-8') as f:
+            if path in attempted:
+                continue
+            attempted.append(path)
+            try:
+                p = Path(path)
+                if p.exists():
+                    with p.open('r', encoding='utf-8') as f:
                         products = json.load(f)
-                        for p in products:
-                            name = p.get('name', '')
+                        for obj in products:
+                            name = obj.get('name', '')
                             if name:
-                                products_dict[name] = p
-                    print(f"[OK] Loaded {len(products_dict)} products from {path}")
+                                products_dict[name] = obj
+                    print(f"[OK] Loaded {len(products_dict)} products from {p}")
                     return products_dict
-                except Exception as e:
-                    print(f"[WARN] Error loading {path}: {e}")
-        
-        print("[WARN] No products JSON found - using fallback")
+            except Exception as e:
+                print(f"[WARN] Error loading {path}: {e}")
+
+        print(f"[WARN] No products JSON found - attempted paths: {attempted}")
         return self._create_fallback_products()
     
     def _create_fallback_products(self) -> Dict:
@@ -282,37 +293,150 @@ class MedicalRecommendationEngine:
     def _load_scripts_json(self) -> Dict:
         """Load sales scripts from JSON"""
         scripts_dict = {}
+        attempted = []
         paths = [
             SCRIPTS_JSON_PATH,
-            "C:/Users/elkou/OneDrive/Bureau/AVA/scripts.json",
-            os.path.join(os.path.dirname(__file__), "../../../scripts.json")
+            str(BASE_DIR / "data" / "scripts_top_sellers.json"),
+            str(Path(__file__).resolve().parent.parent / "scripts.json")
         ]
-        
+
         for path in paths:
-            if os.path.exists(path):
-                try:
-                    with open(path, 'r', encoding='utf-8') as f:
+            if path in attempted:
+                continue
+            attempted.append(path)
+            try:
+                p = Path(path)
+                if p.exists():
+                    with p.open('r', encoding='utf-8') as f:
                         scripts = json.load(f)
                         for s in scripts:
                             produit = s.get('produit', '')
                             if produit:
                                 scripts_dict[produit] = s
-                    print(f"[OK] Loaded {len(scripts_dict)} scripts from {path}")
+                    print(f"[OK] Loaded {len(scripts_dict)} scripts from {p}")
                     return scripts_dict
-                except Exception as e:
-                    print(f"[WARN] Error loading {path}: {e}")
-        
-        print("[WARN] No scripts JSON found")
+            except Exception as e:
+                print(f"[WARN] Error loading {path}: {e}")
+
+        print(f"[WARN] No scripts JSON found - attempted paths: {attempted}")
         return {}
     
     def _init_chroma(self):
+        path_to_use = CHROMA_PATH
         try:
-            self.client = chromadb.PersistentClient(path=CHROMA_PATH)
-            self.collection = self.client.get_collection(COLLECTION_NAME)
+            # Ensure the directory exists and is writable
+            os.makedirs(path_to_use, exist_ok=True)
+            self.client = chromadb.PersistentClient(path=path_to_use)
+            # Try to get existing collection, otherwise create it
+            try:
+                self.collection = self.client.get_collection(COLLECTION_NAME)
+            except Exception:
+                try:
+                    self.collection = self.client.create_collection(name=COLLECTION_NAME)
+                    print(f"[INFO] ChromaDB: created collection '{COLLECTION_NAME}' (path={path_to_use})")
+                except Exception as ce:
+                    print(f"[ERROR] ChromaDB: failed to create collection '{COLLECTION_NAME}': {ce}")
+                    raise
             self._initialized = True
-            print(f"[OK] ChromaDB: {self.collection.count()} products")
+            try:
+                count = self.collection.count()
+            except Exception:
+                count = 'unknown'
+
+            # If collection is empty, seed it from products_db (if available)
+            try:
+                if (isinstance(count, int) and count == 0) and getattr(self, 'products_db', None):
+                    prod_items = list(self.products_db.items())
+                    total = len(prod_items)
+                    print(f"[INFO] ChromaDB collection '{COLLECTION_NAME}' is empty — seeding {total} products...")
+                    batch_size = 1000
+                    imported = 0
+                    for i in range(0, total, batch_size):
+                        batch = prod_items[i:i+batch_size]
+                        ids = []
+                        metadatas = []
+                        documents = []
+                        for name, prod in batch:
+                            ids.append(name)
+                            # Minimal metadata allowed by Chroma: keep simple scalar fields
+                            # Ensure all values are strings to satisfy ChromaDB's strict type validation
+                            meta = {
+                                'name': str(prod.get('name', name) or ''),
+                                'brand': str(prod.get('gamme', '') or ''),
+                                'form': str(prod.get('forme', '') or ''),
+                                'price': str(prod.get('prix_original', prod.get('price', '')) or '')
+                            }
+                            metadatas.append(meta)
+                            # Document text: name + indications + type_medical + compositions
+                            doc_text = ' '.join(filter(None, [
+                                str(prod.get('name', '')),
+                                ' '.join(prod.get('indications', [])) if isinstance(prod.get('indications', []), list) else str(prod.get('indications', '')),
+                                ' '.join(prod.get('type_medical', [])) if isinstance(prod.get('type_medical', []), list) else str(prod.get('type_medical', '')),
+                                ' '.join(prod.get('compositions', [])) if isinstance(prod.get('compositions', []), list) else str(prod.get('compositions', ''))
+                            ])).strip()
+                            documents.append(doc_text)
+
+                        # Compute embeddings for the batch if model is available
+                        embeddings = None
+                        if getattr(self, 'model', None):
+                            try:
+                                raw_emb = self.model.encode(documents, convert_to_numpy=True)
+                                if hasattr(raw_emb, 'tolist'):
+                                    embeddings = raw_emb.tolist()
+                                else:
+                                    embeddings = [
+                                        emb.tolist() if hasattr(emb, 'tolist') else list(map(float, emb))
+                                        for emb in raw_emb
+                                    ]
+                            except TypeError:
+                                # Older sentence-transformers may not support convert_to_numpy
+                                try:
+                                    raw_emb = self.model.encode(documents)
+                                    embeddings = [
+                                        emb.tolist() if hasattr(emb, 'tolist') else list(map(float, emb))
+                                        for emb in raw_emb
+                                    ]
+                                except Exception as e_emb:
+                                    print(f"[WARN] Failed to compute embeddings for batch: {e_emb}")
+                                    embeddings = None
+                            except Exception as e:
+                                print(f"[WARN] Embedding generation error: {e}")
+                                embeddings = None
+
+                        try:
+                            if embeddings is not None:
+                                self.collection.add(ids=ids, metadatas=metadatas, documents=documents, embeddings=embeddings)
+                            else:
+                                # As a last resort, try adding without embeddings (collection may have embedding_function configured)
+                                self.collection.add(ids=ids, metadatas=metadatas, documents=documents)
+                        except Exception as add_err:
+                            print(f"[WARN] Chroma add failed for batch starting at {i}: {add_err}")
+                        imported += len(ids)
+                        print(f"[INFO] Seeded {imported}/{total} products into ChromaDB")
+
+                    try:
+                        count = self.collection.count()
+                    except Exception:
+                        count = 'unknown'
+                    print(f"[OK] ChromaDB after seeding: {count} products (path={path_to_use})")
+            except Exception as seed_err:
+                print(f"[WARN] Failed to seed ChromaDB: {seed_err}")
+
+            print(f"[OK] ChromaDB: {count} products (path={path_to_use})")
+        except PermissionError as pe:
+            # Try fallback to local ai_backend/rag/chroma_db under BASE_DIR
+            fallback = str(BASE_DIR / "rag" / "chroma_db")
+            try:
+                print(f"[WARN] ChromaDB permission error for {path_to_use}: {pe}. Trying fallback {fallback}")
+                os.makedirs(fallback, exist_ok=True)
+                self.client = chromadb.PersistentClient(path=fallback)
+                self.collection = self.client.get_collection(COLLECTION_NAME)
+                self._initialized = True
+                print(f"[OK] ChromaDB (fallback): {self.collection.count()} products (path={fallback})")
+            except Exception as e2:
+                print(f"[ERROR] ChromaDB fallback failed ({fallback}): {e2}")
         except Exception as e:
-            print(f"[ERROR] ChromaDB: {e}")
+            print(f"[ERROR] ChromaDB: {e} (path attempted: {path_to_use})")
     
     def _init_embeddings(self):
         try:
