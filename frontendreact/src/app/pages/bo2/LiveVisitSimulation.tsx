@@ -74,9 +74,9 @@ function getGridColumns(sidebarCollapsed: boolean): string {
 
 // ElevenLabs voice IDs per language (FR , AR, EN) - update with actual Arabic voice ID if/when available
 const ELEVENLABS_VOICE_IDS: Record<string, string> = {
-  FR: 'EXAVITQu4vr4xnSDxMaL', // Sarah — French-capable voice
-  EN: 'EXAVITQu4vr4xnSDxMaL', // Sarah
-  AR: 'EXAVITQu4vr4xnSDxMaL', // fallback — swap for Arabic voice ID if available
+  FR: 'EXAVITQu4vr4xnSDxMaL', 
+  EN: 'EXAVITQu4vr4xnSDxMaL', 
+  AR: 'EXAVITQu4vr4xnSDxMaL', 
 };
 
 const ENABLE_ELEVENLABS = import.meta.env.VITE_ENABLE_ELEVENLABS === 'true';
