@@ -17,6 +17,9 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.30.0
 python-multipart>=0.0.9
 
+# D-ID avatar layer (HTTP client + streaming proxy)
+httpx>=0.27.0
+
 librosa
 numpy
 webrtcvad-wheels

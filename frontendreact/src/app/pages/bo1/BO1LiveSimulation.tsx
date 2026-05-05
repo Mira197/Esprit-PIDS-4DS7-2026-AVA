@@ -11,6 +11,15 @@ import { bo1Api, bo1Storage, ensureUserId, type ChatMessage } from "../../servic
 
 const avaDoctorImage = new URL("../../../assets/avaDoctor.png", import.meta.url).href;
 
+const ENABLE_DID_AVATAR = (import.meta as any).env?.VITE_ENABLE_DID_AVATAR === "true";
+const FALLBACK_DID_SOURCE_URL: string =
+  (import.meta as any).env?.VITE_DID_SOURCE_URL ||
+  "https://i.postimg.cc/xTtnwW0n/Capture-d-ecran-2026-05-03-132249.png";
+
+const DID_TTS_FALLBACK_WAIT_MS = 25000;
+const DID_STATUS_POLL_INTERVAL_MS = 2000;
+const DID_STATUS_MAX_WAIT_MS = 120000;
+
 type Sender = "rep" | "doctor";
 
 // Interface complète pour l'analyse vocale (identique à celle de Streamlit)
@@ -270,11 +279,159 @@ export function BO1LiveSimulation() {
   const [lastVoiceAnalysis, setLastVoiceAnalysis] = useState<VoiceAnalysisData | null>(null);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
 
+  const [avatarVideoUrl, setAvatarVideoUrl] = useState<string | null>(null);
+  const [avatarLoading, setAvatarLoading] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [lastAvatarText, setLastAvatarText] = useState<string | null>(null);
+
+  const avatarVideoRef = useRef<HTMLVideoElement | null>(null);
+  const avatarRunIdRef = useRef<number>(0);
+
+  const pendingTtsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingTtsTimerRef = useRef<number | null>(null);
+  const pendingTtsPlayedRef = useRef<boolean>(false);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const recordStartedAtRef = useRef<number>(0);
   const isStoppingRef = useRef<boolean>(false);
+
+  const playPendingTtsNow = () => {
+    const audio = pendingTtsAudioRef.current;
+    if (!audio) return;
+    if (pendingTtsPlayedRef.current) return;
+    pendingTtsPlayedRef.current = true;
+    try {
+      if (pendingTtsTimerRef.current) {
+        window.clearTimeout(pendingTtsTimerRef.current);
+        pendingTtsTimerRef.current = null;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      audio.play();
+      setIsPlayingAudio(true);
+    } catch {
+      // ignore
+    }
+  };
+
+  const dropPendingTts = () => {
+    try {
+      if (pendingTtsTimerRef.current) {
+        window.clearTimeout(pendingTtsTimerRef.current);
+        pendingTtsTimerRef.current = null;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      pendingTtsAudioRef.current?.pause();
+    } catch {
+      // ignore
+    }
+    pendingTtsAudioRef.current = null;
+    pendingTtsPlayedRef.current = false;
+  };
+
+  const resetPendingTts = () => {
+    try {
+      if (pendingTtsTimerRef.current) {
+        window.clearTimeout(pendingTtsTimerRef.current);
+        pendingTtsTimerRef.current = null;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      pendingTtsAudioRef.current?.pause();
+    } catch {
+      // ignore
+    }
+    pendingTtsAudioRef.current = null;
+    pendingTtsPlayedRef.current = false;
+  };
+
+  const startAvatarForDoctorText = (doctorText: string) => {
+    const cleaned = (doctorText || "").trim();
+    if (!cleaned) return;
+
+    // If feature disabled, still keep the NEW fallback image (poster) only.
+    if (!ENABLE_DID_AVATAR) {
+      setAvatarError(null);
+      setAvatarLoading(false);
+      setAvatarVideoUrl(null);
+      setLastAvatarText(cleaned);
+      return;
+    }
+
+    if (avatarLoading) return;
+    if (lastAvatarText && lastAvatarText === cleaned) return;
+
+    const lang = (stored?.config?.language || "fr") as any;
+    setLastAvatarText(cleaned);
+    setAvatarLoading(true);
+    setAvatarError(null);
+    setAvatarVideoUrl(null);
+
+    const runId = Date.now();
+    avatarRunIdRef.current = runId;
+
+    (async () => {
+      try {
+        const talk = await bo1Api.createAvatarTalk(cleaned, lang);
+        if (avatarRunIdRef.current !== runId) return;
+
+        const attachVideo = (videoUrl: string) => {
+          const proxied = bo1Api.getAvatarVideoProxyUrl(videoUrl);
+          setAvatarError(null);
+          setAvatarVideoUrl(proxied);
+        };
+
+        const initialVideoUrl = talk?.video_url;
+        if (initialVideoUrl) {
+          attachVideo(initialVideoUrl);
+          return;
+        }
+
+        if (!talk?.talk_id) {
+          setAvatarError("Avatar indisponible");
+          return;
+        }
+
+        const started = Date.now();
+        while (Date.now() - started < DID_STATUS_MAX_WAIT_MS) {
+          if (avatarRunIdRef.current !== runId) return;
+          await new Promise((resolve) => window.setTimeout(resolve, DID_STATUS_POLL_INTERVAL_MS));
+          if (avatarRunIdRef.current !== runId) return;
+
+          const status = await bo1Api.getAvatarTalkStatus(talk.talk_id);
+          if (avatarRunIdRef.current !== runId) return;
+
+          if (status?.video_url) {
+            attachVideo(status.video_url);
+            return;
+          }
+
+          const normalized = String(status?.status || "").toLowerCase();
+          if (["failed", "error", "canceled", "cancelled"].includes(normalized)) {
+            setAvatarError("Avatar indisponible");
+            return;
+          }
+        }
+
+        setAvatarError("Avatar indisponible");
+      } catch (err: any) {
+        if (avatarRunIdRef.current !== runId) return;
+        setAvatarError(err?.message ? String(err.message) : "Erreur avatar");
+      } finally {
+        if (avatarRunIdRef.current !== runId) return;
+        setAvatarLoading(false);
+      }
+    })();
+  };
 
   const getSupportedAudioMimeType = () => {
     const candidates = [
@@ -299,6 +456,19 @@ export function BO1LiveSimulation() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  useEffect(() => {
+    const v = avatarVideoRef.current;
+    if (!v) return;
+    if (!avatarVideoUrl) return;
+    try {
+      v.load();
+      const p = v.play();
+      if (p && typeof (p as any).catch === "function") (p as any).catch(() => {});
+    } catch {
+      // ignore
+    }
+  }, [avatarVideoUrl]);
+
   const sendText = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessionId || !inputText.trim() || isBusy) return;
@@ -311,6 +481,9 @@ export function BO1LiveSimulation() {
     try {
       const res = await bo1Api.sendMessage({ session_id: sessionId, text });
       setMessages(toUiMessages(res.messages));
+
+      // Trigger D-ID only for assistant responses.
+      startAvatarForDoctorText(res.assistant_text || "");
     } catch (err: any) {
       setError(err?.message || "Erreur message");
       setInputText(text);
@@ -385,12 +558,32 @@ export function BO1LiveSimulation() {
             setLastVoiceAnalysis(res.voice_analysis as unknown as VoiceAnalysisData);
           }
           setMessages(toUiMessages(res.messages));
+
+          // Kick avatar generation in background for assistant response.
+          startAvatarForDoctorText(res.assistant_text || "");
           
-          if (res.audio_mp3_base64 && !isPlayingAudio) {
+          if (res.audio_mp3_base64) {
+            resetPendingTts();
             const audio = new Audio(`data:audio/mp3;base64,${res.audio_mp3_base64}`);
-            audio.play();
-            setIsPlayingAudio(true);
-            audio.onended = () => setIsPlayingAudio(false);
+            pendingTtsAudioRef.current = audio;
+            pendingTtsPlayedRef.current = false;
+            audio.onended = () => {
+              setIsPlayingAudio(false);
+              pendingTtsAudioRef.current = null;
+              pendingTtsPlayedRef.current = false;
+            };
+
+            // Prefer D-ID native video audio for true lip-sync.
+            // Keep backend TTS as fallback if avatar playback fails or doesn't start quickly.
+            if (ENABLE_DID_AVATAR) {
+              pendingTtsTimerRef.current = window.setTimeout(() => {
+                const v = avatarVideoRef.current;
+                const avatarIsPlaying = !!v && !v.paused && v.currentTime > 0;
+                if (!avatarIsPlaying) playPendingTtsNow();
+              }, DID_TTS_FALLBACK_WAIT_MS);
+            } else {
+              playPendingTtsNow();
+            }
           }
         } catch (err: any) {
           setError(err?.message || "Erreur vocal");
@@ -449,6 +642,12 @@ export function BO1LiveSimulation() {
     }
   };
 
+  useEffect(() => {
+    if (!avatarError) return;
+    // If avatar fails, immediately fallback to existing TTS.
+    playPendingTtsNow();
+  }, [avatarError]);
+
   return (
     <div className="h-screen bg-[#0F172A] flex flex-col overflow-hidden font-sans selection:bg-primary/30">
       {/* Dynamic Header */}
@@ -499,15 +698,54 @@ export function BO1LiveSimulation() {
         {/* LEFT - Immersive Doctor Visual */}
         <div className="flex-1 relative bg-[#020617] overflow-hidden">
           <div className="absolute inset-0">
-            <img 
-              src={avaDoctorImage} 
-              alt="Doctor" 
-              className="w-full h-full object-cover object-top opacity-90 scale-105"
+            <video
+              ref={avatarVideoRef}
+              src={avatarVideoUrl || undefined}
+              poster={FALLBACK_DID_SOURCE_URL}
+              autoPlay
+              playsInline
+              muted={false}
+              controls={false}
+              onPlaying={() => {
+                // Avatar video audio is authoritative for lip-sync; cancel pending TTS fallback.
+                dropPendingTts();
+                setIsPlayingAudio(true);
+              }}
+              onPause={() => {
+                setIsPlayingAudio(false);
+              }}
+              onEnded={() => {
+                setIsPlayingAudio(false);
+              }}
+              onError={(e) => {
+                const el = e.currentTarget as HTMLVideoElement;
+                const code = el?.error?.code;
+                setAvatarError(code ? `Lecture vidéo avatar impossible (code ${code})` : "Lecture vidéo avatar impossible");
+                setAvatarVideoUrl(null);
+              }}
+              className="w-full h-full object-contain object-center opacity-90"
             />
             {/* Ambient gradients */}
             <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#020617] via-transparent to-transparent" />
             <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent pointer-events-none" />
           </div>
+
+          {(avatarLoading || avatarError) && (
+            <div className="absolute top-24 left-8 z-30">
+              {avatarLoading && (
+                <div className="flex items-center gap-2 rounded-xl bg-black/40 backdrop-blur-md px-3 py-2 border border-white/10 text-white/80 text-xs font-semibold">
+                  <Loader2 size={14} className="animate-spin" />
+                  Génération avatar...
+                </div>
+              )}
+              {!avatarLoading && avatarError && (
+                <div className="flex items-center gap-2 rounded-xl bg-black/40 backdrop-blur-md px-3 py-2 border border-white/10 text-white/80 text-xs font-semibold">
+                  <AlertCircle size={14} />
+                  Avatar indisponible
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Overlay Status */}
           <div className="absolute bottom-10 left-10 z-20 space-y-4">
@@ -535,7 +773,7 @@ export function BO1LiveSimulation() {
               <motion.div 
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
-                className="absolute inset-0 flex items-center justify-center z-30 pointer-events-none"
+                className="absolute inset-0 flex items-end justify-center pb-24 z-30 pointer-events-none"
               >
                 <div className="relative group pointer-events-auto">
                     {isRecording && (

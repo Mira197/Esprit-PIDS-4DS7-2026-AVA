@@ -123,6 +123,12 @@ export interface MicroSimEvaluateResponse {
   score: Record<string, any>;
 }
 
+export interface AvatarTalkResponse {
+  talk_id: string | null;
+  video_url?: string | null;
+  status: string;
+}
+
 function getApiBaseUrl() {
   return (
     (import.meta as any).env?.VITE_BO1_API_BASE_URL ||
@@ -344,6 +350,20 @@ export const bo1Api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+
+  createAvatarTalk: (text: string, language: LanguageCode = "fr") =>
+    apiFetch<AvatarTalkResponse>(`/bo1/avatar/talk`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, language }),
+    }),
+
+  getAvatarTalkStatus: (talkId: string) => apiFetch<AvatarTalkResponse>(`/bo1/avatar/talk/${encodeURIComponent(talkId)}`),
+
+  getAvatarVideoProxyUrl: (videoUrl: string) => {
+    const base = getApiBaseUrl();
+    return `${base}/bo1/avatar/video-proxy?url=${encodeURIComponent(videoUrl)}`;
+  },
 };
 
 export function ensureUserId(): string {

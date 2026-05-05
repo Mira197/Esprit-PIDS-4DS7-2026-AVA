@@ -3,10 +3,14 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
+
+import httpx
 
 from ai_backend.api_bo1.schemas import (
+    AvatarTalkRequest,
+    AvatarTalkResponse,
     ProgressionStateResponse,
     ProgressionUpdateRequest,
     ProgressionUpdateResponse,
@@ -24,6 +28,7 @@ from ai_backend.api_bo1.schemas import (
     TrainingMicroSimResponse,
     TrainingQuizRequest,
 )
+from ai_backend.api_bo1.services.avatar_service import AvatarError, create_avatar_talk, get_avatar_talk_status
 from ai_backend.api_bo1.services.bo1_service import (
     evaluate_micro_sim,
     evaluate_session,
@@ -40,6 +45,94 @@ from ai_backend.api_bo1.services.bo1_service import (
 
 router = APIRouter(prefix="/bo1", tags=["bo1"])
 logger = logging.getLogger("ava.bo1")
+
+
+@router.post("/avatar/talk", response_model=AvatarTalkResponse)
+async def avatar_talk(payload: AvatarTalkRequest):
+    try:
+        result = await create_avatar_talk(payload.text, payload.language)
+        return {
+            "talk_id": result.get("talk_id"),
+            "video_url": result.get("video_url"),
+            "status": result.get("status") or "done",
+        }
+    except AvatarError as e:
+        # Do not break simulation: surface a clean message.
+        raise HTTPException(status_code=getattr(e, "status_code", None) or 504, detail=str(e))
+    except Exception as e:
+        logger.exception("avatar talk failed")
+        raise HTTPException(status_code=500, detail="Avatar generation failed")
+
+
+@router.get("/avatar/talk/{talk_id}", response_model=AvatarTalkResponse)
+async def avatar_talk_status(talk_id: str):
+    try:
+        result = await get_avatar_talk_status(talk_id)
+        return {
+            "talk_id": result.get("talk_id"),
+            "video_url": result.get("video_url") or "",
+            "status": result.get("status") or "processing",
+        }
+    except AvatarError as e:
+        raise HTTPException(status_code=getattr(e, "status_code", None) or 504, detail=str(e))
+    except Exception:
+        logger.exception("avatar status failed")
+        raise HTTPException(status_code=500, detail="Avatar status lookup failed")
+
+
+@router.get("/avatar/video-proxy")
+async def avatar_video_proxy(request: Request, url: str):
+    if not url or not isinstance(url, str):
+        raise HTTPException(status_code=400, detail="Missing video URL")
+
+    # Pass-through Range header for smooth video playback.
+    range_header = request.headers.get("range")
+    upstream_headers = {}
+    if range_header:
+        upstream_headers["range"] = range_header
+
+    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0), follow_redirects=True)
+    try:
+        req = client.build_request("GET", url, headers=upstream_headers)
+        upstream = await client.send(req, stream=True)
+    except Exception:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail="Failed to fetch video")
+
+    if upstream.status_code >= 400:
+        status = upstream.status_code
+        await upstream.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=status, detail=f"Failed to fetch video: {status}")
+
+    content_type = upstream.headers.get("content-type") or "video/mp4"
+    content_length = upstream.headers.get("content-length")
+    content_range = upstream.headers.get("content-range")
+
+    headers = {
+        "Access-Control-Allow-Origin": "*",
+        "Content-Type": content_type,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "public, max-age=86400",
+    }
+    if content_length:
+        headers["Content-Length"] = content_length
+    if content_range:
+        headers["Content-Range"] = content_range
+
+    status_code = upstream.status_code
+
+    async def _iter_bytes():
+        try:
+            async for chunk in upstream.aiter_bytes():
+                yield chunk
+        finally:
+            try:
+                await upstream.aclose()
+            finally:
+                await client.aclose()
+
+    return StreamingResponse(_iter_bytes(), status_code=status_code, headers=headers, media_type=content_type)
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:

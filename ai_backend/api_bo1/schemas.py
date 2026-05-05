@@ -156,3 +156,17 @@ class ProgressionUpdateResponse(BaseModel):
     user_id: str
     state: Dict[str, Any]
     summary: Dict[str, Any]
+
+
+# ── Avatar (D-ID) ──────────────────────────────────────────────────────────
+
+
+class AvatarTalkRequest(BaseModel):
+    text: str
+    language: LanguageCode = Field(default="fr")
+
+
+class AvatarTalkResponse(BaseModel):
+    talk_id: Optional[str] = None
+    video_url: Optional[str] = None
+    status: str = Field(default="done")
