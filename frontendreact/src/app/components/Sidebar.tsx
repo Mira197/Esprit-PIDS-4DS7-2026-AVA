@@ -20,7 +20,7 @@ const navigation = [
     name: 'AI Modes',
     items: [
       { name: 'Targeted Training ', href: '/bo1/training', icon: GraduationCap },
-      { name: 'Start New Simulation', href: '/bo1/simulation-config', icon: Play },
+      { name: 'Start Simulation', href: '/bo1/simulation-config', icon: Play },
       { name: 'Commercial Interaction', href: '/commercial', icon: Briefcase },
       { name: 'Marketing AI', href: '/marketing', icon: Sparkles },
       { name: 'Visit Intelligence', href: '/visit-intelligence', icon: FileText },
