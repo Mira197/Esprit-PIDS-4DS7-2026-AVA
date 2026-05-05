@@ -81,6 +81,14 @@ class SearchRequest(BaseModel):
     mode: str = "normal"
     language: str = "en"
 
+class TextProcessRequest(BaseModel):
+    query: str
+    mode: str = "normal"
+    role: str = "pharmacist"
+    history: List[Dict[str, Any]] = []
+    filters: Dict[str, Any] = {}
+    current_results: List[Dict[str, Any]] = []
+
 class FeedbackRequest(BaseModel):
     product_name: str
     is_helpful: bool
@@ -141,6 +149,130 @@ def search_products(request: SearchRequest):
             
         return {"results": results}
     except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/text/process")
+def process_text(request: TextProcessRequest):
+    """Mirror process_voice but for direct text input."""
+    try:
+        transcribed_text = request.query
+        mode = request.mode
+        role = request.role
+        conversation_history = request.history
+        ui_filters = request.filters
+        prev_results = request.current_results
+        
+        detected_lang = ava.detect_language(transcribed_text)
+        transcribed_lower = transcribed_text.lower()
+        detected_role = ava.detect_role_from_input(transcribed_text) or role
+        
+        # Re-using the same logic blocks as process_voice
+        clinical_concepts = engine.detector.detect_medical_concepts(transcribed_text, detected_lang)
+        extracted_params = {
+            'budget': clinical_concepts.get('budget'),
+            'form': clinical_concepts.get('form_preference'),
+            'population': clinical_concepts.get('population'),
+            'mode': clinical_concepts.get('mode'),
+            'role': clinical_concepts.get('role')
+        }
+        clinical_error = clinical_concepts.get('clinical_error')
+        
+        current_mode = extracted_params.get('mode') or mode or "normal"
+        if "flash" in transcribed_lower: current_mode = "flash"
+        elif "urgent" in transcribed_lower or "urgency" in transcribed_lower: current_mode = "urgent"
+
+        search_keywords = {
+            "en": ["find", "product", "recommend", "need", "pain", "symptom", "problem", "medicine", "pregnant", "tired", "cream", "gel", "looking", "show", "what", "any", "children", "fatigue", "concentration", "focus", "memory", "stress", "sleep", "heavy", "legs", "pregnancy", "woman", "period", "cough", "fever", "cold", "flu", "sore", "throat"],
+            "fr": ["cherche", "produit", "recommande", "besoin", "douleur", "symptôme", "problème", "médicament", "enceinte", "fatigue", "crème", "gel", "chercher", "trouvez", "avoir", "quoi", "enfants", "surmenage", "concentration", "examen", "mémoire", "stress", "sommeil", "jambes", "grossesse", "femme", "adulte", "règles", "toux", "fièvre", "rhume", "grippe", "gorge"],
+            "ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض", "دواء", "حامل", "تعب", "كريم", "جل", "أريد", "اطلب", "ماذا", "للأطفال", "للحامل", "تركيز", "ارهاق", "نوم", "ضغط", "ثقل", "أرجل", "حمل", "امرأة", "عادة", "دورة", "شهرية", "وجع", "مغص", "رأس", "ظهر", "مفاصل", "عضلات", "سعال", "حمى", "كريب"]
+        }
+        followup_keywords = {
+            "en": ["effect", "side", "dose", "how", "price", "cost", "more", "another", "details", "explain", "tell", "about", "dosage", "interaction", "under", "over", "cheaper", "expensive", "best", "recommend", "suitable", "safe", "dinars", "tnd", "counter-indications", "contraindications", "composition", "ingredients", "indications"],
+            "fr": ["effet", "côté", "dose", "comment", "prix", "coût", "plus", "autre", "détails", "explique", "raconte", "sur", "posologie", "interaction", "sous", "moins", "cher", "meilleur", "recommande", "adapté", "sûr", "dinars", "tnd", "contre-indications", "composition", "ingrédients", "indications"],
+            "ar": ["تأثير", "جانب", "جرعة", "كيف", "السعر", "التكلفة", "المزيد", "آخر", "التفاصيل", "اشرح", "عن", "الجرعة", "التفاعل", "تحت", "أقل", "أرخص", "أفضل", "مناسب", "دينار", "موانع الاستعمال", "تركيبة", "مكونات", "دواعي", "استعمال", "استخدام", "نصيحة", "طريقة", "كيفية", "أعراض", "جانبية", "أضرار", "فوائد"]
+        }
+        
+        kw_lang = detected_lang if detected_lang in search_keywords else "en"
+        is_new_search = any(re.search(rf"\b{re.escape(kw)}\b", transcribed_lower, re.I) for kw in search_keywords[kw_lang])
+        is_followup = any(re.search(rf"\b{re.escape(kw)}\b", transcribed_lower, re.I) for kw in followup_keywords.get(kw_lang, []))
+        
+        # Reuse strong search terms logic for consistency
+        strong_search_terms = [
+            "surmenage", "concentration", "examen", "fatigue", "stress", "mémoire", "fever", "grippe", "rhume", "douleur", "pain", "tired", "back", "headache", "period", "règle", "menstrual", "child", "enfant", "bébé", "baby", "nourrisson",
+            "toux", "cough", "fièvre", "fever", "cold", "grippe", "flu", "sore throat", "mal de gorge",
+            "peau", "skin", "sèche", "dry", "hydrat", "acné", "bouton", "acne", "visage", "face", "cheveux", "hair", "chute", "loss", "solaire", "sun", "brûlure", "burn", "cicatris", "scar", "eczéma", "eczema", "minceur", "weight", "slimming"
+        ]
+        if any(re.search(rf"\b{re.escape(term)}\b", transcribed_lower, re.I) for term in strong_search_terms):
+            is_new_search = True
+            is_followup = False
+
+        target_ui_lang = detected_lang if detected_lang in ['ar', 'fr', 'en'] else ui_filters.get('language', 'en')
+
+        print(f"[TEXT_PROCESS] is_new_search={is_new_search}, is_followup={is_followup}, lang={detected_lang}")
+
+        # Execution Logic
+        results = []
+        if is_new_search:
+            _noise = r'\b(patient|has|a|severe|flash|urgent|normal|mode|doctor|médecin|pharmacist|pharmacien|docteur|i\'m a|je suis|im a)\b'
+            search_query = re.sub(_noise, '', transcribed_text, flags=re.I).strip()
+            search_query = search_query or transcribed_text
+            
+            print(f"[TEXT_PROCESS] Cleaned search_query: '{search_query}'")
+
+            voice_synced_filters = {
+                'budget_max': extracted_params.get('budget'),
+                'form': extracted_params.get('form'),
+                'population': extracted_params.get('population'),
+                'min_rating': None
+            }
+
+            results = engine.recommend(
+                query=search_query,
+                role=detected_role.lower(),
+                filters=voice_synced_filters,
+                urgent_mode=(current_mode == "urgent" or current_mode == "flash"),
+                lang=target_ui_lang
+            )
+            print(f"[TEXT_PROCESS] Found {len(results)} products")
+        else:
+            print(f"[TEXT_PROCESS] Treating as follow-up. results={len(prev_results)}")
+            results = prev_results
+
+        results = ava.limit_by_mode(results, current_mode)
+        
+        if results and target_ui_lang != "fr":
+            results = ava.translate_product_descriptions(results, target_ui_lang)
+
+        ava_response, final_lang = ava.generate_llm_response(
+            user_message=transcribed_text,
+            conversation_history=conversation_history,
+            results=results,
+            mode=current_mode,
+            force_lang=target_ui_lang,
+            user_role=detected_role,
+            clinical_error=clinical_error,
+            is_new_search=is_new_search
+        )
+
+        tts_text = ava.clean_for_tts(ava_response)
+        tts_audio = ava.text_to_speech(tts_text, final_lang)
+        import base64
+        audio_b64 = base64.b64encode(tts_audio).decode('utf-8') if tts_audio else None
+
+        return {
+            "user_text": transcribed_text,
+            "ava_text": ava_response,
+            "detected_lang": final_lang,
+            "products": results,
+            "audio_base64": audio_b64,
+            "detected_params": {
+                "mode": current_mode,
+                "role": detected_role,
+                "budget": extracted_params.get('budget')
+            }
+        }
+    except Exception as e:
+        print(f"[TEXT ERROR] {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/voice/process")

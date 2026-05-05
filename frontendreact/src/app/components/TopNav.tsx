@@ -155,36 +155,46 @@ export function TopNav() {
   }, [hoverReaderEnabled, language]);
 
   return (
-    <header className="relative z-40 h-16 bg-white/80 backdrop-blur-xl border-b border-[#20AA99]/10 shadow-sm" role="banner">
+    <header className="sticky top-0 z-40 h-20 glass border-b border-white/20" role="banner">
       <div className="h-full px-8 flex items-center justify-between">
         {/* AVA Logo and Title */}
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white border border-[#20AA99]/10 flex items-center justify-center shadow-md overflow-hidden" aria-hidden="true">
-              <img src={avaLogo} alt="AVA Logo" className="w-8 h-8 object-contain" />
+        <div className="flex items-center gap-6">
+          <div className="flex items-center gap-4 group cursor-pointer" onClick={() => navigate('/')}>
+            <div className="relative">
+              <div className="absolute -inset-1 brand-gradient rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200"></div>
+              <div className="relative w-11 h-11 rounded-xl bg-white flex items-center justify-center shadow-2xl overflow-hidden" aria-hidden="true">
+                <img src={avaLogo} alt="AVA Logo" className="w-8 h-8 object-contain" />
+              </div>
             </div>
             <div>
-              <h1 className="font-bold text-[#2F748E] text-lg">{t('header.title')}</h1>
-              <p className="text-xs text-[#20AA99]">{t('header.subtitle')}</p>
+              <h1 className="font-bold text-xl tracking-tight bg-gradient-to-r from-[#20AA99] to-[#2F748E] bg-clip-text text-transparent">
+                {t('header.title')}
+              </h1>
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#20AA99]/70">
+                {t('header.subtitle')}
+              </p>
             </div>
           </div>
         </div>
 
         {/* Search Bar */}
-        <div className="flex-1 max-w-xl mx-8">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#2F748E]/40" aria-hidden="true" />
-            <input
-              type="text"
-              placeholder={t('header.search')}
-              aria-label={t('header.search')}
-              className="w-full pl-10 pr-4 py-2 rounded-lg bg-white border border-[#20AA99]/20 focus:outline-none focus:ring-2 focus:ring-[#20AA99] transition-all text-[#2F748E]"
-            />
+        <div className="flex-1 max-w-2xl mx-12">
+          <div className="relative group">
+            <div className="absolute inset-0 bg-[#20AA99]/5 rounded-2xl blur-xl group-focus-within:bg-[#20AA99]/10 transition-colors"></div>
+            <div className="relative flex items-center">
+              <Search className="absolute left-4 w-5 h-5 text-[#2F748E]/50 group-focus-within:text-[#20AA99] transition-colors" aria-hidden="true" />
+              <input
+                type="text"
+                placeholder={t('header.search')}
+                aria-label={t('header.search')}
+                className="w-full pl-12 pr-4 py-3 rounded-2xl bg-white/50 border border-white/30 focus:bg-white focus:border-[#20AA99]/50 focus:outline-none focus:ring-4 focus:ring-[#20AA99]/10 transition-all text-[#2F748E] placeholder:text-[#2F748E]/30"
+              />
+            </div>
           </div>
         </div>
 
         {/* Right side actions */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-5">
           
           {/* Accessibility Settings */}
           <div className="relative" ref={a11yRef}>
@@ -192,82 +202,89 @@ export function TopNav() {
               onClick={() => setShowA11y(!showA11y)}
               aria-label={t('access.title')}
               aria-expanded={showA11y}
-              className="p-2 rounded-lg hover:bg-[#F4FBFF] transition-colors flex items-center justify-center text-[#2F748E]"
+              className={`p-2.5 rounded-xl transition-all duration-300 ${showA11y ? 'bg-[#20AA99] text-white shadow-lg shadow-[#20AA99]/30' : 'hover:bg-white/80 text-[#2F748E] border border-transparent hover:border-[#20AA99]/20'}`}
             >
-              <Settings className="w-5 h-5" />
+              <Settings className={`w-5 h-5 ${showA11y ? 'animate-spin-slow' : ''}`} />
             </button>
 
             {showA11y && (
-              <div className="absolute right-0 top-full mt-2 w-64 bg-white border border-[#20AA99]/20 rounded-xl shadow-xl p-4 z-50">
-                <h3 className="text-sm font-bold text-[#2F748E] mb-3 flex items-center gap-2">
-                  <Eye size={16} /> {t('access.title')}
+              <div className="absolute right-0 top-full mt-4 w-72 glass rounded-2xl shadow-2xl p-5 z-50 animate-in fade-in slide-in-from-top-4 duration-300">
+                <h3 className="text-sm font-bold text-[#2F748E] mb-4 flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-[#20AA99]/10">
+                    <Eye size={16} className="text-[#20AA99]" />
+                  </div>
+                  {t('access.title')}
                 </h3>
                 
-                {/* High Contrast Toggle */}
-                <label className="flex items-center justify-between py-2 border-b border-[#20AA99]/10 cursor-pointer">
-                  <span className="text-sm font-medium text-[#2F748E]">{t('access.high_contrast')}</span>
-                  <input 
-                    type="checkbox" 
-                    className="accent-[#20AA99] w-4 h-4"
-                    checked={highContrast}
-                    onChange={(e) => setHighContrast(e.target.checked)}
-                    aria-label={t('access.high_contrast')}
-                  />
-                </label>
-
-                {/* Font Size Select */}
-                <div className="py-3 border-b border-[#20AA99]/10">
-                  <label className="flex items-center gap-2 text-sm font-medium text-[#2F748E] mb-2" htmlFor="font-size-select">
-                    <Type size={14} /> {t('access.text_size')}
+                <div className="space-y-2">
+                  {/* High Contrast Toggle */}
+                  <label className="flex items-center justify-between p-3 rounded-xl hover:bg-[#20AA99]/5 transition-colors cursor-pointer group">
+                    <span className="text-sm font-medium text-[#2F748E]">{t('access.high_contrast')}</span>
+                    <input 
+                      type="checkbox" 
+                      className="accent-[#20AA99] w-4 h-4 rounded"
+                      checked={highContrast}
+                      onChange={(e) => setHighContrast(e.target.checked)}
+                      aria-label={t('access.high_contrast')}
+                    />
                   </label>
-                  <select 
-                    id="font-size-select"
-                    value={fontSize}
-                    onChange={(e) => setFontSize(e.target.value)}
-                    className="w-full bg-[#F4FBFF] border border-[#20AA99]/20 rounded-lg p-2 text-sm text-[#2F748E] focus:outline-none focus:ring-2 focus:ring-[#20AA99]"
-                  >
-                    <option value="normal">{t('access.normal')}</option>
-                    <option value="large">{t('access.large')}</option>
-                    <option value="xlarge">{t('access.xlarge')}</option>
-                  </select>
-                </div>
 
-                {/* Read on Hover Toggle */}
-                <label className="flex items-center justify-between py-2 pt-3 cursor-pointer">
-                  <div className="flex items-center gap-2 text-sm font-medium text-[#2F748E]">
-                    <Type size={14} className={hoverReaderEnabled ? "text-[#20AA99]" : ""} />
-                    {t('access.read_hover')}
+                  {/* Font Size Select */}
+                  <div className="p-3 rounded-xl bg-[#20AA99]/5">
+                    <label className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#2F748E]/60 mb-3" htmlFor="font-size-select">
+                      <Type size={12} /> {t('access.text_size')}
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {['normal', 'large', 'xlarge'].map((size) => (
+                        <button
+                          key={size}
+                          onClick={() => setFontSize(size)}
+                          className={`py-1.5 text-xs rounded-lg transition-all ${fontSize === size ? 'bg-white text-[#20AA99] shadow-sm font-bold' : 'text-[#2F748E]/60 hover:text-[#2F748E]'}`}
+                        >
+                          {t(`access.${size}`)}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <input 
-                    type="checkbox" 
-                    className="accent-[#20AA99] w-4 h-4"
-                    checked={hoverReaderEnabled}
-                    onChange={(e) => {
-                      setHoverReaderEnabled(e.target.checked);
-                      if (e.target.checked) {
-                        toast.success("Hover Reader Enabled!");
-                        // Force unlock the TTS engine on user gesture
-                        const unlock = new SpeechSynthesisUtterance("");
-                        window.speechSynthesis.speak(unlock);
-                      } else {
-                        window.speechSynthesis.cancel();
-                      }
-                    }}
-                    aria-label={t('access.read_hover')}
-                  />
-                </label>
+
+                  {/* Read on Hover Toggle */}
+                  <label className="flex items-center justify-between p-3 rounded-xl hover:bg-[#20AA99]/5 transition-colors cursor-pointer">
+                    <div className="flex items-center gap-3 text-sm font-medium text-[#2F748E]">
+                      <div className={`p-1.5 rounded-lg transition-colors ${hoverReaderEnabled ? 'bg-[#20AA99] text-white' : 'bg-[#20AA99]/10 text-[#20AA99]'}`}>
+                        <Mic size={14} />
+                      </div>
+                      {t('access.read_hover')}
+                    </div>
+                    <input 
+                      type="checkbox" 
+                      className="accent-[#20AA99] w-4 h-4"
+                      checked={hoverReaderEnabled}
+                      onChange={(e) => {
+                        setHoverReaderEnabled(e.target.checked);
+                        if (e.target.checked) {
+                          toast.success("Hover Reader Enabled!");
+                          const unlock = new SpeechSynthesisUtterance("");
+                          window.speechSynthesis.speak(unlock);
+                        } else {
+                          window.speechSynthesis.cancel();
+                        }
+                      }}
+                      aria-label={t('access.read_hover')}
+                    />
+                  </label>
+                </div>
               </div>
             )}
           </div> 
 
           {/* Language Selector */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-[#20AA99]/20">
-            <Globe className="w-4 h-4 text-[#20AA99]" aria-hidden="true" />
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-white/50 border border-white/30 hover:border-[#20AA99]/30 transition-all cursor-pointer group">
+            <Globe className="w-4 h-4 text-[#20AA99] group-hover:rotate-12 transition-transform" aria-hidden="true" />
             <select
               value={language}
               onChange={(e) => setLanguage(e.target.value as any)}
               aria-label="Select Language"
-              className="bg-transparent text-sm text-[#2F748E] focus:outline-none cursor-pointer"
+              className="bg-transparent text-xs font-bold text-[#2F748E] focus:outline-none cursor-pointer"
             >
               <option value="EN">EN</option>
               <option value="FR">FR</option>
@@ -277,29 +294,31 @@ export function TopNav() {
 
           {/* Notifications */}
           <button 
-            className="relative p-2 rounded-lg hover:bg-[#F4FBFF] transition-colors"
+            className="relative p-2.5 rounded-xl hover:bg-white/80 transition-all group"
             aria-label="Notifications, 1 unread"
           >
-            <Bell className="w-5 h-5 text-[#2F748E]" aria-hidden="true" />
-            <span className="absolute top-1 right-1 w-2 h-2 bg-[#20AA99] rounded-full"></span>
+            <Bell className="w-5 h-5 text-[#2F748E] group-hover:shake" aria-hidden="true" />
+            <span className="absolute top-2 right-2 w-2 h-2 bg-[#20AA99] rounded-full ring-4 ring-white"></span>
           </button>
 
           {/* User Profile */}
           <div 
-            className="flex items-center gap-3 px-3 py-2 rounded-lg bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white"
+            className="flex items-center gap-3 pl-2 pr-4 py-2 rounded-2xl bg-gradient-to-r from-[#20AA99] to-[#2F748E] text-white shadow-lg shadow-[#20AA99]/20 hover:shadow-[#20AA99]/40 hover:scale-[1.02] transition-all cursor-pointer"
             role="button"
             tabIndex={0}
             aria-label="User profile: Medical Manager"
           >
-            <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center" aria-hidden="true">
+            <div className="w-9 h-9 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center border border-white/20" aria-hidden="true">
               <User className="w-5 h-5" />
             </div>
-            <div className="text-sm">
-              <p className="font-medium">{t('header.manager')}</p>
+            <div className="hidden lg:block">
+              <p className="text-xs font-bold leading-tight">{t('header.manager')}</p>
+              <p className="text-[10px] text-white/70 font-medium">Administrator</p>
             </div>
           </div>
         </div>
       </div>
     </header>
+
   );
 }

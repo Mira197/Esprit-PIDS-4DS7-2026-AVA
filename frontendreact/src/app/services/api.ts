@@ -62,6 +62,24 @@ export const apiService = {
     return response.json();
   },
 
+  processText: async (query: string, mode: string, role: string, history: any[], filters: any, currentResults: any[]) => {
+    const response = await fetch(`${API_BASE_URL}/text/process`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        mode,
+        role,
+        history,
+        filters,
+        current_results: currentResults
+      }),
+    });
+
+    if (!response.ok) throw new Error('Text processing failed');
+    return response.json();
+  },
+
   exportPdf: async (results: any[], lang: string = 'fr') => {
     const response = await fetch(`${API_BASE_URL}/export/pdf`, {
       method: 'POST',

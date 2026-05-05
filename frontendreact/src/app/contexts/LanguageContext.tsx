@@ -374,6 +374,11 @@ interface LanguageContextType {
   setLanguage: (lang: Language) => void;
   t: (path: string) => string;
   t_ai: (text: string) => Promise<string>;
+  searchHistory: { query: string; resultsCount: number; timestamp: number }[];
+  addToSearchHistory: (query: string, resultsCount: number) => void;
+  clearHistory: () => void;
+  ttsSpeed: number;
+  setTtsSpeed: (speed: number) => void;
 }
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
@@ -384,12 +389,40 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const [translationCache, setTranslationCache] = useState<Record<string, string>>({});
+  
+  const [searchHistory, setSearchHistory] = useState<{ query: string; resultsCount: number; timestamp: number }[]>(() => {
+    const saved = localStorage.getItem('ava-search-history');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [ttsSpeed, setTtsSpeed] = useState<number>(() => {
+    const saved = localStorage.getItem('ava-tts-speed');
+    return saved ? parseFloat(saved) : 1;
+  });
 
   useEffect(() => {
     localStorage.setItem('ava-language', language);
     document.documentElement.lang = language.toLowerCase();
     document.documentElement.dir = language === 'AR' ? 'rtl' : 'ltr';
   }, [language]);
+
+  useEffect(() => {
+    localStorage.setItem('ava-search-history', JSON.stringify(searchHistory));
+  }, [searchHistory]);
+
+  useEffect(() => {
+    localStorage.setItem('ava-tts-speed', ttsSpeed.toString());
+  }, [ttsSpeed]);
+
+  const addToSearchHistory = (query: string, resultsCount: number) => {
+    if (!query) return;
+    setSearchHistory(prev => {
+      const filtered = prev.filter(h => h.query.toLowerCase() !== query.toLowerCase());
+      return [{ query, resultsCount, timestamp: Date.now() }, ...filtered].slice(0, 15);
+    });
+  };
+
+  const clearHistory = () => setSearchHistory([]);
 
   const t = (path: string): string => {
     const keys = path.split('.');
@@ -418,7 +451,17 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, t, t_ai }}>
+    <LanguageContext.Provider value={{ 
+      language, 
+      setLanguage, 
+      t, 
+      t_ai, 
+      searchHistory, 
+      addToSearchHistory, 
+      clearHistory, 
+      ttsSpeed: isFinite(ttsSpeed) ? ttsSpeed : 1, 
+      setTtsSpeed 
+    }}>
       {children}
     </LanguageContext.Provider>
   );

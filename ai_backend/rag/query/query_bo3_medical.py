@@ -72,11 +72,6 @@ def _t_pdf(text, lang):
 
 
 
-
-
-
-
-
 from sklearn.metrics.pairwise import cosine_similarity
 from rank_bm25 import BM25Okapi
 from functools import lru_cache
@@ -104,8 +99,6 @@ EMBEDDING_MODEL = "BAAI/bge-m3"
 TOP_K_RETRIEVAL = 40  # Increased for better recall with BGE-M3
 FINAL_TOP_K = 5
 # ADAPTIVE THRESHOLD: Lower for better recall on multi-language queries
-# - 50% for exact French matches (fatigue, douleur, etc)
-# - 45% for English terms (back pain, hair loss) with semantic matching
 MIN_SCORE_THRESHOLD = 0.05  # Lowered significantly to guarantee products are returned even for weak matches
 
 # Data paths

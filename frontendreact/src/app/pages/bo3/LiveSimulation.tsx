@@ -22,18 +22,27 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import AvatarDisplay from '../../components/AvatarDisplay';
 import { toast } from 'sonner';
 
+
+
 const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay, onToggleSpeaking }: { audioBase64: string, msgId: number, autoPlay: boolean, onToggleSpeaking: (val: boolean) => void }) => {
+  const { ttsSpeed, setTtsSpeed } = useLanguage();
   const [isPlaying, setIsPlaying] = useState(autoPlay);
   const [progress, setProgress] = useState(0);
-  const [speed, setSpeed] = useState(1);
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
     if (audioRef.current && autoPlay) {
+      audioRef.current.playbackRate = ttsSpeed;
       audioRef.current.play().catch(() => setIsPlaying(false));
       onToggleSpeaking(true);
     }
   }, [autoPlay]);
+
+  useEffect(() => {
+    if (audioRef.current && isFinite(ttsSpeed)) {
+      audioRef.current.playbackRate = ttsSpeed;
+    }
+  }, [ttsSpeed]);
 
   const onPlay = () => {
     setIsPlaying(true);
@@ -70,11 +79,8 @@ const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay, onToggleSpeaking }: {
   };
 
   const changeSpeed = () => {
-    if (audioRef.current) {
-      const nextSpeed = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1;
-      audioRef.current.playbackRate = nextSpeed;
-      setSpeed(nextSpeed);
-    }
+    const nextSpeed = ttsSpeed === 1 ? 1.25 : ttsSpeed === 1.25 ? 1.5 : ttsSpeed === 1.5 ? 1.75 : ttsSpeed === 1.75 ? 2 : 1;
+    setTtsSpeed(nextSpeed);
   };
 
   return (
@@ -132,7 +138,7 @@ const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay, onToggleSpeaking }: {
             onClick={changeSpeed}
             className="px-2 py-1 bg-[#F4FBFF] hover:bg-[#E8F6FA] border border-[#20AA99]/10 rounded-md text-[10px] font-black text-[#2F748E] min-w-[36px] text-center transition-colors"
           >
-            {speed}x
+            {ttsSpeed}x
           </button>
         </div>
       </div>
@@ -142,7 +148,7 @@ const CustomAudioPlayer = ({ audioBase64, msgId, autoPlay, onToggleSpeaking }: {
 
 export function LiveSimulation() {
   const navigate = useNavigate();
-  const { language, t } = useLanguage();
+  const { language, t, searchHistory, addToSearchHistory, ttsSpeed } = useLanguage();
   const [messages, setMessages] = useState<any[]>([
     { id: 1, sender: 'bot', text: t('sim.greeting'), timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
   ]);
@@ -161,6 +167,7 @@ export function LiveSimulation() {
   const [results, setResults] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isResultsDrawerOpen, setIsResultsDrawerOpen] = useState(false);
+  const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [sessionTime, setSessionTime] = useState(0);
   const [didVideoUrl, setDidVideoUrl] = useState<string | null>(null);
@@ -235,7 +242,10 @@ export function LiveSimulation() {
 
       const response = await apiService.processVoice(audioBlob, voiceMode, role, history, filters, results);
 
-      if (response.products) setResults(response.products);
+      if (response.products) {
+        setResults(response.products || []);
+        addToSearchHistory(response.user_text || 'Voice Search', response.products.length);
+      }
 
       const botMsgId = Date.now() + 1;
       const newMessages = [];
@@ -302,6 +312,7 @@ export function LiveSimulation() {
 
   const handleDownloadPrescription = async (product: any) => {
     if (!product) return;
+    // Search-centric history: product tracking removed
     try {
       const blob = await apiService.exportPrescription(product, language.toLowerCase());
       const url = window.URL.createObjectURL(blob);
@@ -313,6 +324,87 @@ export function LiveSimulation() {
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error("Prescription download failed", err);
+    }
+  };
+
+  const handleManualSend = async (text: string) => {
+    if (!text.trim()) return;
+    
+    const userMsgId = Date.now();
+    setMessages(prev => [...prev, {
+        id: userMsgId,
+        sender: 'user',
+        text: text,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    }]);
+    setInputText('');
+    setIsLoading(true);
+    setDidVideoUrl(null);
+
+    try {
+      const currentHistory = [
+        ...messages.map(m => ({
+          role: m.sender === 'user' ? 'user' : 'assistant',
+          content: m.text
+        })),
+        { role: 'user', content: text }
+      ];
+
+      const response = await apiService.processText(text, voiceMode, role, currentHistory, filters, results);
+
+      if (response.products) {
+        setResults(response.products || []);
+        addToSearchHistory(text, response.products.length);
+      }
+
+      const botMsgId = Date.now() + 1;
+      if (response.ava_text) {
+        setMessages(prev => [...prev, {
+          id: botMsgId,
+          sender: 'bot',
+          text: response.ava_text,
+          audio_base64: response.audio_base64,
+          isAvatarMessage: false,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }]);
+
+        if (response.audio_base64) {
+          const detectedLang = response.detected_lang || filters.language || 'fr';
+          setIsAvatarLoading(true);
+
+          fetch('http://localhost:8000/api/did/talk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: response.ava_text.substring(0, 400), lang: detectedLang })
+          })
+            .then(async r => (r.ok ? r.json() : null))
+            .then(data => {
+              setIsAvatarLoading(false);
+              if (data?.video_url) {
+                const proxied = `http://localhost:8000/api/did/video-proxy?url=${encodeURIComponent(data.video_url)}`;
+                setDidVideoUrl(proxied);
+                setIsSpeaking(true);
+                setMessages(prev => prev.map(m =>
+                  m.id === botMsgId ? { ...m, isAvatarMessage: true } : m
+                ));
+              }
+            })
+            .catch(() => setIsAvatarLoading(false));
+        }
+      }
+
+      if (response.detected_params) {
+        const { mode: dMode, role: dRole, budget: dBudget } = response.detected_params;
+        if (dMode && ['normal', 'urgent', 'flash'].includes(dMode)) setVoiceMode(dMode);
+        if (dRole) setRole(dRole.charAt(0).toUpperCase() + dRole.slice(1));
+        if (dBudget) setFilters(prev => ({ ...prev, budget: dBudget }));
+      }
+
+    } catch (error) {
+      console.error("Text processing error:", error);
+      setMessages(prev => [...prev, { id: Date.now(), sender: 'bot', text: "An error occurred while processing your request." }]);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -350,6 +442,13 @@ export function LiveSimulation() {
               </div>
             ))}
             <button
+              onClick={() => setIsHistoryDrawerOpen(true)}
+              className="px-4 py-3 bg-white/60 backdrop-blur-md border border-[#20AA99]/20 rounded-xl flex items-center gap-2 hover:bg-white transition-all shadow-sm group"
+            >
+              <Activity size={14} className="text-[#20AA99] group-hover:rotate-12 transition-transform" />
+              <span className="text-[10px] font-black text-[#2F748E] uppercase tracking-widest">History</span>
+            </button>
+            <button
               onClick={() => navigate('/simulation-config')}
               className="px-6 py-3 bg-gradient-to-r from-[#2F748E] to-[#20AA99] text-white font-black rounded-xl text-[10px] tracking-widest uppercase hover:scale-105 active:scale-95 transition-all shadow-lg shadow-[#20AA99]/20 ml-2"
             >
@@ -367,9 +466,14 @@ export function LiveSimulation() {
                 <span className="text-[9px] font-black text-[#2F748E]/40 uppercase tracking-[0.3em]">{t('sim.visual_stream')}</span>
                 <span className="text-lg font-black text-[#2F748E]">{t('sim.ava_interface')}</span>
               </div>
-              <div className="px-3 py-1 bg-emerald-500 text-white rounded-full flex items-center gap-2 shadow-lg shadow-emerald-500/10 border border-emerald-400/20">
-                <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                <span className="text-[9px] font-black uppercase tracking-widest leading-none">{t('sim.active')}</span>
+              <div className="flex items-center gap-3">
+                 <div className="flex items-center gap-1 bg-white/40 rounded-full px-3 py-1 border border-white/20">
+                    <span className="text-[8px] font-black text-[#2F748E]/60">TTS: {ttsSpeed}x</span>
+                 </div>
+                 <div className="px-3 py-1 bg-emerald-500 text-white rounded-full flex items-center gap-2 shadow-lg shadow-emerald-500/10 border border-emerald-400/20">
+                    <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    <span className="text-[9px] font-black uppercase tracking-widest leading-none">{t('sim.active')}</span>
+                 </div>
               </div>
             </div>
 
@@ -396,7 +500,7 @@ export function LiveSimulation() {
         <div className="lg:col-span-7 flex flex-col min-h-0">
           <div className="bg-white/80 backdrop-blur-2xl border border-white/40 rounded-[2.5rem] shadow-sm flex-1 flex flex-col min-h-0 relative overflow-hidden">
             <AnimatePresence>
-              {results.length > 0 && (
+              {(results?.length || 0) > 0 && (
                 <motion.div
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
@@ -408,7 +512,7 @@ export function LiveSimulation() {
                       <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
                         <Sparkles size={18} />
                       </div>
-                      <span className="text-sm font-black uppercase tracking-tight">{results.length} {t('sim.matches_found')}</span>
+                      <span className="text-sm font-black uppercase tracking-tight">{(results?.length || 0)} {t('sim.matches_found')}</span>
                     </div>
                     <button
                       onClick={() => setIsResultsDrawerOpen(true)}
@@ -466,7 +570,8 @@ export function LiveSimulation() {
             </div>
 
             {/* Clinical Interaction Dock */}
-            <div className="mt-auto p-8 pt-4 bg-gradient-to-t from-white to-transparent shrink-0">
+
+
               <div className="bg-white/60 backdrop-blur-3xl border border-[#20AA99]/20 rounded-[2.5rem] p-6 shadow-2xl shadow-[#20AA99]/5 flex items-center justify-between group">
                 <div className="flex items-center gap-6">
                   <div className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-all duration-500 shadow-lg ${
@@ -514,20 +619,19 @@ export function LiveSimulation() {
                     </div>
                   </div>
                 </div>
-              </div>
             </div>
           </div>
         </div>
       </div>
 
       <AnimatePresence>
-        {isResultsDrawerOpen && (
+        {(isResultsDrawerOpen || isHistoryDrawerOpen) && (
           <>
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setIsResultsDrawerOpen(false)}
+              onClick={() => { setIsResultsDrawerOpen(false); setIsHistoryDrawerOpen(false); }}
               className="fixed inset-0 bg-[#2F748E]/10 backdrop-blur-md z-[100]"
             />
             <motion.div
@@ -541,15 +645,19 @@ export function LiveSimulation() {
                 <div className="flex items-center justify-between mb-8">
                   <div className="flex items-center gap-4">
                     <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-xl shadow-[#20AA99]/20">
-                      <Sparkles size={24} className="text-white" />
+                      {isHistoryDrawerOpen ? <Activity size={24} className="text-white" /> : <Sparkles size={24} className="text-white" />}
                     </div>
                     <div>
-                      <h2 className="text-2xl font-black text-[#2F748E] tracking-tight uppercase leading-none">Candidates</h2>
-                      <p className="text-[9px] font-black text-[#20AA99] uppercase tracking-[0.3em] mt-2">{results.length} Matches Detected</p>
+                      <h2 className="text-2xl font-black text-[#2F748E] tracking-tight uppercase leading-none">
+                        {isHistoryDrawerOpen ? 'Product History' : 'Candidates'}
+                      </h2>
+                      <p className="text-[9px] font-black text-[#20AA99] uppercase tracking-[0.3em] mt-2">
+                        {isHistoryDrawerOpen ? `${searchHistory.length} Recently Viewed` : `${results.length} Matches Detected`}
+                      </p>
                     </div>
                   </div>
                   <button
-                    onClick={() => setIsResultsDrawerOpen(false)}
+                    onClick={() => { setIsResultsDrawerOpen(false); setIsHistoryDrawerOpen(false); }}
                     className="w-10 h-10 rounded-xl bg-white border border-[#2F748E]/10 flex items-center justify-center hover:bg-[#2F748E] hover:text-white transition-all shadow-sm"
                   >
                     <X size={20} />
@@ -557,44 +665,72 @@ export function LiveSimulation() {
                 </div>
 
                 <div className="space-y-6">
-                  {results.map((product, i) => (
+                  {(isHistoryDrawerOpen ? searchHistory : results).map((item, i) => (
                     <motion.div
                       key={i}
                       initial={{ opacity: 0, x: 20 }}
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ delay: i * 0.1 }}
-                      className="bg-white rounded-[2rem] p-6 border border-[#20AA99]/10 hover:border-[#20AA99]/30 shadow-sm hover:shadow-md transition-all duration-500"
+                      className={`bg-white rounded-[2rem] p-6 border border-[#20AA99]/10 hover:border-[#20AA99]/30 shadow-sm hover:shadow-md transition-all duration-500 cursor-pointer ${isHistoryDrawerOpen ? 'hover:bg-slate-50' : ''}`}
+                      onClick={() => isHistoryDrawerOpen && handleManualSend(item.query)}
                     >
                       <div className="flex items-center justify-between mb-4">
-                        <h3 className="text-xl font-black text-[#2F748E]">{product.name}</h3>
-                        <span className="px-3 py-1 bg-[#20AA99] text-white text-[9px] font-black rounded-full uppercase tracking-widest">{product.score}%</span>
+                        <h3 className="text-xl font-black text-[#2F748E]">
+                          {isHistoryDrawerOpen ? item.query : item.name}
+                        </h3>
+                        {(isHistoryDrawerOpen ? item.resultsCount !== undefined : item.score) && (
+                          <span className="px-3 py-1 bg-[#20AA99] text-white text-[9px] font-black rounded-full uppercase tracking-widest">
+                            {isHistoryDrawerOpen ? `${item.resultsCount} matches` : `${item.score}%`}
+                          </span>
+                        )}
                       </div>
 
-                      <div className="flex flex-wrap gap-2 mb-6">
-                        <span className="px-3 py-1 bg-[#F4FBFF] text-[#2F748E] rounded-lg text-[9px] font-black uppercase tracking-tighter border border-[#20AA99]/5">{product.form}</span>
-                        <span className="px-3 py-1 bg-white text-[#20AA99] rounded-lg text-[9px] font-black uppercase tracking-tighter border border-[#20AA99]/5">{product.brand || 'VITAL'}</span>
-                        <span className="px-3 py-1 bg-[#2F748E]/5 text-[#2F748E] rounded-lg text-[9px] font-black uppercase tracking-tighter">{product.price} TND</span>
-                      </div>
+                      {isHistoryDrawerOpen ? (
+                        <div className="flex items-center justify-between">
+                          <span className="text-[9px] font-black text-[#2F748E]/40 uppercase tracking-widest">
+                            {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                          <div className="px-4 py-2 bg-[#2F748E]/5 text-[#2F748E] text-[8px] font-black rounded-xl uppercase tracking-widest">
+                            {t('sim.re_search') || 'Re-run Search'}
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap gap-2 mb-6">
+                            <span className="px-3 py-1 bg-[#F4FBFF] text-[#2F748E] rounded-lg text-[9px] font-black uppercase tracking-tighter border border-[#20AA99]/5">{item.form}</span>
+                            <span className="px-3 py-1 bg-white text-[#20AA99] rounded-lg text-[9px] font-black uppercase tracking-tighter border border-[#20AA99]/5">{item.brand || 'VITAL'}</span>
+                            <span className="px-3 py-1 bg-[#2F748E]/5 text-[#2F748E] rounded-lg text-[9px] font-black uppercase tracking-tighter">{item.price}</span>
+                          </div>
 
-                      <div className="bg-[#F4FBFF] p-5 rounded-2xl border border-[#20AA99]/10 relative">
-                        <div className="absolute left-0 top-6 bottom-6 w-1 bg-gradient-to-b from-[#20AA99] to-[#2F748E] rounded-full" />
-                        <p className="text-sm text-[#2F748E] italic leading-relaxed pl-6 font-medium">"{product.explanation}"</p>
-                      </div>
+                          {item.explanation && (
+                            <div className="bg-[#F4FBFF] p-5 rounded-2xl border border-[#20AA99]/10 relative">
+                              <div className="absolute left-0 top-6 bottom-6 w-1 bg-gradient-to-b from-[#20AA99] to-[#2F748E] rounded-full" />
+                              <p className="text-sm text-[#2F748E] italic leading-relaxed pl-6 font-medium">"{item.explanation}"</p>
+                            </div>
+                          )}
 
-                      <button
-                        onClick={() => handleDownloadPrescription(product)}
-                        className="w-full mt-6 py-4 bg-white border-2 border-[#20AA99]/20 text-[#20AA99] font-black rounded-2xl hover:bg-[#20AA99] hover:text-white transition-all uppercase tracking-widest text-[9px]"
-                      >
-                        <Download size={14} className="inline mr-2" /> {t('sim.download_prescription')}
-                      </button>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); handleDownloadPrescription(item); }}
+                            className="w-full mt-6 py-4 bg-white border-2 border-[#20AA99]/20 text-[#20AA99] font-black rounded-2xl hover:bg-[#20AA99] hover:text-white transition-all uppercase tracking-widest text-[9px]"
+                          >
+                            <Download size={14} className="inline mr-2" /> {t('sim.download_prescription')}
+                          </button>
+                        </>
+                      )}
                     </motion.div>
                   ))}
+                  
+                  {isHistoryDrawerOpen && searchHistory.length === 0 && (
+                    <div className="text-center py-20">
+                      <p className="text-sm font-black text-[#2F748E]/30 uppercase tracking-widest">No history yet</p>
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div className="p-8 border-t border-[#2F748E]/5 bg-white/60">
                 <button className="w-full py-5 bg-gradient-to-r from-[#2F748E] to-[#20AA99] text-white font-black rounded-2xl shadow-2xl shadow-[#20AA99]/30 uppercase tracking-[0.2em] text-xs hover:scale-[1.02] active:scale-[0.98] transition-all">
-                  Export Intelligence Report
+                  {isHistoryDrawerOpen ? 'Clear All History' : 'Export Intelligence Report'}
                 </button>
               </div>
             </motion.div>
@@ -604,3 +740,4 @@ export function LiveSimulation() {
     </main>
   );
 }
+
