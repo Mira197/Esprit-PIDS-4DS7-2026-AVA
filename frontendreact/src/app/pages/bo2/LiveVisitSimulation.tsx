@@ -633,7 +633,6 @@ export default function LiveVisitSimulation() {
     if (!cleaned) return;
 
     setAvatarLoading(true);
-    setAvatarStatus("Génération avatar...");
 
     try {
       const res = await fetch("http://127.0.0.1:5000/avatar/talk", {
@@ -658,12 +657,7 @@ export default function LiveVisitSimulation() {
         setTimeout(() => {
           avatarVideoRef.current?.load();
           avatarVideoRef.current?.play().catch(e => console.warn("Play failed:", e));
-        }, 100);
-
-        setAvatarStatus("Avatar prêt");
-      } else {
-        setAvatarStatus("Pas de vidéo");
-      }
+        }, 100);}
 
     } catch (e) {
       console.error(e);
@@ -1033,6 +1027,33 @@ export default function LiveVisitSimulation() {
   const sentimentPct = Math.round((sentimentScore + 1) / 2 * 100);
   const langObj = LANG_OPTIONS.find(l => l.code === language) || LANG_OPTIONS[0];
   const scoreLevel = score >= 8 ? 'Expert' : score >= 6 ? 'Avancé' : score >= 4 ? 'Intermédiaire' : 'Débutant';
+  const avatarMediaStyle = {
+    position: 'absolute' as const,
+    inset: 0,
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover' as const,
+    objectPosition: 'center' as const,
+    borderRadius: 20,
+    display: 'block' as const,
+    transition: 'opacity 0.4s ease',
+  };
+  const avatarFrameStyle = {
+    width: '100%',
+    maxWidth: 700,
+    aspectRatio: '16 / 9',
+    borderRadius: 20,
+    overflow: 'hidden',
+    background: 'linear-gradient(180deg,#0f172a,#071427)',
+    boxShadow: '0 20px 50px rgba(0,0,0,0.5)',
+    position: 'relative' as const,
+    border: '1px solid rgba(255,255,255,0.06)',
+    flexShrink: 0,
+  };
+  // Note: The D-ID generated video may appear zoomed because D-ID crops
+  // the source image during video generation. To truly match the static
+  // image, the D-ID source image should include more padding/background
+  // around the avatar before sending it to D-ID.
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -1429,117 +1450,100 @@ export default function LiveVisitSimulation() {
               <div style={{ position: 'absolute', left: 0, right: 0, height: '25%', background: 'linear-gradient(180deg,transparent,rgba(32,170,153,0.04),transparent)', animation: 'scanline 5s linear infinite' }} />
             </div>
 
-            <div style={{ position: 'relative', width: '85%', maxWidth: 650, borderRadius: 20, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.15)', boxShadow: '0 20px 50px rgba(0,0,0,0.5)', animation: 'glowRing 4s ease-in-out infinite' }}>
-              <div style={{ position: 'absolute', inset: 0, zIndex: 20, pointerEvents: 'none', borderRadius: 20, border: '1px solid rgba(32,170,153,0.3)', animation: 'livePulse 3s infinite' }} />
-              <div style={{ background: 'linear-gradient(180deg,#1e3a4a,#0d2030)', aspectRatio: '16/9', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden' }}>
-                <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.15)', backdropFilter: 'blur(1px)', zIndex: 1 }} />
-                <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0 }}>
-                  {/* Rectangular Card Avatar */}
-                  <div style={{ width: 300, height: 400, borderRadius: 20, background: 'linear-gradient(135deg,rgba(32,170,153,0.2),rgba(47,116,142,0.15))', border: '2px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', boxShadow: '0 20px 60px rgba(0,0,0,0.5), 0 0 30px rgba(32,170,153,0.2)', overflow: 'hidden', transition: 'all 0.3s ease', cursor: 'pointer' }}>
-                    
-                    {/* Static Avatar Image (shown when no video) */}
-                    {!avatarVideoUrl && (
-                      <img
-                        src="https://i.postimg.cc/xTtnwW0n/Capture-d-ecran-2026-05-03-132249.png"
-                        alt="AVA Avatar"
-                        style={{
-                          position: 'absolute',
-                          inset: 0,
-                          width: '100%',
-                          height: '100%',
-                          objectFit: 'cover',
-                          borderRadius: 20,
-                          opacity: 1,
-                          transition: 'opacity 0.4s ease',
-                          zIndex: avatarVideoUrl ? 0 : 10
-                        }}
-                      />
-                    )}
-                    
-                    {/* Video (replaces image when available) */}
-                    <video
-                      ref={avatarVideoRef}
-                      key={avatarVideoUrl}
-                      src={avatarVideoUrl || undefined}
-                      autoPlay
-                      playsInline
-                      muted={isMuted}
-                      controls={false}
-                      crossOrigin="anonymous"
-                      onError={(e) => {
-                        const videoEl = e.currentTarget as HTMLVideoElement | null;
-                        const mediaErr = videoEl?.error ?? null;
-                        console.error("🎥 Video load error:", mediaErr || e);
-                        if (mediaErr) {
-                          const code = (mediaErr as any).code ?? 'unknown';
-                          setAvatarStatus(`Erreur chargement vidéo (code ${code})`);
-                        } else {
-                          setAvatarStatus("Erreur chargement vidéo");
-                        }
-                      }}
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'center', padding: '20px 0' }}>
+              <div style={avatarFrameStyle}>
+                <div style={{ position: 'absolute', inset: 0, zIndex: 20, pointerEvents: 'none', borderRadius: 20, border: '1px solid rgba(32,170,153,0.3)', animation: 'livePulse 3s infinite' }} />
+
+                {/* Media area */}
+                <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+                  <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.15)', backdropFilter: 'blur(1px)', zIndex: 1 }} />
+
+                  {/* Static Avatar Image (shown when no video) */}
+                  {!avatarVideoUrl && (
+                    <img
+                      src="https://i.postimg.cc/xTtnwW0n/Capture-d-ecran-2026-05-03-132249.png"
+                      alt="AVA Avatar"
                       style={{
-                        position: 'absolute',
-                        inset: 0,
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                        borderRadius: 20,
-                        background: '#000',
-                        opacity: avatarVideoUrl ? 1 : 0,
-                        transition: 'opacity 0.4s ease',
-                        zIndex: avatarVideoUrl ? 20 : -1
+                        ...avatarMediaStyle,
+                        opacity: 1,
+                        zIndex: avatarVideoUrl ? 0 : 10,
                       }}
                     />
-                    
-                    {/* Loading State */}
-                    {avatarLoading && (
-                      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'rgba(15,23,42,0.4)', color: '#fff', zIndex: 30, borderRadius: 20 }}>
-                        <div style={{ width: 28, height: 28, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.3)', borderTopColor: '#fff', animation: 'livePulse 1s linear infinite' }} />
-                        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>Génération…</div>
-                      </div>
-                    )}
-                    
-                    {/* Gradient overlay for premium feel */}
-                    <div style={{ position: 'absolute', inset: 0, borderRadius: 20, background: 'radial-gradient(circle at 40% 20%,rgba(255,255,255,0.08),transparent 70%)', pointerEvents: 'none', zIndex: 5 }} />
+                  )}
+
+                  {/* Video (replaces image when available) */}
+                  <video
+                    ref={avatarVideoRef}
+                    key={avatarVideoUrl}
+                    src={avatarVideoUrl || undefined}
+                    autoPlay
+                    playsInline
+                    muted={isMuted}
+                    controls={false}
+                    crossOrigin="anonymous"
+                    onError={(e) => {
+                      const videoEl = e.currentTarget as HTMLVideoElement | null;
+                      const mediaErr = videoEl?.error ?? null;
+                      console.error("🎥 Video load error:", mediaErr || e);
+                      if (mediaErr) {
+                        const code = (mediaErr as any).code ?? 'unknown';
+                        setAvatarStatus(`Erreur chargement vidéo (code ${code})`);
+                      } else {
+                        setAvatarStatus("Erreur chargement vidéo");
+                      }
+                    }}
+                    style={{ ...avatarMediaStyle, background: '#000', opacity: avatarVideoUrl ? 1 : 0, zIndex: 1 }}
+                  />
+
+                  {/* Loading State */}
+                  {avatarLoading && (
+                    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'rgba(15,23,42,0.4)', color: '#fff', zIndex: 30 }}>
+                      <div style={{ width: 28, height: 28, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.3)', borderTopColor: '#fff', animation: 'livePulse 1s linear infinite' }} />
+                      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>Génération…</div>
+                    </div>
+                  )}
+
+                  {/* Gradient overlay for premium feel */}
+                  <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 40% 20%,rgba(255,255,255,0.04),transparent 70%)', pointerEvents: 'none', zIndex: 5 }} />
+
+                  {/* Waveform */}
+                  <div style={{ position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: 4, zIndex: 25, pointerEvents: 'none' }}>
+                    {waveHeights.map((h, i) => (
+                      <div key={i} style={{ width: 3, borderRadius: 2, background: '#20AA99', height: isRecording ? h : 10, boxShadow: '0 0 8px rgba(32,170,153,0.6)', transition: 'height 0.12s ease, background 0.3s ease' }} />
+                    ))}
                   </div>
                 </div>
-                {/* Waveform */}
-                <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 100, background: 'linear-gradient(to top,rgba(0,0,0,0.7),rgba(0,0,0,0.2),transparent)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: 3, paddingBottom: 16, zIndex: 3 }}>
-                  {waveHeights.map((h, i) => (
-                    <div key={i} style={{ width: 3, borderRadius: 2, background: isRecording ? '#ef4444' : '#20AA99', height: isRecording ? h : 10, boxShadow: `0 0 8px ${isRecording ? 'rgba(239,68,68,0.6)' : 'rgba(32,170,153,0.6)'}`, transition: 'height 0.12s ease, background 0.3s ease' }} />
-                  ))}
-                </div>
-              </div>
 
-              {/* Live badge */}
-              <div style={{ position: 'absolute', top: 14, left: 14, zIndex: 30, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 10px', background: 'rgba(220,38,38,0.85)', backdropFilter: 'blur(8px)', borderRadius: 30, boxShadow: '0 2px 8px rgba(220,38,38,0.3)' }}>
-                  <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', animation: 'livePulse 1s infinite' }} />
-                  <span style={{ fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.12em' }}>LIVE</span>
-                </div>
-                <div style={{ padding: '5px 10px', background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(8px)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 30 }}>
-                  <span style={{ fontSize: 10, color: '#fff', fontWeight: 500 }}>{doctorName} · {specialty}</span>
-                </div>
-                {isRecording && (
-                  <div style={{ padding: '5px 10px', background: 'rgba(239,68,68,0.85)', backdropFilter: 'blur(8px)', borderRadius: 30, animation: 'recPulse 1s infinite' }}>
-                    <span style={{ fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.08em' }}>⏺ REC</span>
+                {/* Live badge */}
+                <div style={{ position: 'absolute', top: 14, left: 14, zIndex: 30, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 10px', background: 'rgba(220,38,38,0.85)', backdropFilter: 'blur(8px)', borderRadius: 30, boxShadow: '0 2px 8px rgba(220,38,38,0.3)' }}>
+                    <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', animation: 'livePulse 1s infinite' }} />
+                    <span style={{ fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.12em' }}>LIVE</span>
                   </div>
-                )}
-                {isTranscribing && (
-                  <div style={{ padding: '5px 10px', background: 'rgba(37,99,235,0.85)', backdropFilter: 'blur(8px)', borderRadius: 30 }}>
-                    <span style={{ fontSize: 9, fontWeight: 700, color: '#fff' }}>🚀 Transcription…</span>
+                  <div style={{ padding: '5px 10px', background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(8px)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 30 }}>
+                    <span style={{ fontSize: 10, color: '#fff', fontWeight: 500 }}>{doctorName} · {specialty}</span>
                   </div>
-                )}
-              </div>
+                  {isRecording && (
+                    <div style={{ padding: '5px 10px', background: 'rgba(239,68,68,0.85)', backdropFilter: 'blur(8px)', borderRadius: 30, animation: 'recPulse 1s infinite' }}>
+                      <span style={{ fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.08em' }}>⏺ REC</span>
+                    </div>
+                  )}
+                  {isTranscribing && (
+                    <div style={{ padding: '5px 10px', background: 'rgba(37,99,235,0.85)', backdropFilter: 'blur(8px)', borderRadius: 30 }}>
+                      <span style={{ fontSize: 9, fontWeight: 700, color: '#fff' }}>🚀 Transcription…</span>
+                    </div>
+                  )}
+                </div>
 
-              {/* Score */}
-              <div style={{ position: 'absolute', top: 14, right: 14, zIndex: 30, background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(8px)', borderRadius: 12, padding: '6px 12px' }}>
-                <div style={{ fontSize: 8, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Score</div>
-                <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 22, color: '#20AA99', lineHeight: 1.1 }}>{score.toFixed(1)}</div>
-              </div>
+                {/* Score */}
+                <div style={{ position: 'absolute', top: 14, right: 14, zIndex: 30, background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(8px)', borderRadius: 12, padding: '6px 12px' }}>
+                  <div style={{ fontSize: 8, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Score</div>
+                  <div style={{ fontFamily: "'Instrument Serif', serif", fontSize: 22, color: '#20AA99', lineHeight: 1.1 }}>{score.toFixed(1)}</div>
+                </div>
 
-              <div style={{ position: 'absolute', bottom: 110, left: 14, zIndex: 30, background: 'rgba(15,23,42,0.65)', backdropFilter: 'blur(8px)', borderRadius: 12, padding: '6px 10px', color: '#fff', fontSize: 10, fontWeight: 600 }}>
-                {avatarStatus}
+                <div style={{ position: 'absolute', bottom: 110, left: 14, zIndex: 30, background: 'rgba(15,23,42,0.65)', backdropFilter: 'blur(8px)', borderRadius: 12, padding: '6px 10px', color: '#fff', fontSize: 10, fontWeight: 600 }}>
+                  {avatarStatus}
+                </div>
               </div>
             </div>
 

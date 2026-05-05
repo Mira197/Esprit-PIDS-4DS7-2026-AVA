@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import axios from 'axios';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
@@ -6,6 +7,7 @@ import timeGridPlugin from '@fullcalendar/timegrid';
 import interactionPlugin from '@fullcalendar/interaction';
 import { format, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
+import { Bell } from 'lucide-react';
 
 // ─── TYPES ──────────────────────────────────────────────────────────────────
 
@@ -130,6 +132,16 @@ type FollowUpDecision = {
 };
 
 type EventFilterMode = 'all' | 'ai' | 'mongo';
+
+type ReminderLevel = 'J7' | 'J1' | 'H1';
+
+type Notification = {
+  id: string;
+  message: string;
+  date: string;
+  read: boolean;
+  level: ReminderLevel;
+};
 
 const parseVisitResult = (visit: Visit): VisitResult | null => {
   if (!visit.notes) return null;
@@ -343,6 +355,88 @@ const filterEventsByDoctor = (events: CalendarEvent[], mode: EventFilterMode) =>
   });
 };
 
+const NOTIFICATION_SCAN_INTERVAL_MS = 30 * 1000;
+const REMINDER_OFFSETS: Record<ReminderLevel, number> = {
+  J7: 7 * 24 * 60 * 60 * 1000,
+  J1: 24 * 60 * 60 * 1000,
+  H1: 60 * 60 * 1000,
+};
+
+const getEventDoctorName = (title: string) => {
+  const cleanedTitle = title.replace(/^🤖\s*/u, '').replace(/^📅\s*/u, '').trim();
+  const parts = cleanedTitle.split('—');
+  return (parts[parts.length - 1] || cleanedTitle).trim();
+};
+
+const getEventDate = (dateValue: string) => {
+  const parsed = parseISO(dateValue);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+const buildReminderNotification = (event: CalendarEvent, level: ReminderLevel, now: Date): Notification | null => {
+  const props = (event.extendedProps || {}) as Record<string, unknown>;
+  if ((props.source as string | undefined) !== 'ai') {
+    return null;
+  }
+
+  const eventDate = getEventDate(event.start);
+  if (!eventDate) {
+    return null;
+  }
+
+  const reminderDate = new Date(eventDate.getTime() - REMINDER_OFFSETS[level]);
+  if (now < reminderDate) {
+    return null;
+  }
+
+  const doctorName = getEventDoctorName(event.title);
+  const timeLabel = format(eventDate, 'HH:mm');
+
+  let message = '';
+  if (level === 'J7') {
+    message = `📅 Préparer follow-up avec ${doctorName} le ${format(eventDate, 'dd/MM')} à ${timeLabel}`;
+  } else if (level === 'J1') {
+    message = `📅 Follow-up demain avec ${doctorName} à ${timeLabel}`;
+  } else {
+    message = `⏰ Urgent : follow-up dans 1h avec ${doctorName}`;
+  }
+
+  return {
+    id: `followup:${event.title}:${event.start}:${level}`,
+    message,
+    date: reminderDate.toISOString(),
+    read: false,
+    level,
+  };
+};
+
+const getReminderLevelStyle = (level: ReminderLevel) => {
+  if (level === 'H1') {
+    return {
+      background: 'rgba(239,68,68,0.10)',
+      border: CONFIG.COLORS.highPriority,
+      color: CONFIG.COLORS.highPriority,
+      label: '[H-1]',
+    };
+  }
+
+  if (level === 'J1') {
+    return {
+      background: 'rgba(32,170,153,0.10)',
+      border: CONFIG.COLORS.followUp,
+      color: CONFIG.COLORS.followUp,
+      label: '[J-1]',
+    };
+  }
+
+  return {
+    background: 'rgba(47,116,142,0.10)',
+    border: CONFIG.COLORS.accentDark,
+    color: CONFIG.COLORS.accentDark,
+    label: '[J-7]',
+  };
+};
+
 // ─── COMPOSANT ──────────────────────────────────────────────────────────────
 
 const IntelligentCalendar: React.FC = () => {
@@ -357,11 +451,16 @@ const IntelligentCalendar: React.FC = () => {
   const [insights, setInsights] = useState<Insights | null>(null);
   const [schedule, setSchedule] = useState<Visit[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [showNotifications, setShowNotifications] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'calendar' | 'table' | 'history'>('calendar');
   const [eventFilterMode, setEventFilterMode] = useState<EventFilterMode>('all');
+  const [bellButtonPosition, setBellButtonPosition] = useState<{ top: number; right: number } | null>(null);
+  const bellButtonRef = useRef<HTMLButtonElement>(null);
   const workingHours = getWorkingHoursForDoctor(doctor);
   const displayedEvents = filterEventsByDoctor(calendarEvents, eventFilterMode);
+  const unreadNotificationCount = notifications.filter((notification) => !notification.read).length;
 
   const loadAllData = useCallback(async () => {
     setLoading(true);
@@ -399,6 +498,37 @@ const IntelligentCalendar: React.FC = () => {
     }
   }, [doctor.name, doctor.specialty, doctor.style, doctor.timePressure]);
 
+  const scanUpcomingNotifications = useCallback(() => {
+    const now = new Date();
+    const reminders = calendarEvents.flatMap((event) => (
+      (['J7', 'J1', 'H1'] as ReminderLevel[])
+        .map((level) => buildReminderNotification(event, level, now))
+        .filter((notification): notification is Notification => notification !== null)
+    )).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    if (reminders.length === 0) {
+      return;
+    }
+
+    setNotifications((current) => {
+      const existingById = new Map(current.map((notification) => [notification.id, notification] as const));
+      let changed = false;
+
+      for (const notification of reminders) {
+        if (!existingById.has(notification.id)) {
+          existingById.set(notification.id, notification);
+          changed = true;
+        }
+      }
+
+      if (!changed) {
+        return current;
+      }
+
+      return Array.from(existingById.values()).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    });
+  }, [calendarEvents]);
+
   useEffect(() => {
     try { localStorage.setItem('doctorProfile', JSON.stringify(doctor)); } catch {}
     const timeout = window.setTimeout(() => {
@@ -407,6 +537,23 @@ const IntelligentCalendar: React.FC = () => {
 
     return () => window.clearTimeout(timeout);
   }, [doctor.name, doctor.specialty, doctor.style, doctor.timePressure, loadAllData]);
+
+  useEffect(() => {
+    scanUpcomingNotifications();
+    const interval = window.setInterval(scanUpcomingNotifications, NOTIFICATION_SCAN_INTERVAL_MS);
+
+    return () => window.clearInterval(interval);
+  }, [scanUpcomingNotifications]);
+
+  useEffect(() => {
+    if (showNotifications && bellButtonRef.current) {
+      const rect = bellButtonRef.current.getBoundingClientRect();
+      setBellButtonPosition({
+        top: rect.bottom + 10,
+        right: window.innerWidth - rect.right,
+      });
+    }
+  }, [showNotifications]);
 
   const handleExportICS = async () => {
     const ics = await fetchICSFile(doctor.name, schedule);
@@ -423,10 +570,15 @@ const IntelligentCalendar: React.FC = () => {
     setDoctor((prev) => ({ ...prev, [key]: value }));
   };
 
-  const nextVisit = schedule.length > 0 ? schedule[0] : null;
-  const nextRecommendation = [...displayedEvents]
-    .filter((event) => (event.extendedProps as Record<string, unknown> | undefined)?.source === 'ai' && event.title.startsWith('🤖 Follow-up'))
-    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())[0] || null;
+  const markNotificationAsRead = (id: string) => {
+    setNotifications((current) => current.map((notification) => (
+      notification.id === id ? { ...notification, read: true } : notification
+    )));
+  };
+
+  const markAllNotificationsAsRead = () => {
+    setNotifications((current) => current.map((notification) => ({ ...notification, read: true })));
+  };
 
   return (
     <>
@@ -549,6 +701,7 @@ const IntelligentCalendar: React.FC = () => {
           boxShadow: '0 8px 32px rgba(0,0,0,0.06)',
           padding: '18px 24px', marginBottom: 24,
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12,
+          position: 'relative',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div style={{ width: 42, height: 42, borderRadius: 12, background: `linear-gradient(135deg,${CONFIG.COLORS.followUp},${CONFIG.COLORS.accentDark})`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>🧠</div>
@@ -557,7 +710,7 @@ const IntelligentCalendar: React.FC = () => {
               <div style={{ fontSize: 10, color: '#94a3b8', letterSpacing: '0.1em', textTransform: 'uppercase', marginTop: 2 }}>{CONFIG.LABELS.calendarSubtitle}</div>
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'relative' }}>
             {/* Legend */}
             {[
               { color: CONFIG.COLORS.followUp, label: CONFIG.LABELS.followUp },
@@ -569,6 +722,144 @@ const IntelligentCalendar: React.FC = () => {
                 <span style={{ fontSize: 10, fontWeight: 600, color }}>{label}</span>
               </div>
             ))}
+
+            <div style={{ position: 'relative' }}>
+              <button
+                ref={bellButtonRef}
+                type="button"
+                onClick={() => setShowNotifications((value) => !value)}
+                aria-label="Notifications de suivi"
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 12,
+                  border: '1px solid rgba(32,170,153,0.14)',
+                  background: showNotifications ? 'rgba(32,170,153,0.10)' : '#fff',
+                  color: CONFIG.COLORS.followUp,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 2px 10px rgba(0,0,0,0.04)',
+                  cursor: 'pointer',
+                  position: 'relative',
+                }}
+              >
+                <Bell size={16} />
+                {unreadNotificationCount > 0 && (
+                  <span style={{ position: 'absolute', top: -5, right: -5, minWidth: 18, height: 18, padding: '0 4px', borderRadius: 999, background: CONFIG.COLORS.highPriority, color: '#fff', fontSize: 10, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 10px rgba(239,68,68,0.35)' }}>
+                    {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
+                  </span>
+                )}
+              </button>
+
+              {showNotifications && createPortal(
+                <>
+                  {/* Overlay backdrop for click-outside behavior */}
+                  <div
+                    onClick={() => setShowNotifications(false)}
+                    style={{
+                      position: 'fixed',
+                      inset: 0,
+                      zIndex: 9998,
+                      background: 'transparent',
+                      cursor: 'pointer',
+                    }}
+                  />
+                  {/* Notification dropdown with fixed positioning */}
+                  <div style={{
+                    position: 'fixed',
+                    top: bellButtonPosition?.top ?? 0,
+                    right: Math.max(24, bellButtonPosition?.right ?? 0),
+                    width: 360,
+                    maxWidth: 'calc(100vw - 48px)',
+                    background: '#fff',
+                    borderRadius: 18,
+                    border: '1px solid rgba(32,170,153,0.12)',
+                    boxShadow: '0 18px 50px rgba(0,0,0,0.12)',
+                    overflow: 'hidden',
+                    zIndex: 9999,
+                    animation: 'avaFadeUp 0.3s ease forwards',
+                  }}>
+                    <div style={{ padding: '14px 16px', borderBottom: '1px solid rgba(32,170,153,0.10)', background: 'linear-gradient(180deg, rgba(244,251,255,0.95), #fff)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <div>
+                          <div style={{ fontSize: 12, fontWeight: 800, color: '#1e293b' }}>Notifications</div>
+                          <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>{unreadNotificationCount} non lue(s)</div>
+                        </div>
+                        {notifications.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={markAllNotificationsAsRead}
+                            style={{ border: 'none', background: 'none', color: CONFIG.COLORS.followUp, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                          >
+                            Tout marquer comme lu
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+                      {notifications.length > 0 ? (
+                        notifications.map((notification) => {
+                          const notificationDate = parseISO(notification.date);
+                          const today = new Date();
+                          today.setHours(0, 0, 0, 0);
+                          const eventDay = new Date(notificationDate);
+                          eventDay.setHours(0, 0, 0, 0);
+                          const isUrgent = eventDay.getTime() === today.getTime();
+                          const levelStyle = getReminderLevelStyle(notification.level);
+
+                          return (
+                            <div
+                              key={notification.id}
+                              style={{
+                                padding: '12px 14px',
+                                borderBottom: '1px solid rgba(32,170,153,0.08)',
+                                background: notification.read ? '#fff' : isUrgent ? 'rgba(239,68,68,0.05)' : 'rgba(32,170,153,0.04)',
+                                borderLeft: `3px solid ${isUrgent ? CONFIG.COLORS.highPriority : levelStyle.border}`,
+                              }}
+                            >
+                              <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                                <div style={{ width: 28, height: 28, borderRadius: 10, background: isUrgent ? 'rgba(239,68,68,0.12)' : levelStyle.background, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                  📅
+                                </div>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                                    <div style={{ fontSize: 12, fontWeight: notification.read ? 600 : 700, color: '#1e293b', lineHeight: 1.45 }}>
+                                      {notification.message}
+                                    </div>
+                                    <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 999, background: levelStyle.background, color: levelStyle.color, border: `1px solid ${levelStyle.border}40`, fontSize: 9, fontWeight: 800, letterSpacing: '0.08em' }}>
+                                      {levelStyle.label}
+                                    </span>
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 6 }}>
+                                    <div style={{ fontSize: 10, color: '#64748b' }}>{format(notificationDate, 'dd/MM/yyyy HH:mm')}</div>
+                                    {!notification.read && (
+                                      <button
+                                        type="button"
+                                        onClick={() => markNotificationAsRead(notification.id)}
+                                        style={{ border: 'none', background: 'none', color: CONFIG.COLORS.followUp, fontSize: 10, fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                                      >
+                                        Marquer comme lu
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <div style={{ padding: '18px 16px', textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
+                          Aucune notification de suivi pour le moment.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>,
+                document.body
+              )}
+            </div>
           </div>
         </div>
 
