@@ -8,7 +8,6 @@ import {
   CheckCircle, ChevronDown, ChevronUp, Download, X, Menu
 } from 'lucide-react';
 import avaDoctorImage from '../../../assets/avaDoctor.png';
-import { requestAvatarTalk } from '../../services/avatarService';
 // ─── CONSTANTS ──────────────────────────────────────────────────────────────
 
 type Stage = { key: string; label: string; short: string };
