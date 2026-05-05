@@ -7,7 +7,7 @@ const router = express.Router();
 router.get("/add", async (req, res) => {
   try {
     const doc = new Test({
-      name: "MAHDI IS DADDY",
+      name: "farah",
       message: "MongoDB is working 🚀"
     });
 

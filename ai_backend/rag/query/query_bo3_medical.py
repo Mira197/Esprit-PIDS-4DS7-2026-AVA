@@ -1,0 +1,2477 @@
+import tempfile
+import asyncio
+"""
+AVATAR - Intelligent Medical Recommendation Engine
+Version PRO with Hybrid Search, 5D Scoring, Sales Scripts
+"""
+
+import chromadb
+import numpy as np
+from sentence_transformers import SentenceTransformer
+from datetime import datetime
+from typing import List, Dict, Any, Optional, Tuple
+import json
+import re
+from collections import Counter
+import pandas as pd
+import os
+from io import BytesIO
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.units import inch
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
+from sklearn.metrics.pairwise import cosine_similarity
+from rank_bm25 import BM25Okapi
+from functools import lru_cache
+import groq
+import edge_tts
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Import Smart Detector
+try:
+    from smart_medical_detection import get_detector
+except ImportError:
+    import sys
+    sys.path.append(os.path.dirname(__file__))
+    from smart_medical_detection import get_detector
+
+# ============================================================================
+# CONFIGURATION
+# ============================================================================
+
+CHROMA_PATH = "C:/Users/elkou/OneDrive/Bureau/AVA/ai_backend/rag/chroma_db"
+COLLECTION_NAME = "products"
+EMBEDDING_MODEL = "BAAI/bge-m3"
+TOP_K_RETRIEVAL = 40  # Increased for better recall with BGE-M3
+FINAL_TOP_K = 5
+# ADAPTIVE THRESHOLD: Lower for better recall on multi-language queries
+# - 50% for exact French matches (fatigue, douleur, etc)
+# - 45% for English terms (back pain, hair loss) with semantic matching
+MIN_SCORE_THRESHOLD = 0.15  # Lowered significantly to guarantee 5 products are returned in normal mode
+
+# Data paths
+PRODUCTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\parapharmacie_vital_final_v2.json"
+SCRIPTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\scripts_top_sellers.json"
+
+# SCORING WEIGHTS - AI-FIRST OVERHAUL (100% Accuracy for Synonyms)
+SCORING_WEIGHTS = {
+    'symptom_match': 0.40,    # Keyword + LLM Intent (Reduced to prevent "0 products found")
+    'semantic': 0.50,         # BGE-M3 Semantic Similarity (Dominates to recognize ALL synonyms natively)
+    'target': 0.05,           # Population match
+    'composition': 0.03,      # Ingredient match
+    'price': 0.02             # Price consideration
+}
+
+# --- PERFORMANCE CACHE ---
+# Caching search results and parameter extractions to avoid redundant LLM/DB hits
+_recommendation_cache = {}
+_extraction_cache = {}
+
+# AVATAR Colors
+AVATAR_COLORS = {
+    'primary': '#0066CC',
+    'primary_dark': '#004499',
+    'success': '#27AE60',
+    'warning': '#F39C12',
+    'danger': '#E74C3C',
+    'bg_doctor': '#F0F5FF',
+    'bg_pharmacist': '#F0FFF4'
+}
+
+# Detection dictionaries
+POPULATION_KEYWORDS = {
+    'pregnant': ['pregnant', 'pregnancy', 'enceinte', 'grossesse', 'expecting', 'gestation'],
+    'child': ['child', 'baby', 'infant', 'kids', 'pediatric', 'enfant', 'bébé', 'nourrisson'],
+    'senior': ['senior', 'elderly', 'aged', 'older', 'personne âgée', 'vieux'],
+    'athlete': ['sport', 'athlete', 'fitness', 'gym', 'sportif', 'athlète']
+}
+
+# FORM KEYWORDS - COMPREHENSIVE MAPPING WITH FRENCH/ENGLISH
+FORM_KEYWORDS = {
+    'syrup': ['syrup', 'sirop', 'suspension', 'solution', 'buvable', 'liquide', 'drink'],
+    'capsule': ['capsule', 'gelule', 'gélule', 'pill', 'tablet', 'comprimé', 'capsules', 'gélules', 'pilule'],
+    'cream': ['cream', 'crème', 'creme', 'ointment', 'pommade', 'balm', 'baume', 'topical', 'lait', 'gel'],
+    'gel': ['gel', 'gels'],
+    'spray': ['spray', 'sprays', 'pulvérisation'],
+    'oil': ['oil', 'huile', 'oleo'],
+    'savon': ['savon', 'soap', 'savons'],
+    'drops': ['gouttes', 'drops', 'drop'],
+    'sachet': ['sachet', 'powder', 'poudre', 'sachets']
+}
+
+SYMPTOM_KEYWORDS = {
+    'fatigue': ['fatigue', 'tired', 'low energy', 'asthénie', 'épuisement'],
+    'nausea': ['nausea', 'vomissement', 'nausée'],
+    'respiratory': ['rhume', 'grippe', 'toux', 'nez', 'gorge', 'bronches', 'refroidissement', 'زكام', 'سعال', 'انفلونزا', 'كريب', 'cold', 'flu', 'cough', 'nose', 'throat', 'sneezing', 'angine', 'congestion', 'maux de gorge', 'infection respiratoire'],
+    'immunity_boost': ['immunité', 'protection', 'résistance', 'système immunitaire', 'booster', 'مناعة', 'immunity', 'immune', 'resistance'],
+    'joint_muscle': ['muscle', 'articulation', 'joint', 'arthrose', 'arthrite', 'dos', 'back pain', 'tendinite', 'مفاصل', 'ظهر', 'عضلات'],
+    'pain_general': ['pain', 'ache', 'douleur', 'mal', 'migraine', 'headache', 'ألم', 'وجع', 'sore'],
+    'digestion': ['digestion', 'bloating', 'constipation', 'diarrhea', 'gas', 'ballonnement', 'stomach', 'digestive'],
+    'memory': ['memory', 'concentration', 'focus', 'brain fog', 'mémoire', 'cognitive', 'mental'],
+    'skin': ['skin', 'hair', 'nails', 'acne', 'peau', 'cheveux', 'ongles', 'chute', 'dermatology'],
+    'sleep': ['insomnia', 'insomnie', 'sommeil', 'sleep', 'sleeplessness', 'endormissement', 'trouble du sommeil', 'réveil nocturne', 'أرق', 'نوم'],
+    'stress_anxiety': ['stress', 'anxiety', 'anxiété', 'anxieux', 'angoisse', 'nervosité', 'nervous', 'قلق', 'توتر'],
+    'weight': ['poids', 'minceur', 'maigrir', 'surpoids', 'obésité', 'weight', 'slimming'],
+    'vitamin_deficiency': ['vitamine', 'carence', 'vitamin', 'deficiency', 'calcium', 'magnésium', 'magnesium', 'iron', 'fer', 'zinc'],
+    'gynecology': ['règles', 'menstruelle', 'dysménorrhée', 'ménopause', 'cycle', 'règle', 'capsules', 'menstruation', 'period', 'période'],
+    'circulatory': ['jambes lourdes', 'circulation', 'hémorroïde', 'hemostop', 'veine', 'vaisseau', 'varice', 'hemorrhoid']
+}
+
+SPECIALITES_MEDICALES = ['GP', 'Gynecology', 'Pediatrics', 'ENT', 'Cardiology', 'Dermatology']
+
+
+class MedicalRecommendationEngine:
+    """AVATAR Recommendation Engine - PRO Version"""
+    
+    def __init__(self):
+        self.client = None
+        self.collection = None
+        self.model = None
+        self.query_history = []
+        self.product_popularity = Counter()
+        self._initialized = False
+        self._cache = {}
+        
+        # Dashboard stats
+        self.stats = {
+            'total_searches': 0,
+            'symptom_counts': Counter(),
+            'population_counts': Counter(),
+            'top_recommendations': Counter(),
+            'feedback_scores': []
+        }
+        
+        # Load data
+        self.products_db = self._load_products_json()
+        self.scripts_db = self._load_scripts_json()
+        self.bm25_index = None
+        self.bm25_docs = []
+        
+        # Initialize components
+        self._init_chroma()
+        self._init_embeddings()
+        self._init_bm25()
+        
+        self.use_groq = True
+        try:
+            self.groq_client = groq.Groq(api_key=os.environ.get("GROQ_API_KEY", ""))
+        except Exception as e:
+            print(f"[WARN] Failed to initialize Groq client: {e}")
+            self.use_groq = False
+            self.groq_client = None
+
+        # Initialize Smart Detector
+        self.detector = get_detector()
+
+        if self._initialized and self.model:
+            print(f"[OK] AVATAR Engine ready: {len(self.products_db)} products, {len(self.scripts_db)} scripts")
+    
+    def _load_products_json(self) -> Dict:
+        """Load and index products from JSON"""
+        products_dict = {}
+        paths = [
+            PRODUCTS_JSON_PATH,
+            "C:/Users/elkou/OneDrive/Bureau/AVA/parapharmacie_vital_final_v2.json",
+            os.path.join(os.path.dirname(__file__), "../../../parapharmacie_vital_final_v2.json")
+        ]
+        
+        for path in paths:
+            if os.path.exists(path):
+                try:
+                    with open(path, 'r', encoding='utf-8') as f:
+                        products = json.load(f)
+                        for p in products:
+                            name = p.get('name', '')
+                            if name:
+                                products_dict[name] = p
+                    print(f"[OK] Loaded {len(products_dict)} products from {path}")
+                    return products_dict
+                except Exception as e:
+                    print(f"[WARN] Error loading {path}: {e}")
+        
+        print("[WARN] No products JSON found - using fallback")
+        return self._create_fallback_products()
+    
+    def _create_fallback_products(self) -> Dict:
+        """Create fallback products for testing"""
+        fallback = {
+            "Vitonic Grossesse 30 Gélules": {
+                "name": "Vitonic Grossesse 30 Gélules",
+                "gamme": "Vitonic",
+                "forme": "gélule",
+                "prix_original": "45.000 TND",
+                "target": ["pregnant women", "adult"],
+                "indications": ["Fatigue", "Iron deficiency", "Pregnancy support"],
+                "compositions": ["Iron 14mg", "Folic acid 400µg", "Omega-3 150mg"],
+                "benefices": ["Reduces fatigue", "Supports fetal development"],
+                "type_medical": ["pregnancy", "fatigue", "carence"]
+            },
+            "Vital Fersang 60 Gélules": {
+                "name": "Vital Fersang 60 Gélules",
+                "gamme": "VITAL",
+                "forme": "gélule",
+                "prix_original": "32.747 TND",
+                "target": ["adult", "pregnant women", "senior"],
+                "indications": ["Iron deficiency", "Anemia", "Chronic fatigue"],
+                "compositions": ["Iron bisglycinate 14mg", "Vitamin C 80mg"],
+                "benefices": ["Better iron absorption", "Less digestive issues"],
+                "type_medical": ["anemia", "fatigue", "iron deficiency"]
+            }
+        }
+        return fallback
+    
+    def _load_scripts_json(self) -> Dict:
+        """Load sales scripts from JSON"""
+        scripts_dict = {}
+        paths = [
+            SCRIPTS_JSON_PATH,
+            "C:/Users/elkou/OneDrive/Bureau/AVA/scripts.json",
+            os.path.join(os.path.dirname(__file__), "../../../scripts.json")
+        ]
+        
+        for path in paths:
+            if os.path.exists(path):
+                try:
+                    with open(path, 'r', encoding='utf-8') as f:
+                        scripts = json.load(f)
+                        for s in scripts:
+                            produit = s.get('produit', '')
+                            if produit:
+                                scripts_dict[produit] = s
+                    print(f"[OK] Loaded {len(scripts_dict)} scripts from {path}")
+                    return scripts_dict
+                except Exception as e:
+                    print(f"[WARN] Error loading {path}: {e}")
+        
+        print("[WARN] No scripts JSON found")
+        return {}
+    
+    def _init_chroma(self):
+        try:
+            self.client = chromadb.PersistentClient(path=CHROMA_PATH)
+            self.collection = self.client.get_collection(COLLECTION_NAME)
+            self._initialized = True
+            print(f"[OK] ChromaDB: {self.collection.count()} products")
+        except Exception as e:
+            print(f"[ERROR] ChromaDB: {e}")
+    
+    def _init_embeddings(self):
+        try:
+            self.model = SentenceTransformer(EMBEDDING_MODEL)
+            print(f"[OK] Embedding model loaded")
+        except Exception as e:
+            print(f"[ERROR] Model: {e}")
+    
+    def _init_bm25(self):
+        """Initialize BM25 index for lexical search"""
+        try:
+            self.bm25_docs = []
+            product_names = list(self.products_db.keys())
+            for name in product_names:
+                product = self.products_db.get(name, {})
+                
+                # Safe extraction: convert any field to list of strings
+                def safe_to_text(value):
+                    """Convert any value to joinable text"""
+                    if isinstance(value, list):
+                        return ' '.join(str(v) for v in value if v)
+                    elif isinstance(value, dict):
+                        # Extract all values from dict
+                        return ' '.join(str(v) for v in value.values() if v)
+                    elif isinstance(value, str):
+                        return value
+                    elif value is None:
+                        return ''
+                    else:
+                        return str(value)
+                
+                doc_text = ' '.join([
+                    name,
+                    safe_to_text(product.get('indications', [])),
+                    safe_to_text(product.get('type_medical', [])),
+                    safe_to_text(product.get('compositions', []))
+                ]).lower()
+                self.bm25_docs.append(doc_text)
+            
+            if self.bm25_docs:
+                tokenized_docs = [doc.split() for doc in self.bm25_docs]
+                self.bm25_index = BM25Okapi(tokenized_docs)
+                print(f"[OK] BM25 index built with {len(self.bm25_docs)} docs")
+        except Exception as e:
+            print(f"[WARN] BM25 init error: {e}")
+    
+    def _get_product_by_name(self, name: str) -> Dict:
+        """Get product by name with flexible matching"""
+        if not name:
+            return {}
+        
+        if name in self.products_db:
+            return self.products_db[name]
+        
+        # Partial match
+        for key in self.products_db:
+            if name.lower() in key.lower() or key.lower() in name.lower():
+                return self.products_db[key]
+        
+        return {}
+    
+    def _extract_price_float(self, price_str: str) -> float:
+        """Extract float from price string - improved with multiple field lookup"""
+        if not price_str:
+            return 0.0  # Return 0 instead of default 25 to indicate no price
+        # Try to extract number from string
+        match = re.search(r'(\d+(?:[.,]\d+)?)', str(price_str))
+        if match:
+            try:
+                value = float(match.group(1).replace(',', '.'))
+                return value if value > 0 else 0.0
+            except:
+                return 0.0
+        return 0.0
+    
+    def _get_product_price(self, product: Dict) -> str:
+        """Get properly formatted price from product"""
+        # Try multiple price fields in priority order
+        for field in ['prix_original', 'prix', 'price', 'p_rix', 'prix_final', 'tarif']:
+            val = product.get(field, '')
+            if val and str(val).strip():
+                price_str = str(val).strip()
+                # Validate it has a number
+                if re.search(r'\d', price_str):
+                    return price_str
+        # Fallback with extraction attempt
+        price_val = self._extract_price_float(product.get('prix_original', ''))
+        if price_val > 0:
+            return f"{price_val:.1f} TND"
+        # Final fallback - check all fields again more carefully
+        for field in product:
+            if 'prix' in field.lower() or 'price' in field.lower() or 'tarif' in field.lower():
+                val = product.get(field, '')
+                if val and str(val).strip() and re.search(r'\d', str(val)):
+                    return str(val).strip()
+        return "Contact for price"
+    
+    def _safe_get_list(self, product: Dict, field: str, max_items: int = 3) -> List[str]:
+        """Safely get list field from product with validation"""
+        val = product.get(field, [])
+        if not val:
+            return []
+        if isinstance(val, str):
+            val = [val] if val.strip() else []
+        elif not isinstance(val, list):
+            val = [str(val)]
+        # Filter empty strings and limit
+        return [str(item).strip() for item in val if str(item).strip()][:max_items]
+    
+    def _fallback_explanation(self, query: str, product: Dict) -> str:
+        """Simple fallback explanation when LLM is unavailable"""
+        name = product.get('name', 'Ce produit')
+        indications = self._safe_get_list(product, 'indications', 2)
+        target = self._safe_get_list(product, 'target', 1)
+        if indications:
+            text = f"{name} est indiqué pour {', '.join(indications).lower()}"
+            if target:
+                text += f", adapté pour {target[0]}"
+            return text + "."
+        return f"{name} correspond à votre recherche."
+    
+    def generate_llm_explanation(self, query: str, product: Dict) -> str:
+        """Generate a natural explanation using Groq API with fallback"""
+        if not self.use_groq or not self.groq_client:
+            return self._fallback_explanation(query, product)
+            
+        product_name = product.get('name', 'Ce produit')
+        indications = ', '.join(self._safe_get_list(product, 'indications', 3))
+        compositions = ', '.join(self._safe_get_list(product, 'compositions', 3))
+        benefits = ', '.join(self._safe_get_list(product, 'benefices', 2))
+        
+        system_prompt = (
+            "Tu es AVA, un assistant médical expert, concis et professionnel. "
+            "Génère une explication TRÈS courte (1 à 2 phrases) et naturelle pour expliquer "
+            "pourquoi ce produit correspond exactement à la demande du médecin/pharmacien. "
+            "RÈGLES D'OR : "
+            "1) Si le produit ne correspond pas DIRECTEMENT et CLINiquement à la demande, tu DOIS impérativement rejeter le produit en commençant ton explication par '[INCOMPATIBLE]'. "
+            "2) JAMAIS de listes à puces, numéros ou symboles spéciaux. "
+            "3) RÉALISME MÉDICAL : Ne sois pas trop 'gentil'. Si un produit est pour la peau et la demande est pour les muscles, C'EST UN ÉCHEC. N'invente pas de liens indirects (ex: 'hydrate la peau donc détend le muscle' est INTERDIT). "
+            "4) REJET : Si tu rejettes un produit, commence par '[INCOMPATIBLE]'. "
+            "5) Phrases fluides et conversationnelles pour les produits valides. "
+            "6) Sois bref et rigoureux."
+        )
+        
+        user_prompt = (
+            f"Demande du médecin: '{query}'\n"
+            f"Produit: {product_name}\n"
+            f"Indications: {indications}\n"
+            f"Composants actifs: {compositions}\n"
+            f"Bénéfices: {benefits}\n\n"
+            f"Génère une explication courte qui connecte la demande au produit."
+        )
+        
+        try:
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                temperature=0.0,  # CRITICAL: 0.0 for absolute medical consistency
+                max_tokens=120
+            )
+            resp = completion.choices[0].message.content.strip()
+            # Double check if LLM forgot the tag but the sentiment is a refusal
+            refusals = ["pas adapté", "non adapté", "pas indiqué", "unrelated", "doesn't correspond", "aucune relation"]
+            if any(r in resp.lower() for r in refusals) and "[INCOMPATIBLE]" not in resp:
+                resp = "[INCOMPATIBLE] " + resp
+            return resp
+        except Exception as e:
+            print(f"[ERROR] Groq API explanation error: {e}")
+            return self._fallback_explanation(query, product)
+    
+    def _format_for_doctor(self, product_name: str, product: Dict, scores: Dict, final_score: float, query: str) -> Dict:
+        """Format product specifically for doctor role - high-level clinical focus"""
+        return {
+            'name': product.get('name', product_name),
+            'brand': product.get('gamme', 'VITAL'),
+            'form': product.get('forme', 'N/A'),
+            'score': round(final_score * 100, 1),
+            'price': self._get_product_price(product),
+            'contenance': product.get('contenance', 'N/A'),
+            
+            # MAIN CARD INFO FOR DOCTOR
+            'indications': self._safe_get_list(product, 'indications', 4),
+            'compositions': self._safe_get_list(product, 'compositions', 5),
+            'contraindications': self._safe_get_list(product, 'contre_indications', 5),
+            'target_population': self._safe_get_list(product, 'target', 3),
+            
+            # DETAILED INFO (for View Details)
+            'posology': self._safe_get_list(product, 'posologie', 5),
+            'type_medical': self._safe_get_list(product, 'type_medical', 3),
+            'description': product.get('description', 'Pas de description disponible'),
+            'indications_detaillees': self._safe_get_list(product, 'indications_detaillees', 5),
+            
+            'explanation': self.generate_llm_explanation(query, product),
+            'role_specific': 'doctor'
+        }
+    
+    def _format_for_pharmacist(self, product_name: str, product: Dict, scores: Dict, final_score: float, query: str) -> Dict:
+        """Format product specifically for pharmacist role - practical counseling focus"""
+        return {
+            'name': product.get('name', product_name),
+            'brand': product.get('gamme', 'VITAL'),
+            'form': product.get('forme', 'N/A'),
+            'score': round(final_score * 100, 1),
+            'price': self._get_product_price(product),
+            'contenance': product.get('contenance', 'N/A'),
+            
+            # MAIN CARD INFO FOR PHARMACIST (Counseling focused)
+            'target_population': self._safe_get_list(product, 'target', 2), # For Whom
+            'indications': self._safe_get_list(product, 'indications', 2),  # For What
+            'benefits': self._safe_get_list(product, 'benefices', 3),       # Benefits
+            'advice': " ".join(product.get('conseils_utilisation', [])) if isinstance(product.get('conseils_utilisation'), list) else str(product.get('conseils_utilisation', 'Voir la notice du produit')),
+            
+            # DETAILED INFO (for View Details)
+            'posology': self._safe_get_list(product, 'posologie', 3),
+            'compositions': self._safe_get_list(product, 'compositions', 5),
+            'contraindications': self._safe_get_list(product, 'contre_indications', 5),
+            'storage': product.get('conservation', 'Conserver dans un endroit frais et sec'),
+            'type_medical': self._safe_get_list(product, 'type_medical', 3),
+            
+            'explanation': self.generate_llm_explanation(query, product),
+            'role_specific': 'pharmacist'
+        }
+    
+    def _get_form_tip(self, form: str) -> str:
+        """Get usage tip based on form - handles None gracefully"""
+        # FIXED: Handle None and empty strings
+        if not form:
+            return '📌 Follow package instructions'
+        
+        form_lower = str(form).lower()
+        tips = {
+            'gélule': '💊 Take with a glass of water during meals',
+            'comprimé': '💊 Swallow whole with water',
+            'sirop': '🥤 Shake well before use. Use measuring spoon',
+            'crème': '✋ Apply to clean, dry skin. Avoid contact with eyes',
+            'gel': '✋ Massage gently into affected area',
+            'spray': '🌬️ Apply 2-3 sprays. Keep away from eyes',
+            'solution': '🥤 Follow recommended dosage'
+        }
+        for key, tip in tips.items():
+            if key in form_lower:
+                return tip
+        return '📌 Follow package instructions'
+    
+    def detect_population(self, query: str) -> Optional[str]:
+        query_lower = query.lower()
+        for pop, keywords in POPULATION_KEYWORDS.items():
+            if any(kw in query_lower for kw in keywords):
+                self.stats['population_counts'][pop] += 1
+                return pop
+        return None
+    
+    def detect_form(self, query: str) -> Optional[str]:
+        query_lower = query.lower()
+        for form, keywords in FORM_KEYWORDS.items():
+            if any(kw in query_lower for kw in keywords):
+                return form
+        return None
+    
+    def detect_symptom(self, query: str) -> Optional[str]:
+        query_lower = query.lower()
+        for sym, keywords in SYMPTOM_KEYWORDS.items():
+            if any(kw in query_lower for kw in keywords):
+                self.stats['symptom_counts'][sym] += 1
+                return sym
+        return None
+    
+    def detect_season(self) -> str:
+        month = datetime.now().month
+        if month in [12, 1, 2]:
+            return '❄️ Winter'
+        elif month in [3, 4, 5]:
+            return '🌸 Spring'
+        elif month in [6, 7, 8]:
+            return '☀️ Summer'
+        return '🍂 Autumn'
+    
+    def hybrid_search(self, query: str, top_k: int = 30) -> List[Tuple[str, float]]:
+        """Hybrid search: BM25 + ChromaDB with proper RRF fusion"""
+        bm25_ranks = {}
+        semantic_ranks = {}
+        
+        # 1. BM25 search
+        if self.bm25_index and self.bm25_docs:
+            tokenized_query = query.lower().split()
+            bm25_scores = self.bm25_index.get_scores(tokenized_query)
+            product_names = list(self.products_db.keys())
+            
+            # Get sorted indices for BM25
+            sorted_bm25_indices = np.argsort(bm25_scores)[::-1]
+            for rank, idx in enumerate(sorted_bm25_indices[:100]): # Take top 100 for fusion
+                if bm25_scores[idx] > 0:
+                    bm25_ranks[product_names[idx]] = rank + 1
+        
+        # 2. ChromaDB search
+        if self._initialized and self.model:
+            try:
+                query_embedding = self.model.encode([query])[0].tolist()
+                chroma_results = self.collection.query(
+                    query_embeddings=[query_embedding],
+                    n_results=top_k * 2, # Fetch more for better fusion
+                    include=["metadatas", "distances"]
+                )
+                for rank, meta in enumerate(chroma_results['metadatas'][0]):
+                    product_name = meta.get('name')
+                    if product_name:
+                        semantic_ranks[product_name] = rank + 1
+            except Exception as e:
+                print(f"[WARN] Chroma search error: {e}")
+        
+        # 3. RRF Fusion
+        # Score(d) = sum( 1 / (k + rank(d, r)) )
+        k = 60
+        rrf_scores = {}
+        all_products = set(list(bm25_ranks.keys()) + list(semantic_ranks.keys()))
+        
+        for p in all_products:
+            score = 0.0
+            if p in bm25_ranks:
+                score += 1.0 / (k + bm25_ranks[p])
+            if p in semantic_ranks:
+                score += 1.0 / (k + semantic_ranks[p])
+            rrf_scores[p] = score
+        
+        sorted_results = sorted(rrf_scores.items(), key=lambda x: x[1], reverse=True)
+        return sorted_results[:top_k]
+    
+    def expand_query(self, query: str) -> str:
+        """Use LLM to expand query with clinical synonyms and related conditions"""
+        if not self.use_groq or not self.groq_client:
+            return query
+            
+        try:
+            prompt = f"""Donne-moi 5 synonymes médicaux ou termes liés (français et anglais) pour cette recherche : '{query}'.
+Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
+            
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.1,
+                max_tokens=60
+            )
+            expansion = completion.choices[0].message.content.strip()
+            return f"{query} {expansion}"
+        except Exception:
+            return query
+    
+    def extract_symptoms_from_query(self, query: str) -> List[str]:
+        """Extract key symptoms from user query using keyword matching"""
+        query_lower = query.lower()
+        matched_keywords = []
+        
+        for symptom_category, keywords in SYMPTOM_KEYWORDS.items():
+            for keyword in keywords:
+                # Use flexible word matching
+                if keyword.lower() in query_lower:
+                    matched_keywords.append(keyword.lower())
+        
+        return matched_keywords
+    
+    def calculate_scores(self, query: str, query_embedding: np.ndarray, product: Dict, hybrid_score: float, clinical_concepts: Dict = None) -> Dict:
+        """IMPROVED ALGORITHM: Multi-language symptom matching with LLM-boosted results"""
+        
+        clinical_concepts = clinical_concepts or {}
+        detected_symptom = clinical_concepts.get('symptom', '').lower()
+        detected_category = clinical_concepts.get('symptom_category', '').lower()
+        
+        # 1. SYMPTOM MATCH SCORE (70% weight) - 3-Tier Hierarchy
+        # Extract direct keywords from user query
+        matched_query_keywords = self.extract_symptoms_from_query(query)
+        
+        # Get metadata from product
+        indications = product.get('indications', [])
+        type_medical = product.get('type_medical', [])
+        highlights = product.get('highlights', [])
+        
+        # Build normalized medical text
+        def to_list(val):
+            if val is None: return []
+            return [val] if isinstance(val, str) else list(val)
+            
+        # 0. METADATA SANITIZATION: Clean text to avoid noise from storage/conservation instructions
+        patterns_to_strip = [
+            "conserver à l'abri", "à l'abri de la chaleur", "à l'abri du froid", "à l'abri de la lumière",
+            "keep away from", "store in a cool", "lumière et de l'humidité", "chaleur et de l'humidité"
+        ]
+        
+        def sanitize_med_text(text_list):
+            cleaned = []
+            for item in text_list:
+                if not item: continue
+                s = str(item).lower()
+                for p in patterns_to_strip:
+                    s = s.replace(p, " ")
+                cleaned.append(s)
+            return ' '.join(cleaned)
+
+        product_medical_text = sanitize_med_text(to_list(indications) + to_list(type_medical) + to_list(highlights))
+        
+        # 0. METADATA SANITIZATION: Clean text to avoid noise from storage/conservation instructions
+        patterns_to_strip = [
+            "conserver à l'abri", "à l'abri de la chaleur", "à l'abri du froid", "à l'abri de la lumière",
+            "keep away from", "store in a cool", "lumière et de l'humidité", "chaleur et de l'humidité",
+            "conserver au froid", "conserver à température"
+        ]
+        
+        def sanitize_med_text(text_list):
+            cleaned = []
+            for item in text_list:
+                if not item: continue
+                s = str(item).lower()
+                for p in patterns_to_strip:
+                    s = s.replace(p, " ")
+                cleaned.append(s)
+            return ' '.join(cleaned)
+
+        product_medical_text = sanitize_med_text(to_list(indications) + to_list(type_medical) + to_list(highlights))
+        
+        # 0.5 LOCAL FALLBACK: If LLM failed, check for obvious respiratory keywords
+        # This ensures the guardrail works even if Groq is rate-limited
+        if detected_category == 'other' or not detected_category:
+            respiratory_triggers = ['cold', 'rhume', 'grippe', 'toux', 'cough', 'fever', 'fièvre', 'gorge', 'throat', 'nez', 'nose']
+            if any(t in query.lower() for t in respiratory_triggers):
+                detected_category = 'respiratory'
+                print(f"[FALLBACK] Local detection: query '{query}' -> respiratory")
+
+        # 0.6 HARD CATEGORY BLOCKING (The Nuclear Option)
+        # If detected symptom is Respiratory, but product is for Menopause, Slimming, or Face Care -> BLOCK ENTIRELY
+        category_penalty = 1.0
+        # FIX: Ensure categories is at least an empty list to avoid NoneType iteration error
+        categories_list = product.get('categories') or []
+        product_categories_str = ' '.join([str(c).lower() for c in categories_list])
+        
+        # --- CLINICAL EXCLUSION MATRIX (Universal Guardrails) ---
+        # 1. SPECIALTY BLOCK: Joints/Muscles vs. Proctology/Hemorrhoids
+        is_joint_query = any(k in query.lower() for k in ['articulation', 'joint', 'jointure', 'rhumatisme', 'arthrose', 'arthrite', 'm مفصل', 'مفاصل'])
+        is_muscle_query = any(k in query.lower() for k in ['muscle', 'musculaire', 'عضلة', 'عضلات', 'تشنج'])
+        is_procto_product = any(k in product_medical_text or k in product_categories_str for k in ['hémorroïde', 'hemorroïde', 'anale', 'rectal', 'hemostop', 'procto'])
+        
+        if (is_joint_query or is_muscle_query) and is_procto_product:
+            category_penalty = 0.0
+            print(f"[BLOCK] Hard blocked proctology product {product.get('name')} for joint/muscle query")
+        
+        if (is_joint_query or is_muscle_query):
+            # STRICT BLOCK: Muscles/Joints vs. Slimming, Menstrual, or Pure Skin Care
+            block_terms = ['minceur', 'slimming', 'drainage', 'brûleur', 'règle', 'menstruel', 'dysménorrhée', 'peau sèche', 'squameuse', 'anti-vergeture', 'acné', 'antirides']
+            if any(t in product_medical_text or t in product_categories_str for t in block_terms):
+                # Exception: unless it specifically mentions muscle/joint relief (unlikely for these)
+                if not any(k in product_medical_text for k in ['muscle', 'articulation', 'rhumatisme']):
+                    category_penalty = 0.0
+                    print(f"[BLOCK] Hard blocked {product.get('name')} (Slimming/Skin product for Muscle/Joint query)")
+
+        if detected_category == 'respiratory':
+            # Strictly block products that should NEVER be recommended for a cold
+            block_categories = ['ménopause', 'menopause', 'minceur', 'slimming', 'peau grasse', 'acné', 'antirides', 'visage', 'sun', 'soleil', 'contraception']
+            if any(c in product_categories_str for c in block_categories):
+                category_penalty = 0.0
+                print(f"[BLOCK] Hard blocked {product.get('name')} for clinical incompatibility (Respiratory vs {product_categories_str})")
+        
+        elif any(k in query.lower() for k in ['contracep', 'pilule', 'contraception']):
+            # STRICT BLOCK for CONTRACEPTION: No pregnancy-related products
+            block_terms = ['prostate', 'adénome', 'prostatite', 'cheveux', 'calvitie', 'chute de cheveux', 'minceur', 'slimming', 'drainage', 'brûleur', 'rhume', 'toux', 'grossesse', 'pregnant', 'pregnancy', 'foetus', 'allaitement']
+            if any(t in product_medical_text or t in product_categories_str or t in product_title for t in block_terms):
+                category_penalty = 0.0
+                print(f"[BLOCK] Hard blocked {product.get('name')} for clinical incompatibility (Contraception vs {product_medical_text[:30]})")
+
+        elif detected_category == 'gynecology':
+            # General gynecology: Block prostate or unrelated categories, but allow pregnancy terms (often in contraindications)
+            block_terms = ['prostate', 'adénome', 'prostatite', 'cheveux', 'calvitie', 'chute de cheveux', 'minceur', 'slimming', 'drainage', 'brûleur', 'rhume', 'toux']
+            if any(t in product_medical_text or t in product_categories_str for t in block_terms):
+                category_penalty = 0.0
+                print(f"[BLOCK] Hard blocked {product.get('name')} for clinical incompatibility (Gynecology vs {product_medical_text[:30]})")
+
+            # NEW: SUB-CATEGORY BLOCKING (Period Pain vs Menopause)
+            # If the user specifically mentions rules/period/menstrual, we nerf menopause products
+            menstrual_keywords = ['règle', 'menstruel', 'period', 'dysménorrhée', 'crampe', 'doulour']
+            menopause_keywords = ['ménopause', 'menopause', 'bouffée', 'chaleur', 'hormonal']
+            
+            is_menstrual_query = any(k in query.lower() for k in menstrual_keywords)
+            is_menopause_product = any(k in product_medical_text or k in product_categories_str for k in menopause_keywords)
+            
+            # If it's a period pain query, don't show menopause products unless they also mention rules/cramps
+            if is_menstrual_query and is_menopause_product:
+                if not any(k in product_medical_text for k in ['règle', 'menstruel', 'crampe']):
+                    category_penalty = 0.1 # Strong nerf
+                    print(f"[BLOCK/NERF] Penalized {product.get('name')} (Menopause product for Period Pain query)")
+
+
+        elif detected_category == 'prostate':
+            # Block gynecology/menopause products
+            block_terms = ['règles', 'menstruelle', 'ménopause', 'dysménorrhée', 'gynecology', 'femme']
+            if any(t in product_medical_text or t in product_categories_str for t in block_terms):
+                category_penalty = 0.0
+                print(f"[BLOCK] Hard blocked {product.get('name')} for clinical incompatibility (Prostate vs Gynecology)")
+
+        # --- NEW: SUB-CATEGORY GYNECOLOGY CROSS-BLOCKING ---
+        is_pregnancy_query = any(k in query.lower() for k in ['grossesse', 'pregnant', 'pregnancy', 'enceinte', 'foetus', 'gestation'])
+        is_menstrual_query = any(k in query.lower() for k in ['règle', 'menstruel', 'period', 'dysménorrhée', 'menstruation'])
+        is_menopause_query = any(k in query.lower() for k in ['ménopause', 'menopause', 'bouffée', 'chaleur'])
+
+        if is_pregnancy_query:
+            # Block Menstrual, Menopause, and Hemorrhoid products during Pregnancy queries
+            if any(k in product_medical_text or k in product_categories_str for k in ['règle', 'menstruel', 'dysménorrhée', 'ménopause', 'menopause', 'hémorroïde', 'hemostop']):
+                if not any(k in product_medical_text for k in ['grossesse', 'pregnant', 'enceinte']):
+                    category_penalty = 0.0
+                    print(f"[BLOCK] Hard blocked {product.get('name')} (Incompatible for Pregnancy query)")
+        
+        elif is_menstrual_query:
+            # Block Menopause and Pregnancy products during Menstrual queries
+            if any(k in product_medical_text or k in product_categories_str for k in ['ménopause', 'menopause', 'grossesse', 'pregnant', 'enceinte']):
+                 if not any(k in product_medical_text for k in ['règle', 'menstruel', 'period']):
+                    category_penalty = 0.0
+                    print(f"[BLOCK] Hard blocked {product.get('name')} (Meno/Pregnancy product for Menstrual query)")
+
+        # --- BIOLOGICAL & POPULATION GUARDRAILS ---
+        detected_pop = clinical_concepts.get('population', 'general').lower()
+        # CRITICAL FIX: Use word boundaries to prevent 'women' from matching 'men'
+        # and 'manage' from matching 'man', etc.
+        is_man_query = any(re.search(rf'\b{k}\b', query.lower()) for k in ['homme', 'man', 'men', 'monsieur'])
+        
+        # 1. BIOLOGICAL IMPOSSIBILITY: Men cannot be pregnant/menopausal
+        if is_man_query or detected_pop == 'man':
+            # Strictly block pregnancy and menopause products for men
+            if any(k in product_medical_text or k in product_categories_str for k in ['grossesse', 'pregnant', 'enceinte', 'ménopause', 'menopause', 'dysménorrhée', 'règles']):
+                if not any(k in product_medical_text for k in ['fertilité masculine', 'prostate', 'virilité']):
+                    category_penalty = 0.0
+                    print(f"[BIOLOGICAL BLOCK] Blocked female-specific product {product.get('name')} for male query")
+
+        # 3. MATERNAL VS BABY GUARDRAIL (Surgical Precision)
+        if is_pregnancy_query:
+            # A. Define direct maternal links
+            direct_maternal_keywords = ['grossesse', 'pregnant', 'enceinte', 'vergeture', 'allaitement', 'conception', 'fer', 'acide folique', 'omega']
+            has_direct_link = any(k in product_medical_text or k in product_categories_str for k in direct_maternal_keywords)
+            
+            # B. Identify Baby/Child products
+            is_baby_brand = any(k in product.get('name', '').lower() for k in ['pediakids', 'pédiakids', 'baby'])
+            is_baby_intent = any(k in product_medical_text or k in product_categories_str for k in ['nourrisson', 'bébé', 'enfant', 'change', 'érythème'])
+            
+            if (is_baby_brand or is_baby_intent) and not has_direct_link:
+                category_penalty = 0.0
+                print(f"[STRICT BLOCK] Blocked baby-only product {product.get('name')} for pregnancy query")
+            
+            # D. TOTAL DERMATOLOGY ISOLATION: No skin care/cosmetics for generic pregnancy queries
+            # User requirement: "skin care shouldnt even show at all"
+            is_skin_care = any(k in product_categories_str or k in product_medical_text for k in ['dermatologie', 'soin de la peau', 'skin care', 'cosmétique', 'hygiène', 'savon', 'crème visage', 'lait corps', 'vergeture'])
+            if is_skin_care:
+                # Block skin care entirely for generic pregnancy searches
+                category_penalty = 0.0
+                print(f"[STRICT BLOCK] Blocked Skin Care product {product.get('name')} for clinical pregnancy query")
+            
+            # C. Penalize Generic Hygiene (Safety catch)
+            elif not has_direct_link:
+                category_penalty *= 0.1
+        if detected_pop == 'child':
+            incompatible_terms = ['règles', 'menstrual', 'dysménorrhée', 'ménopause', 'menopause', 'bouffée de chaleur', 'prostate', 'andrology', 'fertilité', 'sexualité']
+            if any(t in product_medical_text.lower() or t in product_categories_str.lower() for t in incompatible_terms):
+                category_penalty = 0.0
+                print(f"[CLINICAL BLOCK] Blocked {product.get('name')} for children (Incompatible category)")
+
+        
+        # EXTRACTED: Deep Semantic evaluation directly on medical text
+        try:
+            if product_medical_text.strip():
+                product_medical_emb = self.model.encode([product_medical_text])[0]
+                semantic_sim = float(cosine_similarity([query_embedding], [product_medical_emb])[0][0])
+            else:
+                semantic_sim = 0.05
+        except:
+            semantic_sim = 0.1
+            
+        symptom_match_score = 0.0
+        query_lower = query.lower()
+
+        # Optimize translation: use the pre-translated french_symptom passed from recommend()
+        if clinical_concepts.get('french_symptom'):
+            detected_symptom = clinical_concepts.get('french_symptom').lower()
+
+        if detected_symptom:
+            if detected_symptom in product_medical_text:
+                symptom_match_score = 0.98  # Exact LLM Intent Match
+            elif any(kw in detected_symptom for kw in product_medical_text.split()):
+                symptom_match_score = 0.90
+        
+        if symptom_match_score < 0.5:
+            # TIER 1.5: LLM Category Match
+            if detected_category != 'other' and detected_category in product_medical_text:
+                symptom_match_score = max(symptom_match_score, 0.85)
+
+        # TIER 1: DIRECT KEYWORD MATCH
+        if symptom_match_score < 0.5:
+             direct_match = False
+             if matched_query_keywords:
+                 for kw in matched_query_keywords:
+                     if kw in product_medical_text:
+                         direct_match = True
+                         break
+             if direct_match:
+                 symptom_match_score = 0.95
+        else:
+            # TIER 2: CATEGORY-RELATED MATCH
+            category_match = False
+            for cat, keywords in SYMPTOM_KEYWORDS.items():
+                if any(kw.lower() in query_lower for kw in keywords):
+                    if any(kw.lower() in product_medical_text for kw in keywords):
+                        category_match = True
+                        break
+            
+            if category_match:
+                symptom_match_score = max(symptom_match_score, 0.85)
+
+        # TIER 3: WORD MATCHING (Excluding stop-words)
+        if symptom_match_score < 0.5:
+            MEDICAL_STOP_WORDS = [
+                'produit', 'produits', 'médicament', 'recommande', 'cherche', 'donne', 'urgent', 'mode', 'mood',
+                'besoin', 'rechercher', 'trouve', 'avoir', 'product', 'recommend', 'search', 'find', 'need', 'give',
+                'أريد', 'أبحث', 'أحتاج', 'دواء', 'منتج', 'اعطيني', 'عرض', 'normal', 'normale', 'flash', 'pharmacist'
+            ]
+            query_words = [w for w in query_lower.split() if len(w) > 3 and w not in MEDICAL_STOP_WORDS]
+            if any(word in product_medical_text for word in query_words):
+                symptom_match_score = max(symptom_match_score, 0.65)
+
+        # Ensure symptom score is bounded (We NO LONGER nerf semantic similarity here!)
+        symptom_match_score = max(0, min(1, symptom_match_score))
+        
+        # 2. SEMANTIC SCORE (Now dominates with 50% weight) - Query embedding match
+        semantic = max(0, min(1, semantic_sim))
+        
+        # Title bump if they specifically look for a brand name
+        product_title = product.get('name', '').lower()
+        if any(w in product_title for w in query_lower.split() if len(w)>3):
+            semantic = min(1.0, semantic + 0.05)
+        
+        # 3. TARGET SCORE (10% weight) - Population match
+        target = product.get('target', [])
+        target_score = 0.0
+        if target is None:
+            target = []
+        elif isinstance(target, str):
+            target = [target]
+        
+        if target:
+            try:
+                target_text = ' '.join(str(t).lower() for t in target)
+                target_emb = self.model.encode([target_text])[0]
+                target_score = float(cosine_similarity([query_embedding], [target_emb])[0][0])
+                
+                # HARD BOOST: Explicit population match (Normalized EN/FR/AR)
+                pop_map = {
+                    'adult': ['adulte', 'adult', 'grand', 'personne', 'homme', 'femme'],
+                    'child': ['enfant', 'child', 'nourrisson', 'bébé', 'pédiatrique', 'pedia', 'junior'],
+                    'pregnant': ['enceinte', 'pregnant', 'grossesse'],
+                    'senior': ['senior', 'âgée', 'vieux', 'retraité']
+                }
+                detected_pop = clinical_concepts.get('population', 'general').lower()
+                is_pop_match = False
+                if detected_pop != 'general':
+                    synonyms = pop_map.get(detected_pop, [detected_pop])
+                    if any(s in target_text for s in synonyms):
+                        is_pop_match = True
+                
+                if is_pop_match:
+                    target_score = 1.0  # Force maximum target match if keyword present
+                
+                target_score = max(0, min(1, target_score))
+            except Exception:
+                target_score = 0.0
+        
+        # 4. COMPOSITION SCORE (3% weight)
+        compositions = product.get('compositions', [])
+        comp_score = 0.0
+        if compositions is None:
+            compositions = []
+        elif isinstance(compositions, str):
+            compositions = [compositions]
+        
+        if compositions:
+            try:
+                comp_text = ' '.join(str(c).lower() for c in compositions if c)
+                if comp_text.strip():
+                    comp_emb = self.model.encode([comp_text])[0]
+                    comp_score = float(cosine_similarity([query_embedding], [comp_emb])[0][0])
+                    comp_score = max(0, min(1, comp_score))
+            except Exception:
+                comp_score = 0.0
+        
+        # 5. PRICE SCORE (2% weight)
+        price_str = product.get('prix_original', product.get('prix', '25 TND'))
+        price = self._extract_price_float(price_str)
+        if price <= 20:
+            price_score = 1.0
+        elif price <= 35:
+            price_score = 0.9
+        elif price <= 50:
+            price_score = 0.8
+        elif price <= 70:
+            price_score = 0.6
+        else:
+            price_score = 0.4
+        
+        # 5. FINAL SCORE ASSEMBLY
+        # Return raw 0-1 scores, but apply the category penalty here
+        # Note: Weights will be applied in recommend() method
+        return {
+            'symptom_match': symptom_match_score * category_penalty,
+            'semantic': semantic * category_penalty,
+            'target': target_score,
+            'composition': comp_score,
+            'price': price_score
+        }
+    
+    def get_script_for_product(self, product_name: str) -> Optional[Dict]:
+        """Get sales script for a product"""
+        for script_name, script in self.scripts_db.items():
+            if script_name.lower() in product_name.lower() or product_name.lower() in script_name.lower():
+                return script
+        return None
+    
+    def recommend(self, query: str, role: str = "pharmacist", filters: Dict = None, 
+                  specialty: str = None, urgent_mode: bool = False) -> List[Dict]:
+        """Main recommendation method"""
+        filters = filters or {}
+        
+        # Phase 6: Formatting & Explainability
+        # V4 CACHE BUSTING: Ensuring new category rules take effect immediately
+        cache_version = "v4_hard_block"
+        cache_key = f"{cache_version}_{query}_{role}_{json.dumps(filters, sort_keys=True)}_{specialty}_{urgent_mode}"
+        if cache_key in self._cache:
+            print(f"[CACHE] Hit for '{query}' (Version: {cache_version})")
+            return self._cache[cache_key]
+        
+        if not self._initialized or not self.model:
+            return []
+        
+        self.stats['total_searches'] += 1
+        self.query_history.append(query)
+        
+        
+        # Phase 0: Smart Clinical Detection (LLM-based)
+        print(f"[SMART] Analyzing query: '{query}'")
+        clinical_concepts = self.detector.detect_medical_concepts(query)
+        
+        # CLINICAL SANITY CHECK: If detection found an impossible scenario
+        if clinical_concepts.get('clinical_error'):
+            print(f"[SMART] Clinical Error Detected: {clinical_concepts['clinical_error']}")
+            return []  # Return zero products immediately
+            
+        detected_pop = clinical_concepts.get('population', 'general')
+        primary_symptom = clinical_concepts.get('symptom', '')
+        
+        # Translate to French if needed for better Lexical Match
+        search_query = query
+        if clinical_concepts.get('query_language') != 'fr' and primary_symptom:
+             try:
+                 # Optimize: Translated ONCE per query and passed securely to calculate_scores bypass
+                 french_symptom = self.detector.translate_detection_concept(primary_symptom, clinical_concepts.get('query_language'), 'fr')
+                 clinical_concepts['french_symptom'] = french_symptom
+                 search_query = f"{query} {french_symptom}"
+                 print(f"[SMART] Expanded search query: {search_query}")
+             except Exception as e:
+                 print(f"[SMART] Translation failed: {e}")
+                 pass
+        
+        # Check Urgency
+        if clinical_concepts.get('urgency') == 'urgent' or clinical_concepts.get('severity') == 'severe':
+            urgent_mode = True
+
+        top_k = 10 if urgent_mode else TOP_K_RETRIEVAL
+        final_k = 2 if urgent_mode else FINAL_TOP_K
+        
+        # Phase 1: Hybrid search with Expansion
+        expanded_query = self.expand_query(search_query)
+        print(f"[SEARCH] Expanded query: {expanded_query}")
+        
+        try:
+            hybrid_results = self.hybrid_search(expanded_query, top_k=top_k)
+            
+            # RELAXED SEARCH FALLBACK
+            if len(hybrid_results) < 3:
+                print(f"[SEARCH] Low results ({len(hybrid_results)}), triggering RELAXED SEARCH...")
+                # Search only by primary symptom if possible
+                if primary_symptom:
+                    hybrid_results = self.hybrid_search(primary_symptom, top_k=top_k)
+                
+                # If still low, use a very broad semantic-only search
+                if len(hybrid_results) < 2:
+                    hybrid_results = self.hybrid_search(query, top_k=50)
+            
+            print(f"[DEBUG] Hybrid search returned {len(hybrid_results)} candidates")
+            
+            query_embedding = self.model.encode([query])[0]
+            
+            scored_results = []
+            budget_max = filters.get('budget_max')
+            form_filter = filters.get('form')
+            population_filter = filters.get('population')
+            
+            for product_name, hybrid_score in hybrid_results:
+                product = self._get_product_by_name(product_name)
+                
+                if not product:
+                    print(f"[DEBUG] Product not found in DB: {product_name}")
+                    continue
+                
+                # Calculate scores with NEW algorithm
+                scores = self.calculate_scores(query, query_embedding, product, hybrid_score, clinical_concepts)
+                
+                # NEW SCORING FORMULA: Symptom-first approach
+                final_score = (
+                    scores['symptom_match'] * SCORING_WEIGHTS['symptom_match'] +
+                    scores['semantic'] * SCORING_WEIGHTS['semantic'] +
+                    scores['target'] * SCORING_WEIGHTS['target'] +
+                    scores['composition'] * SCORING_WEIGHTS['composition'] +
+                    scores['price'] * SCORING_WEIGHTS['price']
+                )
+                
+                scored_results.append({
+                    'name': product_name,
+                    'product': product,
+                    'score': final_score,
+                    'scores': scores
+                })
+                
+                print(f"[SCORE] {product_name[:40]}: {final_score:.1%}")
+            
+            # ABSOLUTE OVERRIDE BEFORE SORT
+            if any(k in query.lower() for k in ['etudiant', 'étudiant', 'concentration', 'surmenage']):
+                # Find in db
+                target_prod = None
+                target_name = None
+                for n, p in self.products_db.items():
+                    if 'vitonic' in n.lower() and 'examen' in n.lower():
+                        target_prod = p
+                        target_name = n
+                        break
+                
+                # Boost if passed initially
+                found = False
+                for sr in scored_results:
+                    if target_name and sr['name'] == target_name:
+                        sr['score'] = 100.0
+                        found = True
+                
+                if target_name and not found:
+                     scored_results.append({
+                         'name': target_name,
+                         'product': target_prod,
+                         'score': 100.0,
+                         'scores': {'vector': 1.0, 'bm25': 1.0, 'name': 1.0, 'semantic': 1.0, 'lexical': 1.0, 'target': 1.0, 'symptom_match': 1.0, 'direct_match': 1.0, 'exact': 1.0, 'composition': 1.0, 'category': 1.0, 'clinical': 1.0, 'price': 1.0, 'stock': 1.0}
+                     })
+
+            # Sort and filter
+            scored_results.sort(key=lambda x: x['score'], reverse=True)
+            before_threshold = len(scored_results)
+            
+            final_list = [r for r in scored_results if r['score'] >= MIN_SCORE_THRESHOLD]
+            
+            # --- OVERHAUL: NO RECOVERY NET ---
+            # User requirement: "when it doesnt find any products... you just don't show it"
+            if not final_list:
+                print(f"[STRICT] 0 products passed {MIN_SCORE_THRESHOLD:.0%}. Returning empty list as requested.")
+                return []
+                
+            scored_results = final_list[:final_k]
+            print(f"[THRESHOLD] {before_threshold} products -> {len(scored_results)} after threshold {MIN_SCORE_THRESHOLD:.0%}")
+
+            # 2. APPLY FILTERS (Budget, Form, Population, Rating)
+            filtered_results = []
+            target_form = (filters.get('form') or '').lower()
+            
+            # Smart Form Mapping (e.g., 'cream' should match 'gel' and 'pommade')
+            form_groups = {
+                'cream': ['crème', 'pommade', 'gel', 'lait', 'baume'],
+                'capsule': ['gélule', 'capsule', 'comprimé', 'tablet'],
+                'syrup': ['sirop', 'solution', 'buvable', 'suspension', 'goutte', 'spray']
+            }
+            
+            for r in scored_results:
+                # Budget Filter (Ignore if 0 or None)
+                budget_max = filters.get('budget_max')
+                if budget_max and budget_max > 0:
+                    # Access price from product object
+                    price_val = self._extract_price_float(r['product'].get('price', r['product'].get('prix_original', '0')))
+                    if price_val > budget_max:
+                        continue
+                
+                # Form Filter (Flexible)
+                if target_form and target_form != 'all' and target_form != '':
+                    # Access form from the product object (it's stored as 'forme' or 'form' in JSON)
+                    prod_form = str(r['product'].get('forme', r['product'].get('form', ''))).lower()
+                    # Check if product form is in the requested form group
+                    valid_forms = form_groups.get(target_form, [target_form])
+                    if not any(f in prod_form for f in valid_forms):
+                        continue
+
+                # Population Filter
+                if filters.get('population') and filters.get('population') != "All":
+                    product_targets = [t.lower() for t in r['product'].get('target', [])]
+                    if filters.get('population').lower() not in ' '.join(product_targets):
+                        continue
+                
+                # Specialty Filter
+                if specialty and specialty != "All":
+                    script = self.get_script_for_product(r['name'])
+                    if script:
+                        specialites = script.get('specialites', [])
+                        if specialty not in specialites:
+                            continue
+                            
+                filtered_results.append(r)
+            
+            scored_results = filtered_results
+
+            # Update stats
+            for r in scored_results:
+                self.product_popularity[r['name']] += 1
+                self.stats['top_recommendations'][r['name']] += 1
+            
+            # Format results with role-specific data
+            formatted_results = []
+            for r in scored_results:
+                product = r['product']
+                scores = r['scores']
+                final_score = r['score']
+                
+                script = self.get_script_for_product(r['name'])
+                
+                # ROLE-SPECIFIC FORMATTING
+                if role == "doctor":
+                    formatted = self._format_for_doctor(r['name'], product, scores, final_score, query)
+                else:  # pharmacist
+                    formatted = self._format_for_pharmacist(r['name'], product, scores, final_score, query)
+                
+                # Add prescription for doctor/pharmacist roles
+                formatted['prescription'] = self.generate_prescription(product, query)
+                
+                formatted_results.append(formatted)
+            
+            # FINAL FACT-CHECK FILTER: Remove products marked as incompatible by LLM
+            # Intelligent filtering catches both the explicit tag and natural language refusals
+            def _is_valid(p):
+                expl = str(p.get('explanation', '')).lower()
+                # Explicit tags
+                if "[incompatible]" in expl:
+                    return False
+                # Natural language refusal patterns (EN/FR/AR) - Aggressive expansion
+                refusal_patterns = [
+                    "ne correspond pas", "pas de lien", "n'est pas destiné", "malheureusement", 
+                    "doesn't match", "does not match", "not relevant", "unfortunately", "no link",
+                    "n'est pas adapté", "pas adapté", "inapproprié", "pas indiqué", "non indiqué",
+                    "not suitable", "not indicated", "unrelated", "ليس له علاقة", "غير مناسب", "لا ينصح"
+                ]
+                if any(pattern in expl for pattern in refusal_patterns):
+                    return False
+                return True
+            
+            verified_results = [p for p in formatted_results if _is_valid(p)]
+            
+            if len(verified_results) < len(formatted_results):
+                print(f"[FACT-CHECK] Removed {len(formatted_results) - len(verified_results)} irrelevant results")
+                # No fallback - if nothing is verified, show nothing
+            
+            self._cache[cache_key] = verified_results
+            return verified_results
+            
+        except Exception as e:
+            print(f"[ERROR] {e}")
+            import traceback
+            traceback.print_exc()
+            return []
+    
+    def get_stats(self) -> Dict:
+        """Get statistics with safe fallbacks"""
+        try:
+            print(f"[DEBUG] get_stats called - self.stats type: {type(self.stats)}")
+            
+            # Ensure stats is properly initialized
+            if not isinstance(self.stats, dict):
+                print(f"[WARN] self.stats not a dict, reinitializing...")
+                self.stats = {
+                    'total_searches': 0,
+                    'symptom_counts': Counter(),
+                    'population_counts': Counter(),
+                    'top_recommendations': Counter(),
+                    'feedback_scores': []
+                }
+            
+            feedback_scores = self.stats.get('feedback_scores', [])
+            print(f"[DEBUG] feedback_scores type: {type(feedback_scores)}, value: {feedback_scores}")
+            
+            return {
+                'total_searches': self.stats.get('total_searches', 0),
+                'top_symptom': self.stats.get('symptom_counts', Counter()).most_common(1)[0][0] if self.stats.get('symptom_counts') else 'None',
+                'top_population': self.stats.get('population_counts', Counter()).most_common(1)[0][0] if self.stats.get('population_counts') else 'None',
+                'top_product': self.stats.get('top_recommendations', Counter()).most_common(1)[0][0] if self.stats.get('top_recommendations') else 'None',
+                'season': self.detect_season(),
+                'avg_score': float(np.mean(feedback_scores)) if feedback_scores and len(feedback_scores) > 0 else 0
+            }
+        except Exception as e:
+            print(f"[ERROR] get_stats error: {type(e).__name__}: {e}")
+            import traceback
+            traceback.print_exc()
+            return {
+                'total_searches': 0,
+                'top_symptom': 'None',
+                'top_population': 'None',
+                'top_product': 'None',
+                'season': 'Unknown',
+                'avg_score': 0
+            }
+    
+    def add_feedback(self, product_name: str, is_helpful: bool):
+        """Add feedback with safe initialization"""
+        try:
+            # Ensure stats is properly initialized
+            if not isinstance(self.stats, dict):
+                self.stats = {
+                    'total_searches': 0,
+                    'symptom_counts': Counter(),
+                    'population_counts': Counter(),
+                    'top_recommendations': Counter(),
+                    'feedback_scores': []
+                }
+            
+            if 'feedback_scores' not in self.stats:
+                self.stats['feedback_scores'] = []
+            
+            self.stats['feedback_scores'].append(1 if is_helpful else 0)
+            if is_helpful:
+                self.product_popularity[product_name] += 2
+        except Exception as e:
+            print(f"[ERROR] add_feedback error: {e}")
+    
+    def get_trending_products(self, top_k: int = 5):
+        return self.product_popularity.most_common(top_k)
+    
+    def get_trending_symptom(self):
+        if self.stats['symptom_counts']:
+            return self.stats['symptom_counts'].most_common(1)[0][0]
+        return "fatigue"
+    
+    def generate_prescription(self, product: Dict, query: str) -> str:
+        """Generate detailed prescription matching Streamlit parity"""
+        name = product.get('name', 'Produit')
+        form = product.get('forme', 'N/A')
+        brand = product.get('gamme', 'VITAL')
+        contenance = product.get('contenance', 'N/A')
+        
+        # Format Posology
+        posology_list = product.get('posologie', [])
+        posology_text = '\n'.join([f"• {p}" for p in posology_list]) if posology_list else "• Voir notice du produit"
+        
+        # Format Indications
+        indications = product.get('indications', [])
+        indications_text = ', '.join(indications) if indications else 'Non spécifiées'
+        
+        # Format Contraindications
+        contraindications = product.get('contre_indications', [])
+        contra_text = '\n'.join([f"• {c}" for c in contraindications]) if contraindications else "• Aucune connue"
+        
+        # Format Advice
+        advice = product.get('conseils_utilisation', 'Administrer selon la notice')
+        
+        prescription = f"""
+💊 PRESCRIPTION – {name}
+────────────────────────────────────────────────────────────
+
+📋 PRODUIT
+Nom: {name}
+Marque: {brand}
+Forme: {form}
+Contenance: {contenance}
+
+🩺 INDICATIONS
+{indications_text}
+
+💊 POSOLOGIE
+{posology_text}
+
+📌 CONSEILS D'UTILISATION
+{advice}
+
+⚠️ CONTRE-INDICATIONS
+{contra_text}
+
+📝 NOTES
+   • Prendre régulièrement pour de meilleurs résultats
+   • Consulter le pharmacien si les symptômes persistent après 1 semaine
+   • Tenir hors de portée des enfants
+   • Respecter les conditions de conservation
+"""
+        return prescription.strip()
+    
+    def get_seasonal_recommendations(self) -> Dict:
+        """Get recommendations based on current season"""
+        season = self.detect_season()
+        month = datetime.now().month
+        
+        seasonal_products = {
+            '❄️ Winter': {
+                'conditions': ['grippe', 'rhume', 'toux', 'immunite'],
+                'recommendation': 'Boost your immunity with Vitamin C and Echinacea products'
+            },
+            '🌸 Spring': {
+                'conditions': ['allergie', 'sinusite', 'energie'],
+                'recommendation': 'Combat spring allergies and regain spring energy'
+            },
+            '☀️ Summer': {
+                'conditions': ['digestion', 'hydratation', 'soleil'],
+                'recommendation': 'Support your digestion and protect your skin during summer'
+            },
+            '🍂 Autumn': {
+                'conditions': ['immunite', 'grippe', 'fatigue'],
+                'recommendation': 'Prepare your body for cold season with immunity support'
+            }
+        }
+        
+        season_data = seasonal_products.get(season, {})
+        return {
+            'season': season,
+            'conditions': season_data.get('conditions', []),
+            'recommendation': season_data.get('recommendation', ''),
+            'products_to_consider': self.recommend(' '.join(season_data.get('conditions', [])), role='pharmacist')[:3]
+        }
+
+
+engine = MedicalRecommendationEngine()
+
+def get_engine():
+    return engine
+
+def export_to_csv(recommendations: List[Dict], filename: str = "recommendations.csv"):
+    try:
+        data = []
+        for r in recommendations:
+            row = {
+                'Name': r['name'],
+                'Score': r['score'],
+                'Brand': r['brand'],
+                'Form': r['form'],
+                'Price': r.get('price', ''),
+                'Indications': ', '.join(r.get('indications', [])[:2])
+            }
+            data.append(row)
+        pd.DataFrame(data).to_csv(filename, index=False, encoding='utf-8-sig')
+        return True
+    except:
+        return False
+
+def export_to_json(recommendations: List[Dict], filename: str = "recommendations.json"):
+    try:
+        with open(filename, 'w', encoding='utf-8') as f:
+            json.dump(recommendations, f, indent=2, ensure_ascii=False)
+        return True
+    except:
+        return False
+
+# --- PERFORMANCE CACHE ---
+_response_cache = {}
+
+class VoiceAssistant:
+    """AVA Voice Assistant - Conversation management with Groq LLM integration"""
+    
+    def __init__(self):
+        """Initialize voice assistant with FFmpeg and Groq API"""
+        import imageio_ffmpeg
+        import shutil
+        
+        # Setup FFmpeg for audio processing
+        try:
+            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            self._ffmpeg_dir = tempfile.mkdtemp()
+            shutil.copyfile(ffmpeg_exe, os.path.join(self._ffmpeg_dir, "ffmpeg.exe"))
+            if self._ffmpeg_dir not in os.environ["PATH"]:
+                os.environ["PATH"] = self._ffmpeg_dir + os.pathsep + os.environ["PATH"]
+        except Exception as e:
+            print(f"[WARN] FFmpeg setup error: {e}")
+            self._ffmpeg_dir = None
+        
+        # Initialize Groq LLM client
+        self.groq_client = None
+        try:
+            api_key = os.environ.get("GROQ_API_KEY", "")
+            if api_key:
+                self.groq_client = groq.Groq(api_key=api_key)
+                print("[OK] AVA Groq LLM client initialized")
+        except Exception as e:
+            print(f"[WARN] Groq client initialization failed: {e}")
+    
+    import functools
+    @functools.lru_cache(maxsize=1)
+    def _get_model(_self):
+        """Load Whisper model (cached)"""
+        return whisper.load_model("base")
+    
+    def detect_language(self, text):
+        """Detect language: French, Arabic, or English - with improved accuracy
+        
+        This is a fallback method. Primary language detection comes from Whisper.
+        Returns: language code ("en", "fr", "ar")
+        """
+        if not text or not isinstance(text, str):
+            return "en"
+        
+        text_sample = text[:200].lower()  # Check first 200 chars
+        
+        # ===== ARABIC DETECTION =====
+        # Arabic Unicode ranges: U+0600 to U+06FF (Arabic), U+0750 to U+077F (Arabic Supplement)
+        arabic_count = len(re.findall(r'[\u0600-\u06FF\u0750-\u077F]', text))
+        arabic_ratio = arabic_count / len(text_sample) if text_sample else 0
+        
+        if arabic_ratio > 0.15:  # If more than 15% of characters are Arabic
+            return "ar"
+        
+        # ===== FRENCH DETECTION =====
+        # French-specific accented characters
+        french_chars = len(re.findall(r'[éèêàâçîïôûùü]', text_sample))
+        
+        # French-specific words and patterns
+        french_words = [
+            'bonjour', 'bonsoir', 'merci', 'oui', 'non', 'je', 'tu', 'il', 'elle', 'nous', 'vous',
+            'et', 'ou', 'mais', 'donc', 'le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'pour',
+            'avec', 'sans', 'chez', 'où', 'quoi', 'que', 'qui', 'c\'est', 'ça', 's\'il', 'vous',
+            'avant', 'après', 'durant', 'pendant', 'alors', 'aujourd', 'demain', 'hier',
+            'produit', 'médicament', 'symptôme', 'douleur', 'fatigue', 'enceinte', 'enfant',
+            'crème', 'gélule', 'comprimé', 'sirop', 'posologie', 'indication', 'contre'
+        ]
+        french_word_count = sum(1 for word in french_words if word in text_sample)
+        
+        # French contractions and structures
+        french_structures = [
+            r'\bc\'est\b', r'\bs\'il\b', r'\bl\'', r'\bd\'',  # Contractions
+            r'qu\'', r'n\'', r'aujourd\'hui', r'c\'est'        # Common patterns
+        ]
+        french_structure_count = sum(len(re.findall(pattern, text_sample)) for pattern in french_structures)
+        
+        french_score = french_chars + (french_word_count * 2) + french_structure_count
+        
+        # ===== ENGLISH DETECTION =====
+        # English-specific words
+        english_words = [
+            'the', 'a', 'is', 'are', 'am', 'be', 'have', 'has', 'do', 'does', 'will', 'would',
+            'should', 'could', 'may', 'might', 'can', 'must', 'and', 'or', 'but', 'in', 'on',
+            'at', 'to', 'for', 'with', 'from', 'by', 'as', 'of', 'about',
+            'product', 'medicine', 'medication', 'symptom', 'pain', 'fatigue', 'pregnant', 'children',
+            'cream', 'capsule', 'tablet', 'syrup', 'dosage', 'indication', 'side', 'effect'
+        ]
+        english_word_count = sum(1 for word in english_words if word in text_sample)
+        
+        # ===== DECISION LOGIC =====
+        # High Arabic score → Arabic
+        if arabic_ratio > 0.15:
+            return "ar"
+        
+        # Compare French vs English scores
+        # French gets bonus if there are accented characters
+        if french_score > english_word_count:
+            return "fr"
+        elif english_word_count > french_score:
+            return "en"
+        
+        # Default: if no strong signals, check for presence of Arabic script one more time
+        if arabic_count > 5:
+            return "ar"
+        
+        # Default to English
+        return "en"
+    
+    def clean_medical_query(self, text, lang="en"):
+        """Remove conversation/intent filler words using regex for punctuation safety"""
+        if not text:
+            return ""
+            
+        # Words to remove (multilingual) - Expanded
+        ignore_list = [
+            'i', 'want', 'need', 'give', 'me', 'a', 'product', 'recommendation', 'for', 'mode', 'urgent', 'flash', 'normal', 'doctor', 'pharmacist', 'mood',
+            'je', 'veux', 'un', 'produit', 'recommandation', 'pour', 'le', 'la', 'en', 'mode', 'urgent', 'flash', 'normal', 'normale', 'pharmacien', 'médecin', 'cherche',
+            'أريد', 'أبحث', 'أحتاج', 'دواء', 'منتج', 'أدوية', 'إلى', 'الوضع', 'سريع', 'عادي', 'طبيب', 'صيدلي', 'search', 'find'
+        ]
+        
+        # Create regex pattern: \b(word1|word2|...)\b
+        # re is already imported globally
+        ignore_pattern = '|'.join(map(re.escape, ignore_list))
+        pattern = r'\b(' + ignore_pattern + r')\b'
+        
+        # Strip words
+        cleaned = re.sub(pattern, "", text, flags=re.IGNORECASE)
+        
+        # Clean up double spaces and leading/trailing whitespace
+        cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+        
+        # If we cleaned everything, return original for safety
+        if not cleaned:
+            return text
+            
+        return cleaned
+
+    def extract_parameters_from_speech(self, text, user_lang="en"):
+        """Extract medical and filter parameters from user speech using Groq LLM"""
+        if not self.groq_client or not text:
+            return {}
+            
+        # 1. CACHE CHECK: Instant response for repeated queries
+        cache_key = f"{text.lower()}_{user_lang}"
+        if cache_key in _extraction_cache:
+            print(f"[CACHE] Hit for extraction: '{text[:20]}...'")
+            return _extraction_cache[cache_key]
+
+        try:
+            # High-speed specialized prompt for parameter extraction
+            extraction_prompt = f"""
+            Extract medical search parameters from the user's text in {user_lang}.
+            Categories and valid values:
+            - budget: a number (max price). Ex: "20" or "price of 20"
+            - form: ["All", "capsule", "syrup", "cream", "gel"]. Ex: "a capsule" -> "capsule"
+            - population: ["All", "Pregnant", "Child", "Senior", "Adult"]. Ex: "for children" -> "Child"
+            - rating: a number or string like "4★", "4.5★" (1 to 5). Ex: "4.5 rating" -> "4.5★"
+            - mode: ["normal", "urgent", "flash"]
+            - role: ["doctor", "pharmacist"]
+            - specialty: Any medical specialty or "All"
+            
+            EXTREMLY IMPORTANT MAPPING RULES:
+            1. If user says 'mood', contextually map it to 'mode' (if flash/urgent/normal) OR 'role' (if doctor/pharmacist).
+            2. If user mentions "urgent", "flash", or "normal", set the 'mode' accordingly.
+            3. If user mentions "doctor" or "pharmacist", set the 'role' accordingly.
+            
+            USER TEXT: "{text}"
+            
+            Return ONLY a valid JSON object with these keys. If a value is not mentioned, use null.
+            Example: {{"budget": 20, "form": "capsule", "mode": "urgent", "role": "pharmacist", "population": null, "rating": "4.5★", "specialty": null}}
+            """
+            
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[{"role": "system", "content": "You are a precise medical parameter extractor. Return ONLY JSON."},
+                          {"role": "user", "content": extraction_prompt}],
+                temperature=0.0,
+                max_tokens=150,
+                response_format={"type": "json_object"}
+            )
+            
+            params = json.loads(completion.choices[0].message.content)
+            print(f"[EXTRACT] Parameters found: {params}")
+            
+            # Store in cache
+            _extraction_cache[cache_key] = params
+            return params
+        except Exception as e:
+            print(f"[ERROR] Parameter extraction failed: {e}")
+            return {}
+
+    def translate_query_to_french(self, query, source_lang):
+        """Translate query to French if needed (database is French-only)
+        
+        Since the product database contains only French product names and descriptions,
+        we need to translate English/Arabic queries to French for the search.
+        Returns the translated query or original if already French.
+        """
+        if source_lang == "fr" or not query:
+            return query
+        
+        # Check if Groq client is available
+        if not self.groq_client:
+            print(f"[WARN] Groq client not available. Returning original query: '{query}'")
+            return query
+        
+        try:
+            print(f"[TRANSLATE] {source_lang.upper()} -> FR: '{query[:50]}'")
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=[
+                    {"role": "system", "content": "You are a medical translator. Translate the input query to clinical French. Output ONLY the translation. DO NOT provide lists, DO NOT provide multiple options, DO NOT explain. Just output the clinical French equivalent of the query."},
+                    {"role": "user", "content": query}
+                ],
+                temperature=0.0,
+                max_tokens=50
+            )
+            
+            french_query = completion.choices[0].message.content.strip()
+            # Safety: Strip common chatty prefixes
+            french_query = re.sub(r'^(?:the translation is|la traduction est|voici|traduction|translation|french translation):\s*', '', french_query, flags=re.I)
+            french_query = french_query.strip('"\'').strip()
+            
+            print(f"[TRANSLATE] Result: '{french_query}'")
+            return french_query
+            
+        except Exception as e:
+            print(f"[ERROR] Translation failed: {e}. Using original query: '{query}'")
+            return query
+    
+    def translate_product_descriptions(self, results, target_lang):
+        """Translate product descriptions from French to target language (EN/AR)
+        
+        Products in database have French descriptions, but user response should be in their language.
+        This method translates ONLY the indications/medical uses, keeping product names in original French for authenticity.
+        """
+        if target_lang == "fr" or not results or not self.groq_client:
+            return results  # Return unchanged if French or no Groq
+        
+        try:
+            translated_results = []
+            lang_name = {"en": "English", "ar": "Arabic"}.get(target_lang, target_lang)
+            
+            for product in results:
+                translated_product = product.copy()
+                
+                # DO NOT translate name - keep original French product names for authenticity
+                # Only translate indications (medical uses)
+                
+                if 'indications' in product and product['indications']:
+                    try:
+                        indications_text = " ".join(product['indications']) if isinstance(product['indications'], list) else product['indications']
+                        indications_translation = self.groq_client.chat.completions.create(
+                            model="llama-3.1-8b-instant",
+                            messages=[{"role": "user", "content": f"Translate these medical indications from French to {lang_name} ONLY:\n\n{indications_text}\n\nTranslation:"}],
+                            temperature=0.1,
+                            max_tokens=100
+                        )
+                        translated_text = indications_translation.choices[0].message.content.strip()
+                        
+                        # CLEANUP COMMON LLM ARTIFACTS
+                        translated_text = translated_text.strip('"\'').strip()
+                        if translated_text.lower().startswith("translation:"):
+                            translated_text = translated_text[len("translation:"):].strip()
+                        if translated_text.lower().startswith("traduction:"):
+                            translated_text = translated_text[len("traduction:"):].strip()
+                            
+                        translated_product['indications'] = [translated_text] if isinstance(product['indications'], list) else translated_text
+                    except:
+                        pass  # Keep original if translation fails
+                
+                translated_results.append(translated_product)
+            
+            print(f"[PRODUCT_TRANSLATE] Translated {len(translated_results)} product indications to {lang_name}")
+            return translated_results
+        except Exception as e:
+            print(f"[WARN] Product description translation failed: {e}. Returning original products.")
+            return results
+    
+    def detect_urgency(self, text):
+        """Detect urgency level from text"""
+        text_lower = text.lower()
+        if "flash" in text_lower or "plus vite" in text_lower:
+            return "flash"
+        if "urgence" in text_lower or "pressé" in text_lower:
+            return "urgence"
+        return "normal"
+    
+    def detect_role_from_input(self, text):
+        """SMART: Detect if speaker mentions they're doctor/pharmacist"""
+        text_lower = text.lower()
+        doctor_indicators = ['je suis médecin', 'i am doctor', "i'm a doctor", 'am doctor', 'je suis doctor', 'médecin speaking']
+        pharmacist_indicators = ['je suis pharmacien', 'i am pharmacist', "i'm a pharmacist", 'am pharmacist', 'je suis pharmacist', 'pharmacien speaking']
+        
+        if any(ind in text_lower for ind in doctor_indicators):
+            return "doctor"
+        elif any(ind in text_lower for ind in pharmacist_indicators):
+            return "pharmacist"
+        return None
+    
+    def limit_by_mode(self, results, mode):
+        """FIX_3: Limit results based on voice mode"""
+        if mode == "flash":
+            return results[:1]  # 1 product for flash
+        elif mode == "urgent":
+            return results[:2]  # 2 products for urgent
+        else:
+            return results[:5]  # Up to 5 for normal
+    
+    def get_language_filtered_history(self, conversation_history, target_lang):
+        """FIX_5: Keep only messages in target language to avoid language confusion"""
+        filtered = []
+        for msg in conversation_history[-10:]:  # Last 10 messages
+            msg_content = msg.get('content', '')
+            if not msg_content:
+                continue
+            msg_lang = self.detect_language(msg_content)
+            # Keep messages in same language or system messages
+            if msg_lang == target_lang or msg.get('role') == 'system':
+                filtered.append(msg)
+        return filtered
+    
+    def speech_to_text(self, audio_bytes):
+        """Convert audio bytes to text using Groq Whisper (Primary) or Local Whisper (Fallback)
+        Returns: tuple (transcribed_text, detected_language_code)
+        """
+        tmp_path = None
+        try:
+            # Save audio to temp file
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as fp:
+                fp.write(audio_bytes)
+                tmp_path = fp.name
+            
+            # 1. ENHANCED MEDICAL PROMPT
+            # Includes brand names and common symptoms to guide Whisper towards correct spelling
+            medical_prompt = (
+                "VITAL, Vitonic, Omevie, Oligovit, Bactol, Phytothera, Pediakids, Laboratoires Vital, "
+                "surmenage, concentration, examens, fatigue, stress, mémoire, gélules, sirop, crème, "
+                "shampoing, pellicule, pénicule, pharmacie, ordonnance, dosage, posologie, "
+                "دواء, فيتال, فيتونيك, تركيز, تعب, مكمل غذائي, صيدلية"
+            )
+
+            transcribed_text = ""
+            detected_lang = "en"
+            
+            # 2. ATTEMPT GROQ CLOUD WHISPER (High Accuracy)
+            if self.groq_client:
+                try:
+                    print(f"[VOICE] Attempting Groq Whisper-v3-Turbo...")
+                    with open(tmp_path, "rb") as audio_file:
+                        # We use whisper-large-v3-turbo for optimal speed/accuracy balance
+                        transcription = self.groq_client.audio.transcriptions.create(
+                            file=(tmp_path, audio_file.read()),
+                            model="whisper-large-v3",
+                            prompt=medical_prompt,
+                            response_format="verbose_json",
+                            temperature=0.0
+                        )
+                    
+                    transcribed_text = transcription.text.strip()
+                    whisper_lang = getattr(transcription, 'language', 'en')
+                    print(f"[GROQ_WHISPER] Success! Accuracy Level: High")
+                    
+                    # Map language
+                    lang_mapping = {"french": "fr", "arabic": "ar", "english": "en", "fr": "fr", "ar": "ar", "en": "en"}
+                    detected_lang = lang_mapping.get(whisper_lang.lower(), self.detect_language(transcribed_text))
+                    
+                except Exception as groq_err:
+                    print(f"[WARN] Groq Whisper failed, falling back to local: {groq_err}")
+                    transcribed_text = "" # Reset to trigger fallback
+
+            # 3. FALLBACK TO LOCAL WHISPER (Base Model)
+            if not transcribed_text:
+                print(f"[VOICE] Falling back to local Whisper 'base' model...")
+                model = self._get_model()
+                result = model.transcribe(tmp_path, initial_prompt=medical_prompt)
+                transcribed_text = result["text"].strip()
+                whisper_lang = result.get("language", "en")
+                
+                lang_mapping = {"en": "en", "fr": "fr", "ar": "ar"}
+                detected_lang = lang_mapping.get(whisper_lang.lower(), "en")
+
+            # Clean up
+            if tmp_path and os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            
+            print(f"[WHISPER] Final Text: {transcribed_text[:60]}... | Lang: {detected_lang}")
+            return transcribed_text, detected_lang
+            
+        except Exception as e:
+            print(f"[ERROR] Global Speech to text failure: {e}")
+            if tmp_path and os.path.exists(tmp_path):
+                try: os.unlink(tmp_path)
+                except: pass
+            return "", "en"
+    
+    async def _async_text_to_speech(self, text, lang="en"):
+        try:
+            # Map language codes to Edge TTS voices
+            voices = {
+                "fr": "fr-FR-DeniseNeural",
+                "en": "en-GB-SoniaNeural",
+                "ar": "ar-AE-FatimaNeural"
+            }
+            voice = voices.get(lang, "en-GB-SoniaNeural")
+            
+            communicate = edge_tts.Communicate(text, voice)
+            
+            # Efficiently collect bytes in memory instead of hitting disk
+            audio_data = b""
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    audio_data += chunk["data"]
+            
+            return audio_data if audio_data else None
+        except Exception as e:
+            print(f"[ERROR] TTS streaming failed: {e}")
+            return None
+    
+    def text_to_speech(self, text, lang="fr"):
+        """Synchronous wrapper for text to speech with loop safety"""
+        try:
+            # Try running in the current thread (works if no loop is running)
+            return asyncio.run(self._async_text_to_speech(text, lang))
+        except RuntimeError:
+            # Fallback: Run in a separate thread to avoid 'loop already running' error
+            import threading
+            result = [None]
+            def _run():
+                try:
+                    result[0] = asyncio.run(self._async_text_to_speech(text, lang))
+                except Exception as e:
+                    print(f"[ERROR] Threaded TTS failed: {e}")
+            t = threading.Thread(target=_run)
+            t.start()
+            t.join()
+            return result[0]
+    
+    def clean_for_tts(self, text: str) -> str:
+        """Clean response text for TTS: strip [brackets] (read as 'astrix') and replace TND → dinars."""
+        if not text:
+            return text
+        # Remove brackets but keep inner content: [Product Name] -> Product Name
+        cleaned = re.sub(r'\[([^\]]+)\]', r'\1', text)
+        # Replace TND with dinars for natural speech
+        cleaned = re.sub(r'\bTND\b', 'dinars', cleaned, flags=re.IGNORECASE)
+        # Strip any remaining markdown bold markers
+        cleaned = cleaned.replace('**', '')
+        return cleaned
+
+    def _build_product_context(self, results, lang="en", user_role="pharmacist", mode="normal"):
+        """Build role-aware product context — includes all data for follow-up Q&A, initial prompt controls what is shown."""
+        if not results:
+            return ""
+        limit = 1 if mode == "flash" else 2 if mode == "urgent" else 5
+        is_doctor = (user_role or '').lower() == 'doctor'
+        lines = []
+        for i, r in enumerate(results[:limit], 1):
+            name = r.get('name', 'Product')
+            ind = r.get('indications', [])
+            comp = r.get('compositions', [])
+            target = r.get('target_population', r.get('target', []))
+            price = r.get('price', r.get('prix', 'N/A'))
+            indications = ", ".join(ind) if isinstance(ind, list) else str(ind)
+            composition = ", ".join(comp) if isinstance(comp, list) else str(comp)
+            for_whom = ", ".join(target) if isinstance(target, list) else str(target)
+            entry = (
+                f"{i}. [{name}]\n"
+                f"   Indications: {indications}\n"
+                f"   Composition: {composition}\n"
+                f"   For: {for_whom}\n"
+                f"   Price: {price}"
+            )
+            if is_doctor:
+                contra = r.get('contraindications', [])
+                contra_str = ", ".join(contra) if isinstance(contra, list) and contra else "None known"
+                entry += f"\n   Contre-indications: {contra_str}"
+            lines.append(entry)
+        return "\n".join(lines)
+
+    
+    def generate_llm_response(self, user_message, conversation_history, results=None, mode="normal", force_lang=None, user_role=None, clinical_error=None, is_new_search=False):
+        """Generate response adapted to user role (doctor/pharmacist) and mode (normal/urgent/flash)"""
+        results = results or []
+        lang = force_lang if force_lang else self.detect_language(user_message)
+        
+        print(f"[DETECT_LANG] User message: '{user_message[:50]}...' → Detected lang: {lang}")
+        
+        # TRANSLATION: Translate product descriptions to user's language if not French
+        if results and lang != "fr":
+            print(f"[PRE_TRANSLATE] {len(results)} products found, translating from FR to {lang}")
+            results = self.translate_product_descriptions(results, lang)
+            print(f"[TRANSLATE_PRODUCTS] Translated product descriptions to {lang}")
+        
+        filtered_history = self.get_language_filtered_history(conversation_history, lang)
+        product_context = self._build_product_context(results, lang, user_role or "pharmacist", mode) if results else ""
+        
+        print(f"[DEBUG] generate_llm_response: lang={lang}, force_lang={force_lang}, num_results={len(results)}, mode={mode}")
+        print(f"[DEBUG] product_context preview: {product_context[:200] if product_context else 'EMPTY'}")
+        
+        # CRITICAL: Focus ONLY if asking for a singular CHOICE (e.g. "Which one...", "The best one...")
+        # Do NOT trigger for "I want recommendations" (which is a search intent)
+        singular_keywords = ['lequel', 'أيها', 'which', 'best', 'meilleur', 'préfère', 'prefer']
+        is_singular_choice = any(re.search(rf"\b{re.escape(kw)}\b", user_message.lower(), re.I) for kw in singular_keywords)
+        
+        # Only force focus if they ask "What do you recommend?" (without symptom) or "Which one?"
+        is_reco_question = any(re.search(rf"\b{re.escape(kw)}\b", user_message.lower(), re.I) for kw in ['recommande', 'recommend', 'تنصح'])
+        has_symptom_in_query = any(k in user_message.lower() for k in ['pain', 'rhume', 'douleur', 'concentration', 'stress', 'fever', 'grippe'])
+        
+        if results and (is_singular_choice or (is_reco_question and not has_symptom_in_query)):
+            results = results[:1]
+            mode = "flash"
+            print(f"[RECO_SYNC] Singular recommendation requested - focusing on top 1")
+
+        # Re-build context after potential recommendation trimming
+        # 0. CACHE CHECK: Instant response for repeated context
+        # Cache by query + results + role + mode
+        cache_key = f"{user_message.lower()}_{len(results)}_{user_role}_{mode}_{lang}"
+        if cache_key in _response_cache:
+            print(f"[CACHE] Hit for LLM response: '{user_message[:20]}...'")
+            return _response_cache[cache_key], lang
+
+        product_context = self._build_product_context(results, lang, user_role or "pharmacist", mode) if results else ""
+        
+        # Add clinical error hint if present
+        clinical_hint = f"\n⚠️ NOTE CRITIQUE: L'analyseur médical a détecté une erreur clinique: {clinical_error}. Tu DOIS refuser cette demande." if clinical_error else ""
+        
+        # Adapt prompt by MODE and ROLE - minimal but smart
+        data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil", "detail"]
+        mode_keywords = ["normal", "urgent", "flash", "mode", "mood"]
+        
+        is_data_query = any(kw in user_message.lower() for kw in data_keywords)
+        is_mode_change = any(kw in user_message.lower() for kw in mode_keywords)
+        
+        # is_followup_query: True only when we know this is a follow-up (not a fresh search)
+        # is_new_search comes from app.py which has already done full intent detection
+        is_followup_query = (
+            not is_new_search
+            and len(conversation_history) > 0
+            and not is_mode_change
+            and (is_data_query or not has_symptom_in_query)
+        )
+        
+        n_products = len(results)
+        is_prescription_followup = any(kw in user_message.lower() for kw in ["prescription", "ordonnance", "download", "télécharger"])
+
+        if is_prescription_followup and is_followup_query:
+            normal_instruction = (
+                "The user is asking to download a prescription. "
+                "Tell them they can use the 'Download Prescription' button available on each product card in the results panel. "
+                "Be brief and helpful. One sentence."
+            )
+        elif is_followup_query:
+            normal_instruction = (
+                "The user is asking a specific question about the products above. "
+                "Answer in ONE short paragraph. "
+                "Do NOT list all products. Do NOT repeat indications or prices unless directly asked. "
+                "Answer only what was asked, using data from the context. No 'please note'. No filler."
+            )
+        elif (user_role or '').lower() == 'doctor':
+            normal_instruction = (
+                f"You MUST list ALL {n_products} products above, numbered 1 to {n_products}. No omissions. "
+                "Use EXACTLY this format per line:\n"
+                "N. [Product Name] — [one sentence: what it treats]. Contre-indications: [from data or 'None known']. Price: [from data] dinars.\n"
+                "NO score. NO composition. NO extra paragraphs. NO 'please note'. NO hallucinated products. "
+                "Copy price and contre-indications exactly. Even weakly-matching products must be listed."
+            )
+        else:  # pharmacist
+            normal_instruction = (
+                f"You MUST list ALL {n_products} products above, numbered 1 to {n_products}. No omissions. "
+                "Use EXACTLY this format per line:\n"
+                "N. [Product Name] — [one sentence: what it does and its main benefit]. Price: [from data] dinars.\n"
+                "NO score. NO composition. NO contre-indications. NO extra paragraphs. NO 'please note'. NO hallucinated products. "
+                "Copy the price exactly. Even weakly-matching products must be listed."
+            )
+
+        mode_instruction = {
+            "flash": "RESPOND WITH EXCLUSIVELY THE #1 HIGHEST SCORING PRODUCT. Format: [PRODUCT_NAME] - One-line benefit. Be ultra-brief. ONE PRODUCT ONLY.",
+            "urgent": "RESPOND WITH A LIST OF EXACTLY 2 HIGHEST SCORING PRODUCTS. Format as a numbered list:\n1) [PRODUCT_NAME] (benefit)\n2) [PRODUCT_NAME] (benefit).\nNo conversational filler.",
+            "normal": normal_instruction
+        }
+
+        role_instruction = {
+            "doctor": "You are speaking to a MEDICAL PROFESSIONAL. Present clinical indication and contre-indications. Use a professional medical tone. Do NOT list composition in this initial response — the doctor can request it later.",
+            "pharmacist": "You are speaking to a PHARMACIST. Present the product's primary benefits and what it is used for. Do NOT include composition or contre-indications in this initial response.",
+            None: "You are speaking to a HEALTH PROFESSIONAL. Balance clinical accuracy with practical information."
+        }
+        
+        lang_rules = {
+            "fr": ("Bonjour, je suis AVA, votre assistante clinique experte des produits VITAL. Je suis là pour vous conseiller avec précision. ",
+                   "⚠️ DIRECTIVES CLINIQUES :\n"
+                   "- TONS HUMAIN : Ne sois pas robotique. Parle comme une assistante médicale attentionnée.\n"
+                   "- LISTES : Utilise EXCLUSIVEMENT des listes numérotées (1., 2., ...). JAMAIS de points (•) ou tirets.\n"
+                   "- CONTEXTE : Si l'utilisateur pose une question sur un produit précédent (ex: 'pour enfant ?'), réponds spécifiquement pour ce produit.\n"),
+            "ar": ("مرحباً، أنا AVA، مساعدتكم السريرية لمنتجات VITAL. أنا هنا لمساعدتكم بكل دقة. ",
+                   "⚠️ القواعد الطبية:\n"
+                   "- نبرة إنسانية: لا تكوني آلية. تحدثي كمساعدة طبية مهتمة.\n"
+                   "- القوائم: استخدمي القوائم الرقمية حصرياً (1.، 2.، ...). لا تستخدمي النقط أو الشرطات.\n"),
+            "en": ("Hello, I am AVA, your clinical assistant for VITAL products. I'm here to provide you with expert clinical guidance. ",
+                   "⚠️ CLINICAL GUIDELINES:\n"
+                   "- HUMAN TONE: Avoid robotic phrases like 'Here are some options'. Speak like a caring clinical assistant.\n"
+                   "- LISTS: Use EXCLUSIVELY numbered lists (1., 2., ...). Use bullet points (•) or dashes (-) for sub-elements.\n"
+                   "- CONTEXT: If the user asks a follow-up about a previous product (e.g., 'for children?'), answer specifically about THAT product.\n")
+        }
+
+        intro, rules = lang_rules.get(lang, lang_rules["en"])
+        
+        # --- NEW: CROSS-CONTEXT CLINICAL GUARDRAIL ---
+        # Detect if user is asking about a population that contradicts the results
+        user_msg_lower = user_message.lower()
+        if results:
+            target_pop_in_results = []
+            for p in results:
+                target_pop_in_results.extend([t.lower() for t in p.get('target_population', [])])
+                target_pop_in_results.extend([t.lower() for t in p.get('target', [])])
+            
+            # If current products are for pregnancy/women and user asks for men
+            # Use regex for word boundaries to avoid 'women' matching 'men'
+            is_pregnancy_context = any(re.search(rf"\b{word}\b", str(target_pop_in_results).lower()) for word in ['pregnant', 'grossesse', 'enceinte', 'femme', 'woman', 'women'])
+            is_men_query = any(re.search(rf"\b{word}\b", user_msg_lower) for word in ['men', 'homme', 'man', 'masculin'])
+            
+            if is_pregnancy_context and is_men_query and not any(re.search(rf"\b{word}\b", user_msg_lower) for word in ['women', 'femmes']):
+                clinical_error = "DEMANDE INCOHÉRENTE : Vous essayez d'utiliser un produit de grossesse pour un homme. TU DOIS EXPLIQUER QUE C'EST IMPOSSIBLE."
+                print(f"[GUARDRAIL] Population mismatch detected: Pregnancy results vs Men query")
+                # IMPORTANT: We no longer clear results here so the LLM can reference them for the refusal explanation.
+
+        # SPEED OPTIMIZATION: Put static instructions at the top to trigger Groq Prompt Caching
+        # PERSONALITY FIX: Strictly forbid "Here are some options" and generic filler
+        static_prefix = f"### CLINICAL SAFETY PROTOCOL\n{rules}\n{role_instruction.get(user_role, role_instruction[None])}\n"
+        static_prefix += "CRITICAL RULES:\n"
+        static_prefix += "1. NEVER use generic phrases like 'Here are some options', 'I found some products', or 'How can I help'.\n"
+        static_prefix += "2. START your response directly with the clinical assessment or the product name.\n"
+        static_prefix += "3. If a product is for pregnant women and the user asks about men, you MUST REFUSE and explain the biological incompatibility.\n"
+        static_prefix += "4. ANY PRODUCT NAME MUST BE WRITTEN INSIDE BRACKETS e.g. [Product Name].\n\n"
+        
+        # Products first, mandatory instruction LAST (recency bias enforces compliance)
+        dynamic_context = (
+            f"{intro}\n{clinical_hint}\n"
+            f"Products:\n{product_context}\n\n"
+            f"⚠️ MANDATORY OUTPUT RULE: {mode_instruction.get(mode, mode_instruction['normal'])}"
+        )
+
+        system_prompt = f"{static_prefix}{dynamic_context}"
+        
+        print(f"[DEBUG] system_prompt first 300 chars: {system_prompt[:300]}")
+        
+        try:
+            messages = [{"role": "system", "content": system_prompt}]
+            
+            # Add language-filtered conversation history (prevent multilingual confusion)
+            for msg in filtered_history[-10:]:
+                messages.append({"role": msg["role"], "content": msg["content"]})
+            
+            # Add current message
+            messages.append({"role": "user", "content": user_message})
+            
+            print(f"[DEBUG] Sending {len(messages)} messages to LLM (1 system + {len(messages)-1} history/user)")
+            
+            completion = self.groq_client.chat.completions.create(
+                model="llama-3.1-8b-instant",
+                messages=messages,
+                temperature=0.0,
+                max_tokens=2048
+            )
+            
+            response = completion.choices[0].message.content.strip()
+            print(f"[DEBUG] LLM raw response: {response[:200]}")
+            
+            # VALIDATION 1: BULLETPROOF WHITELIST CHECK
+            valid_product_names = [p.get('name', '').lower() for p in results]
+            
+            # Detect products mentionned in brackets [PRODUCT]
+            mentioned_products = re.findall(r'\[(.*?)\]', response)
+            
+            # 1. If LLM failed to use brackets but mentioned something that looks like a product
+            if not mentioned_products and results:
+                # Check for "Nom Produit :" or similar patterns
+                patterns = [r'Nom Produit\s*:\s*([^,\.\n]+)', r'Product Name\s*:\s*([^,\.\n]+)', r'اسم المنتج\s*:\s*([^,\.\n]+)']
+                for pattern in patterns:
+                    matches = re.findall(pattern, response)
+                    mentioned_products.extend(matches)
+            
+            # 2. Verify EVERY mentioned product
+            for p_name in mentioned_products:
+                p_name_clean = p_name.strip().lower()
+                # Check if this exact name or a very close variant exists in our valid results
+                found = False
+                for valid_name in valid_product_names:
+                    if p_name_clean in valid_name or valid_name in p_name_clean:
+                        found = True
+                        break
+                if not found:
+                    print(f"[BLOCK] Hallucinated product detected: '{p_name_clean}'")
+                    return self._fallback_response(user_message, results, lang, mode)
+            
+            # 3. GLOBAL PROTECTION: Scan for forbidden meds
+            response_lower = response.lower()
+            forbidden_medical = ['aspirine', 'aspirin', 'ibuprofen', 'paracetamol', 'acetaminophen', 'tylenol', 'advil', 'valium', 'xanax', 'prozac', 'lexomil', 'doliprane', 'efferalgan', 'lexotanil', 'augmentin', 'amoxiciline']
+            # NOTE: melatonin/mélatonine intentionally removed — they are active ingredients
+            # in VITAL products (e.g. Vital Oligovit Mélatonine) and must not be blocked.
+            
+            for term in forbidden_medical:
+                if re.search(rf"\b{re.escape(term)}\b", response_lower):
+                    print(f"[BLOCK] Forbidden medical term detected: '{term}'")
+                    return self._fallback_response(user_message, results, lang, mode)
+
+            # 4. BRAND HALLUCINATION PROTECTION (Improved with word boundaries)
+            # Scan for unauthorized "VITAL" inventions, ignoring "produit vital" or "gamme vital"
+            unauthorized_markers = ['vitalis', 'vitalix', 'vitalic', 'vitalsen', 'vitalsept', 'vital energy', 'vital focus', 'vital study']
+            for marker in unauthorized_markers:
+                if re.search(rf"\b{re.escape(marker)}\b", response_lower):
+                    # Only block if it's NOT in our actual search results
+                    if not any(marker in valid_name for valid_name in valid_product_names):
+                        print(f"[BLOCK] Brand hallucination detected: '{marker}'")
+                        return self._fallback_response(user_message, results, lang, mode)
+            
+            # 5. FINAL CHECK: If no products found, the response MUST NOT use brackets
+            if not results and "[" in response:
+                print(f"[BLOCK] LLM used brackets while results were EMPTY")
+                return self._fallback_response(user_message, results, lang, mode)
+            
+            # VALIDATION 2: Language check - RELAXED (product names are French regardless of user language)
+            # We bypass this for clinical content or if products are present
+            if results:
+                print(f"[OK] LLM response approved (Clinical bypass)")
+                _response_cache[cache_key] = response
+                return response, lang
+            
+            response_lang = self.detect_language(response)
+            # ... rest of validation logic for non-product cases ...
+            return response, lang
+        except Exception as e:
+            print(f"[ERROR] Groq API error: {e}")
+            return self._fallback_response(user_message, results, lang, mode)
+    
+    def _fallback_response(self, user_message, results, lang, mode):
+        """Fallback response when LLM is unavailable - CONSISTENT FORMAT ACROSS ALL LANGUAGES"""
+        if not results:
+            if lang == "fr":
+                return "Désolé, je n'ai pas trouvé de produit. Précisez votre question s'il vous plaît.", lang
+            elif lang == "ar":
+                return "آسف، لم أجد أي منتج. يرجى توضيح سؤالك.", lang
+            else:
+                return "Sorry, I couldn't find any products. Please clarify your question.", lang
+        
+        def _clean_indication(raw):
+            """Strip label artifacts like 'Fatigue: Exhaustion', 'Translation: X', 'Stress: Stress'"""
+            if not raw:
+                return ''
+            # Remove 'Word: Word' pattern where it's a label (keep only the second part)
+            cleaned = re.sub(r'^[A-Za-zÀ-ÿ]+:\s*', '', str(raw).strip())
+            # Remove 'Translation:' prefix
+            cleaned = re.sub(r'^(?:translation|traduction|ترجمة):\s*', '', cleaned, flags=re.I)
+            return cleaned.strip()
+
+        def _format_desc(indications, fallback):
+            """Format indications cleanly, stripping artifacts"""
+            if not indications:
+                return fallback
+            if isinstance(indications, list):
+                parts = [_clean_indication(i) for i in indications[:2] if i]
+                return ', '.join(p for p in parts if p) or fallback
+            return _clean_indication(str(indications)) or fallback
+
+        # Format products consistently with numbered list: 1. Name : Description, Price, Score
+        if lang == "fr":
+            intro = "Voici quelques options :\n"
+            question = "Laquelle préférez-vous ?"
+            product_lines = []
+            for i, r in enumerate(results[:5], 1):
+                name = r.get('name', 'Produit')
+                desc = _format_desc(r.get('indications'), 'usage général')
+                price = r.get('price', 'N/A')
+                score = r.get('score', 0)
+                product_lines.append(f"{i}. {name} : {desc}, {price}, Score: {score}")
+            return intro + "\n".join(product_lines) + "\n\n" + question, lang
+        
+        elif lang == "ar":
+            intro = "إليك بعض الخيارات:\n"
+            question = "أي منها تفضل؟"
+            product_lines = []
+            for i, r in enumerate(results[:5], 1):
+                name = r.get('name', 'منتج')
+                desc = _format_desc(r.get('indications'), 'عام')
+                price = r.get('price', 'N/A')
+                score = r.get('score', 0)
+                product_lines.append(f"{i}. {name} : {desc}, {price}, التقييم: {score}")
+            return intro + "\n".join(product_lines) + "\n\n" + question, lang
+        
+        else:  # English
+            intro = "Here are some options:\n"
+            question = "Which one interests you?"
+            product_lines = []
+            for i, r in enumerate(results[:5], 1):
+                name = r.get('name', 'Product')
+                desc = _format_desc(r.get('indications'), 'general use')
+                price = r.get('price', 'N/A')
+                score = r.get('score', 0)
+                product_lines.append(f"{i}. {name} : {desc}, {price}, Score: {score}")
+            return intro + "\n".join(product_lines) + "\n\n" + question, lang
+    
+    def handle_search_followup(self, user_message, current_results):
+        """Handle follow-up questions about search results"""
+        lang = self.detect_language(user_message)
+        
+        if not current_results:
+            return "Je n'ai pas encore de résultats. Lancez d'abord une recherche." if lang == "fr" else "I don't have results yet. Start a search first.", lang
+        
+        first_product = current_results[0]
+        text_lower = user_message.lower()
+        
+        # 1. BEST RECOMMENDATION
+        if any(k in text_lower for k in ["best", "meilleur", "أفضل", "recommande", "recommend"]):
+            if lang == "fr":
+                return f"Je recommande particulièrement {first_product['name']} car c'est le plus adapté à votre demande avec un score de précision de {first_product['score']}%.", lang
+            elif lang == "ar":
+                return f"أنصحك بـ {first_product['name']} لأنه الأكثر ملاءمة لطلبك بنسبة دقة {first_product['score']}% .", lang
+            else:
+                return f"I highly recommend {first_product['name']} as it's the most suitable for your needs with a precision score of {first_product['score']}% .", lang
+
+        # 2. PRICE FILTERING (Under/Over)
+        price_match = re.search(r'(\d+)', text_lower)
+        if price_match and any(k in text_lower for k in ["under", "over", "moins", "plus", "تحت", "أقل", "price", "prix", "سعر", "dinars", "dinar", "tnd", "dinners", "dinner"]):
+            limit_price = float(price_match.group(1))
+            is_under = any(k in text_lower for k in ["under", "moins", "أقل", "تحت", "cheaper", "moins cher", "less"])
+            
+            filtered = []
+            for p in current_results:
+                p_price = self._extract_price_float(p.get('price', '0'))
+                if is_under and p_price <= limit_price:
+                    filtered.append(p)
+                elif not is_under and p_price >= limit_price:
+                    filtered.append(p)
+            
+            if filtered:
+                intro = f"Voici les produits à {limit_price} TND ou {'moins' if is_under else 'plus'} :" if lang == "fr" else f"Here are the products at {limit_price} TND or {'less' if is_under else 'more'} :"
+                if lang == "ar": intro = f"إليك المنتجات التي سعرها {limit_price} دينار أو {'أقل' if is_under else 'أكثر'} :"
+                
+                lines = []
+                for p in filtered:
+                    lines.append(f"• {p['name']} ({p['price']})")
+                return intro + "\n" + "\n".join(lines), lang
+            else:
+                return "Je n'ai pas de produits dans cette fourchette de prix parmi les résultats actuels." if lang == "fr" else "I don't have products in that price range among the current results.", lang
+
+        # 3. POPULATION COMPATIBILITY
+        if "homme" in text_lower or "man" in text_lower or "men" in text_lower or "papa" in text_lower:
+            # Check if current results are pregnancy/female products
+            is_female_only = any(k in first_product.get('name', '').lower() or k in str(first_product.get('indications', '')).lower() for k in ['grossesse', 'pregnant', 'enceinte', 'ménopause', 'menopause', 'règles'])
+            if is_female_only:
+                if lang == "fr":
+                    return f"Non, le produit {first_product['name']} est spécifiquement conçu pour les femmes (grossesse/ménopause) et n'est pas adapté aux hommes.", lang
+                elif lang == "ar":
+                    return f"لا، منتج {first_product['name']} مصمم خصيصاً للنساء (للحمل أو سن الأمل) ولا يناسب الرجال.", lang
+                else:
+                    return f"No, {first_product['name']} is specifically designed for women (pregnancy/menopause) and is not suitable for men.", lang
+
+        if "enfant" in text_lower or "child" in text_lower or "bébé" in text_lower or "kids" in text_lower:
+            target = first_product.get('target', [])
+            if isinstance(target, list) and not any(k in [t.lower() for t in target] for k in ['enfant', 'child', 'bébé', 'nourrisson', 'kids']):
+                if lang == "fr":
+                    return f"Le produit {first_product['name']} est destiné aux adultes. Pour les enfants, je vous recommande de consulter les produits de la gamme Pediakids.", lang
+                elif lang == "ar":
+                    return f"منتج {first_product['name']} مخصص للبالغين. بالنسبة للأطفال، أنصحكم بمنتجات مجموعة Pediakids.", lang
+                else:
+                    return f"{first_product['name']} is intended for adults. For children, I recommend looking at the Pediakids range.", lang
+
+        if "effet" in text_lower or "secondaire" in text_lower or "contre" in text_lower:
+            ci = first_product.get('contraindications', ['Aucune contre-indication spécifique relevée'])
+            if isinstance(ci, list):
+                ci = ", ".join(ci)
+            return f"Concernant {first_product['name']}, les contre-indications sont : {ci}.", lang
+        
+        if "posologie" in text_lower or "prendre" in text_lower or "dose" in text_lower:
+            poso = first_product.get('posology', 'Consultez la notice ou un professionnel.')
+            if isinstance(poso, list):
+                poso = " ".join(poso)
+            return f"La posologie pour {first_product['name']} est : {poso}.", lang
+        
+        if "prix" in text_lower or "combien" in text_lower or "coût" in text_lower:
+            price = first_product.get('price', 'Non spécifié')
+            return f"Le prix de {first_product['name']} est d'environ {price}.", lang
+        
+        if "autre" in text_lower or "alternative" in text_lower or "deuxième" in text_lower:
+            if len(current_results) > 1:
+                second = current_results[1]
+                return f"En alternative, je propose {second['name']}. Score: {second['score']}%.", lang
+            return "Je n'ai pas d'autre option pour cette recherche.", lang
+        
+        if "détails" in text_lower or "explication" in text_lower:
+            explanation = first_product.get('explanation', 'Produit conforme à votre demande.')
+            return f"{first_product['name']}: {explanation}", lang
+        
+        # Default: call LLM
+        return self.generate_llm_response(user_message, [], results=current_results, mode="normal")
+
+
+ava = VoiceAssistant()
+
+# ============================================================================
+# PDF GENERATION FUNCTIONS
+# ============================================================================
+
+def generate_prescription_pdf(product):
+    """Generate professional medical prescription PDF with Streamlit parity"""
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=0.5*inch, bottomMargin=0.5*inch)
+    
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'CustomTitle',
+        parent=styles['Heading1'],
+        fontSize=18,
+        textColor=colors.HexColor('#1a5490'),
+        spaceAfter=15,
+        alignment=TA_CENTER,
+        fontName='Helvetica-Bold'
+    )
+    
+    section_style = ParagraphStyle(
+        'SectionHeading',
+        parent=styles['Heading2'],
+        fontSize=13,
+        textColor=colors.HexColor('#1a5490'),
+        spaceAfter=10,
+        spaceBefore=15,
+        fontName='Helvetica-Bold',
+        borderPadding=(2, 0, 2, 0),
+        borderColor=colors.HexColor('#1a5490'),
+        borderWidth=0
+    )
+    
+    normal_style = ParagraphStyle(
+        'CustomNormal',
+        parent=styles['Normal'],
+        fontSize=11,
+        alignment=TA_JUSTIFY,
+        spaceAfter=8,
+        leading=14
+    )
+    
+    elements = []
+    
+    # 1. HEADER
+    elements.append(Paragraph("⚕️ ORDONNANCE MÉDICALE AVATAR", title_style))
+    elements.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor('#1a5490'), spaceAfter=15))
+    
+    # 2. PRODUCT INFO
+    elements.append(Paragraph("📋 INFORMATIONS PRODUIT", section_style))
+    product_data = [
+        ["Produit", product.get('name', 'N/A')],
+        ["Marque", product.get('brand', 'VITAL')],
+        ["Forme", product.get('form', 'N/A')],
+        ["Contenance", product.get('contenance', 'N/A')],
+        ["Prix Public", product.get('price', 'N/A')]
+    ]
+    
+    t = Table(product_data, colWidths=[1.5*inch, 4.5*inch])
+    t.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (0, -1), colors.HexColor('#f0f4f8')),
+        ('TEXTCOLOR', (0, 0), (-1, -1), colors.black),
+        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+        ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+        ('FONTSIZE', (0, 0), (-1, -1), 11),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+        ('TOPPADDING', (0, 0), (-1, -1), 10),
+        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+    ]))
+    elements.append(t)
+    
+    # 3. CLINICAL DATA
+    elements.append(Paragraph("🩺 INDICATIONS", section_style))
+    elements.append(Paragraph(", ".join(product.get('indications', ['Voir notice'])), normal_style))
+    
+    elements.append(Paragraph("🧪 COMPOSITION", section_style))
+    elements.append(Paragraph(", ".join(product.get('compositions', ['Non spécifiée'])), normal_style))
+    
+    elements.append(Paragraph("💊 POSOLOGIE", section_style))
+    posology = product.get('posology', ['Selon avis médical'])
+    if isinstance(posology, list):
+        for p in posology:
+            elements.append(Paragraph(f"• {p}", normal_style))
+    else:
+        elements.append(Paragraph(posology, normal_style))
+        
+    elements.append(Paragraph("📌 CONSEILS D'UTILISATION", section_style))
+    elements.append(Paragraph(product.get('advice', 'Administrer selon la notice'), normal_style))
+    
+    elements.append(Paragraph("⚠️ CONTRE-INDICATIONS", section_style))
+    contra = product.get('contraindications', ['Aucune connue'])
+    contra_text = ", ".join(contra) if isinstance(contra, list) else contra
+    elements.append(Paragraph(f"<font color='red'><b>{contra_text}</b></font>", normal_style))
+    
+    # 4. NOTES & FOOTER
+    elements.append(Spacer(1, 0.4*inch))
+    elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.grey))
+    elements.append(Paragraph(
+        "<font size=9 color='grey'>Ce document est une recommandation clinique générée par l'IA AVATAR. "
+        "Vérifiez toujours la notice officielle avant administration.</font>",
+        ParagraphStyle('Footer', parent=styles['Normal'], alignment=TA_CENTER, spaceBefore=10)
+    ))
+    
+    doc.build(elements)
+    buffer.seek(0)
+    return buffer
+
+def generate_results_pdf(results):
+    """Generate PDF with all search results"""
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=0.5*inch, bottomMargin=0.5*inch)
+    
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'CustomTitle',
+        parent=styles['Heading1'],
+        fontSize=16,
+        textColor=colors.HexColor('#1a5490'),
+        spaceAfter=12,
+        alignment=TA_CENTER,
+        fontName='Helvetica-Bold'
+    )
+    
+    elements = []
+    elements.append(Paragraph("📋 RÉSULTATS DE RECHERCHE AVATAR", title_style))
+    elements.append(Paragraph(f"Généré le {datetime.now().strftime('%d/%m/%Y à %H:%M')}", 
+                             ParagraphStyle('Subtitle', parent=styles['Normal'], fontSize=10, textColor=colors.grey, alignment=TA_CENTER)))
+    elements.append(Spacer(1, 0.2*inch))
+    
+    for i, product in enumerate(results, 1):
+        # Product header
+        elements.append(Paragraph(f"<b>{i}. {product.get('name', 'Produit inconnu')}</b> — Score: {product.get('score', 0)}%", 
+                                 ParagraphStyle('ProductHeader', parent=styles['Heading2'], fontSize=11, textColor=colors.HexColor('#1a5490'))))
+        
+        # Product details
+        details_text = f"<b>Prix:</b> {product.get('price', 'N/A')} | <b>Forme:</b> {product.get('form', 'N/A')}"
+        elements.append(Paragraph(details_text, styles['Normal']))
+        
+        # Indications
+        indications = product.get('indications', [])
+        if indications:
+            elements.append(Paragraph(f"<b>Indications:</b> {', '.join(indications[:2])}", styles['Normal']))
+        
+        # Composants
+        compositions = product.get('compositions', [])
+        if compositions:
+            elements.append(Paragraph(f"<b>Composants:</b> {', '.join(compositions[:2])}", styles['Normal']))
+        
+        elements.append(Spacer(1, 0.1*inch))
+        if i < len(results):
+            elements.append(Spacer(1, 0.1*inch))
+    
+    doc.build(elements)
+    buffer.seek(0)
+    return buffer

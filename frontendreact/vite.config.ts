@@ -4,32 +4,32 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
-// 🔥 nécessaire pour utiliser __dirname en ESM (BO4)
+// ✅ nécessaire pour __dirname en ESM
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
 export default defineConfig({
   plugins: [
-    // React + Tailwind obligatoires
     react(),
     tailwindcss(),
   ],
 
   resolve: {
     alias: {
-      // alias @ vers src
       '@': path.resolve(__dirname, './src'),
     },
   },
 
-  // 🔥 BO4 (IMPORTANT : connexion React → backend Node)
+  // ✅ 🔥 IMPORTANT → fusion BO4 + BO5
   server: {
     proxy: {
-      // BO5 (FastAPI)
+      // 👉 FastAPI (BO5)
       '/api/bo5': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
+
+      // 👉 Node backend (BO4 + autres routes)
       '/api': {
         target: 'http://localhost:5000',
         changeOrigin: true,
@@ -37,7 +37,6 @@ export default defineConfig({
     },
   },
 
-  // 🔥 BO5 (Mahdi)
-  // pour supporter certains fichiers importés
+  // ✅ support fichiers assets (Farah)
   assetsInclude: ['**/*.svg', '**/*.csv'],
 })

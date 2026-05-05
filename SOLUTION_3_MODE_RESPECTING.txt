@@ -1,0 +1,190 @@
+═══════════════════════════════════════════════════════════════════════════════
+SOLUTION 3: MODE RESPECTING (FIX_3)
+═══════════════════════════════════════════════════════════════════════════════
+
+PROBLÈME RAPPORTÉ:
+  ✗ Mode "flash" montre 1 produit dans le panel
+  ✗ Mais l'assistant vocal parle de tous les 5 produits
+  ✗ Mode "urgent" montre 2 mais parle de 5
+  ✗ Incohérence panel ↔ réponse vocale
+
+ROOT CAUSE:
+  • limit_by_mode() méthode n'existait pas
+  • LLM recevait TOUS les résultats sans limiter par mode
+  • Mode limiting était seulement dans l'affichage panel (pas en LLM input)
+  • Assistant vocal ignorait le mode de l'utilisateur
+
+SOLUTION IMPLÉMENTÉE:
+───────────────────────────────────────────────────────────────────────────────
+
+1. CRÉER limit_by_mode() MÉTHODE
+   Fichier: frontendstreamlit/pages/3_BO3_recommendation.py
+   Lignes: ~225-235 (dans classe VoiceAssistant)
+   
+   ✓ Prend (results, mode) en paramètres
+   ✓ flash mode → retourne 1 produit
+   ✓ urgent mode → retourne 2 produits
+   ✓ normal mode → retourne jusqu'à 5 produits
+   
+   ```python
+   def limit_by_mode(self, results, mode):
+       """Limiter résultats selon le mode"""
+       if mode == "flash":
+           return results[:1]
+       elif mode == "urgent":
+           return results[:2]
+       else:
+           return results[:5]
+   ```
+
+2. APPELER limit_by_mode() AVANT LLM (NOUVELLE RECHERCHE)
+   Fichier: frontendstreamlit/pages/3_BO3_recommendation.py
+   Ligne: 1150-1152 (dans is_new_search branch)
+   
+   ✓ voice_results = engine.recommend(...)  # Tous résultats
+   ✓ limited_results = ava.limit_by_mode(voice_results, st.session_state.voice_mode)
+   ✓ response_text = generate_llm_response(..., results=limited_results)  # LIMITÉ!
+
+3. APPELER limit_by_mode() AVANT LLM (FOLLOW-UP)
+   Fichier: frontendstreamlit/pages/3_BO3_recommendation.py
+   Ligne: 1167-1170 (dans else branch - follow-up)
+   
+   ✓ current_results = st.session_state.get('current_results', [])
+   ✓ limited_results = ava.limit_by_mode(current_results, st.session_state.voice_mode)
+   ✓ response_text = generate_llm_response(..., results=limited_results)
+
+4. PANEL APPLIQUE MODE LIMITING (EXISTAIT DÉJÀ)
+   Fichier: frontendstreamlit/pages/3_BO3_recommendation.py
+   Lignes: 1225-1232 (dans right_col recommendations section)
+   
+   ✓ Détermine max_products selon voice_mode
+   ✓ Affiche seulement voice_results[:max_products]
+
+CODE CLÉS À COMPRENDRE:
+───────────────────────────────────────────────────────────────────────────────
+
+```python
+# Ligne 225-235: Définition de la méthode
+def limit_by_mode(self, results, mode):
+    """Limiter résultats selon le mode voice"""
+    if mode == "flash":
+        return results[:1]      # Flash = 1 produit seulement
+    elif mode == "urgent":
+        return results[:2]      # Urgent = 2 produits
+    else:                       # Normal/autre = jusqu'à 5
+        return results[:5]
+
+# Ligne 1150-1152: NOUVELLE RECHERCHE
+voice_results = engine.recommend(transcribed, role=role_key, ...)
+st.session_state.current_results = voice_results  # Garder tous
+limited_results = ava.limit_by_mode(voice_results, st.session_state.voice_mode)  # LIMITER
+response_text, resp_lang = ava.generate_llm_response(
+    transcribed, st.session_state.ava_messages,
+    results=limited_results,  # ← PASSE RÉSULTATS LIMITÉS
+    mode=st.session_state.voice_mode
+)
+
+# Ligne 1167-1170: FOLLOW-UP
+current_results = st.session_state.get('current_results', [])
+limited_results = ava.limit_by_mode(current_results, st.session_state.voice_mode)  # LIMITER
+response_text, resp_lang = ava.generate_llm_response(
+    transcribed, st.session_state.ava_messages,
+    results=limited_results,  # ← PASSE RÉSULTATS LIMITÉS
+    mode=st.session_state.voice_mode
+)
+
+# Ligne 1225-1232: PANEL AFFICHAGE
+if st.session_state.voice_mode == "flash":
+    max_products = 1
+elif st.session_state.voice_mode == "urgent":
+    max_products = 2
+else:
+    max_products = 5
+
+for idx, product in enumerate(voice_results[:max_products], 1):
+    # Affiche seulement les N premiers
+```
+
+FLUX UTILISATEUR:
+───────────────────────────────────────────────────────────────────────────────
+
+AVANT (INCOHÉRENT):
+  Mode: "flash" (1 produit)
+  1. Utilisateur demande: "Produits pour la grippe"
+  2. Panel affiche: 1 produit ✓
+  3. Assistant vocal dit: "Je recommande 5 produits..."
+     - Paracetamol pour...
+     - Ibuprofène pour...
+     - Etc. ✗ INCOHÉRENT!
+
+APRÈS (COHÉRENT):
+  Mode: "flash" (1 produit)
+  1. Utilisateur demande: "Produits pour la grippe"
+  2. Limited_results = [produit #1] (engine.recommend retourna 5, limité à 1)
+  3. Panel affiche: 1 produit ✓
+  4. Assistant vocal avec 1 produit uniquement
+     - "Je recommande ce produit pour la grippe..." ✓ COHÉRENT!
+
+COMMENT VÉRIFIER QUE C'EST FIXÉ:
+───────────────────────────────────────────────────────────────────────────────
+
+SETUP:
+  • Ouvrir Streamlit
+  • Aller à Voice Assistant
+  • Dans la sidebar: Configuration → Voice Mode
+
+TEST 1 - MODE FLASH (1 produit):
+  • Changez Voice Mode = "flash"
+  • Dites: "J'ai la grippe"
+  • Panel doit afficher: 1 produit
+  • Assistant vocal doit dire: "Je recommande ce produit..." (singulier)
+  • ✓ DOIT PARLER DE SEULEMENT 1 PRODUIT
+
+TEST 2 - MODE URGENT (2 produits):
+  • Changez Voice Mode = "urgent"
+  • Dites: "J'ai mal à la tête"
+  • Panel doit afficher: 2 produits
+  • Assistant vocal doit dire: "Voici 2 options..." (mentionne 2-3 produits MAX)
+  • ✓ DOIT PARLER DE 2 PRODUITS
+
+TEST 3 - MODE NORMAL (5 produits):
+  • Changez Voice Mode = "normal"
+  • Dites: "Produits pour la gorge"
+  • Panel doit afficher: jusqu'à 5 produits
+  • Assistant vocal peut mentionner plusieurs options
+  • ✓ DOIT PARLER DE 3-5 PRODUITS
+
+TEST 4 - CHANGEMENT DE MODE:
+  • Lancez en mode "normal" → demandez produit
+  • Panel affiche 5, assistant recommande multiple
+  • Changez à "flash"
+  • Dites: "Les autres options?"
+  • Panel affiche 1, assistant adapte réponse
+  • ✓ RÉPONSE DOIT S'ADAPTER
+
+IMPACT:
+───────────────────────────────────────────────────────────────────────────────
+✅ Cohérence panel ↔ chatbot
+✅ Meilleure UX selon priorité (urgent=rapide, normal=info complète)
+✅ Aucun changement à l'engine de recherche
+✅ Performance identique
+
+DÉPANNAGE:
+───────────────────────────────────────────────────────────────────────────────
+
+Si panel montre 3 mais assistant en parle 5:
+  → Vérifier que limit_by_mode() est appelé AVANT generate_llm_response()
+  → Confirmer que voice_mode est correctement stocké en session
+
+Si mode change mais results ne se mettent pas à jour:
+  → Vérifier que limit_by_mode() utilise st.session_state.voice_mode courant
+  → S'assurer que st.rerun() n'est pas appelé avant la limitation
+
+FICHIERS MODIFIÉS:
+───────────────────────────────────────────────────────────────────────────────
+• frontendstreamlit/pages/3_BO3_recommendation.py (4 modifications):
+  - limit_by_mode() method (nouvelles lignes)
+  - Call avant new search LLM
+  - Call avant follow-up LLM
+  - Session state init pour voice_mode
+═══════════════════════════════════════════════════════════════════════════════
