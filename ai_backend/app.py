@@ -84,9 +84,10 @@ def _pdf_bytes_from_bo5(
 ) -> bytes:
 	from fpdf import FPDF
 	import re
+	from pathlib import Path
 
 	pdf = FPDF(format="A4", unit="mm")
-	pdf.set_margins(8, 8, 8)
+	pdf.set_margins(10, 10, 10)
 	pdf.set_auto_page_break(auto=True, margin=10)
 	pdf.add_page()
 
@@ -109,6 +110,51 @@ def _pdf_bytes_from_bo5(
 	def set_font(f: tuple[str, str, int]) -> None:
 		family, style, size = f
 		pdf.set_font(family, style, size)
+
+	def _logo_path() -> str | None:
+		# Configurable logo path (recommended: PNG). If missing, we skip the logo.
+		custom = os.environ.get("BO5_PDF_LOGO_PATH")
+		if custom and os.path.exists(custom):
+			return custom
+
+		assets_dir = Path(__file__).parent / "assets"
+		candidates = [
+			"ava_logo.png",
+			"ava_logo.jpg",
+			"ava_logo.jpeg",
+			"vital_logo.png",
+			"vital_logo.jpg",
+			"vital_logo.jpeg",
+			"logo_vital.png",
+			"logo_vital.jpg",
+			"logo_vital.jpeg",
+			"vital.png",
+			"vital.jpg",
+			"vital.jpeg",
+		]
+		for name in candidates:
+			p = assets_dir / name
+			if p.exists():
+				return str(p)
+		return None
+
+	def _try_add_logo() -> float:
+		"""Add logo and return consumed vertical space (mm)."""
+		logo = _logo_path()
+		if not logo:
+			return 0.0
+
+		try:
+			# Centered logo.
+			logo_w = 44
+			x = (pdf.w - logo_w) / 2
+			y = pdf.get_y()
+			pdf.image(logo, x=x, y=y, w=logo_w)
+			# Reserve enough vertical space so the title doesn't touch the logo.
+			return 30.0
+		except Exception:
+			# If image loading fails (missing Pillow, invalid file, etc.), keep PDF generation working.
+			return 0.0
 
 	def safe_text(text: str) -> str:
 		"""Make text safe for fpdf2 layout.
@@ -133,11 +179,33 @@ def _pdf_bytes_from_bo5(
 		# Break long sequences with no whitespace to avoid overflow.
 		return re.sub(rf"\S{{{max_token_len + 1},}}", _break_token, text)
 
+	def strip_markdown(text: str) -> str:
+		if not text:
+			return ""
+		text = str(text)
+		# Remove common markdown tokens while preserving line breaks.
+		text = re.sub(r"^\s{0,3}#{1,6}\s+", "", text, flags=re.MULTILINE)
+		text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
+		text = re.sub(r"\*(.*?)\*", r"\1", text)
+		text = re.sub(r"`([^`]*)`", r"\1", text)
+		return text
+
+	def summarize_analysis(text: str, max_lines: int = 6, max_chars: int = 650) -> str:
+		clean = strip_markdown(text).strip()
+		if not clean:
+			return ""
+		lines = [l.strip(" -\t") for l in clean.split("\n") if l.strip()]
+		picked = lines[:max_lines]
+		summary = "\n".join(picked).strip()
+		if len(summary) > max_chars:
+			summary = summary[: max_chars - 1].rstrip() + "…"
+		return summary
+
 	def h2(title: str) -> None:
 		set_font(font_bold)
 		pdf.set_text_color(47, 116, 142)
 		pdf.set_x(pdf.l_margin)
-		pdf.multi_cell(0, 6, safe_text(title))
+		pdf.multi_cell(0, 7, safe_text(title))
 		pdf.set_text_color(0, 0, 0)
 
 	def p(text: str) -> None:
@@ -152,25 +220,62 @@ def _pdf_bytes_from_bo5(
 		pdf.multi_cell(0, 4, safe_text(text))
 		pdf.set_text_color(0, 0, 0)
 
-	h2("RAPPORT BO5")
-	small("Analyse intelligente de visite médicale (React + API)")
+	def centered_title(text: str) -> None:
+		set_font((font_bold[0], font_bold[1], 16))
+		pdf.set_text_color(47, 116, 142)
+		pdf.cell(0, 9, safe_text(text), ln=1, align="C")
+		pdf.set_text_color(0, 0, 0)
+
+	def centered_subtitle(text: str) -> None:
+		set_font(font_small)
+		pdf.set_text_color(32, 170, 153)
+		pdf.cell(0, 5, safe_text(text), ln=1, align="C")
+		pdf.set_text_color(0, 0, 0)
+
+	def draw_kv_table(rows: list[tuple[str, str]]) -> None:
+		"""Clean 2-column table.
+
+		We intentionally omit the header row (it can look odd and cause clipping depending
+		on fonts). This keeps the PDF more aesthetic and robust.
+		"""
+		epw = getattr(pdf, "epw", (pdf.w - pdf.l_margin - pdf.r_margin))
+		label_w = round(epw * 0.32, 2)
+		value_w = epw - label_w
+		row_h = 8
+		pdf.set_draw_color(32, 170, 153)
+		for idx, (k, v) in enumerate(rows):
+			bg = (244, 251, 255) if idx % 2 == 0 else (255, 255, 255)
+			pdf.set_fill_color(*bg)
+			pdf.set_x(pdf.l_margin)
+			set_font((font_bold[0], font_bold[1], 10))
+			pdf.set_text_color(47, 116, 142)
+			pdf.cell(label_w, row_h, safe_text(k), border=1, align="L", fill=True)
+			set_font(font_regular)
+			pdf.set_text_color(0, 0, 0)
+			pdf.cell(value_w, row_h, safe_text(v), border=1, align="L", fill=True, ln=1)
+
+	# Header
+	space = _try_add_logo()
+	if space:
+		pdf.ln(space)
+		pdf.ln(2)
+
+	centered_title("RAPPORT")
+	centered_subtitle("Laboratoires VITAL")
 	set_font(font_small)
-	pdf.set_x(pdf.l_margin)
-	pdf.multi_cell(
-		0,
-		4,
-		safe_text(f"Date: {datetime.now().strftime('%d/%m/%Y %H:%M')} | Type: {rapport_type}"),
-	)
+	pdf.set_text_color(47, 116, 142)
+	pdf.cell(0, 5, safe_text(f"{datetime.now().strftime('%d/%m/%Y %H:%M')}  •  {rapport_type}"), ln=1, align="C")
+	pdf.set_text_color(0, 0, 0)
 	if doctor_name or delegate_name:
-		pdf.set_x(pdf.l_margin)
-		pdf.multi_cell(
-			0,
-			4,
-			safe_text(
-				f"Médecin: {doctor_name or '-'} | Délégué: {delegate_name or '-'}"
-			),
-		)
-	pdf.ln(2)
+		set_font(font_small)
+		pdf.set_text_color(47, 116, 142)
+		pdf.cell(0, 5, safe_text(f"Médecin: {doctor_name or '-'}  •  Délégué: {delegate_name or '-'}"), ln=1, align="C")
+		pdf.set_text_color(0, 0, 0)
+	# Separator line
+	pdf.set_draw_color(32, 170, 153)
+	pdf.set_line_width(0.4)
+	pdf.line(pdf.l_margin, pdf.get_y() + 2, pdf.w - pdf.r_margin, pdf.get_y() + 2)
+	pdf.ln(6)
 
 	visit_score = result.get("visit_score")
 	sentiment = result.get("predicted_sentiment")
@@ -179,17 +284,14 @@ def _pdf_bytes_from_bo5(
 	spec = result.get("medical_specialty")
 
 	h2("Métriques")
-	p(
-		"\n".join(
-			[
-				f"Score visite: {visit_score}",
-				f"Sentiment: {sentiment}",
-				f"Intérêt: {interest}",
-				f"Langue: {lang}",
-				f"Spécialité: {spec}",
-			]
-		)
-	)
+	rows = [
+		("Score visite", str(visit_score) if visit_score is not None else "—"),
+		("Sentiment", str(sentiment) if sentiment is not None else "—"),
+		("Intérêt", str(interest) if interest is not None else "—"),
+		("Langue", str(lang) if lang is not None else "—"),
+		("Spécialité", str(spec) if spec is not None else "—"),
+	]
+	draw_kv_table(rows)
 	pdf.ln(2)
 
 	h2("Dialogue")
@@ -198,7 +300,13 @@ def _pdf_bytes_from_bo5(
 
 	h2("Analyse")
 	analysis = str(result.get("analysis") or "")
+	summary = summarize_analysis(analysis)
+	if summary:
+		small("Résumé")
+		p(summary)
+		pdf.ln(1)
 	if analysis.strip():
+		small("Détails")
 		p(analysis)
 	else:
 		p("(Aucune analyse générée)")
@@ -242,7 +350,7 @@ def bo5_pdf(payload: BO5PdfRequest) -> Response:
 			doctor_name=payload.doctor_name,
 			delegate_name=payload.delegate_name,
 		)
-		filename = f"bo5_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+		filename = f"report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
 		return Response(
 			content=pdf_bytes,
 			media_type="application/pdf",

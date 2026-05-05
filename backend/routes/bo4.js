@@ -98,7 +98,7 @@ router.post("/email", async (req, res) => {
   return res.json({ success: true, emailContent: stdout });
 });
 
-// ── POST /api/bo4/improve — NLP correction ────────────────────────────────────
+// ── POST /api/bo4/improve — Autocorrect ────────────────────────────────────
 router.post("/improve", async (req, res) => {
   const { caption, language } = req.body;
 

@@ -328,7 +328,7 @@ export function MarketingIntelligence() {
                 <button onClick={handleGenerateCaption} disabled={captionLoading||!productName.trim()} className={btnPrimary}>
                   {captionLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Generating...</>:<><Sparkles className="w-4 h-4"/>Generate Caption</>}
                 </button>
-                {generatedCaption&&<button onClick={handleImproveCaption} disabled={nlpLoading} className={btnNlp}>{nlpLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Correcting...</>:<><Wand2 className="w-4 h-4"/>NLP Correction</>}</button>}
+                {generatedCaption&&<button onClick={handleImproveCaption} disabled={nlpLoading} className={btnNlp}>{nlpLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Correcting...</>:<><Wand2 className="w-4 h-4"/>Autocorrect</>}</button>}
                 {generatedCaption&&<button onClick={()=>copyText(generatedCaption,setCaptionCopied)} className={btnSecondary}><Copy className="w-4 h-4"/>{captionCopied?'Copied!':'Copy'}</button>}
               </div>
             </div>
@@ -475,7 +475,7 @@ export function MarketingIntelligence() {
                 <button onClick={handleGenerateEmail} disabled={emailLoading||!emailProduct.trim()} className={btnPrimary}>
                   {emailLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Generating...</>:<><Mail className="w-4 h-4"/>Generate Email</>}
                 </button>
-                {generatedEmail&&<button onClick={handleImproveEmail} disabled={emailNlpLoading} className={btnNlp}>{emailNlpLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Correcting...</>:<><Wand2 className="w-4 h-4"/>NLP Correction</>}</button>}
+                {generatedEmail&&<button onClick={handleImproveEmail} disabled={emailNlpLoading} className={btnNlp}>{emailNlpLoading?<><Loader2 className="w-4 h-4 animate-spin"/>Correcting...</>:<><Wand2 className="w-4 h-4"/>Autocorrect</>}</button>}
                 {generatedEmail&&<button onClick={()=>copyText(generatedEmail,setEmailCopied)} className={btnSecondary}><Copy className="w-4 h-4"/>{emailCopied?'Copied!':'Copy'}</button>}
               </div>
               {/* ── Bouton Envoyer séparé ── */}

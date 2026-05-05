@@ -86,7 +86,26 @@ const REPORT_TYPES = [
 
 function getApiBaseUrl(): string {
   const fromEnv = (import.meta as any).env?.VITE_AI_BACKEND_URL;
-  return (typeof fromEnv === 'string' && fromEnv.trim()) ? fromEnv.trim() : 'http://localhost:8000';
+  // If not provided, default to same-origin so Vite proxy can route:
+  //   /api/bo5/* -> http://127.0.0.1:8000
+  const raw = (typeof fromEnv === 'string' && fromEnv.trim()) ? fromEnv.trim() : '';
+  return raw.endsWith('/') ? raw.slice(0, -1) : raw;
+}
+
+async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (e: any) {
+    const base = getApiBaseUrl();
+    const baseLabel = base || '(via Vite proxy: /api/bo5 → http://127.0.0.1:8000)';
+    const hint = [
+      `❌ Impossible d'appeler l'API: ${url}`,
+      `Vérifie que le backend FastAPI tourne et répond sur ${baseLabel}.`,
+      `Si tu utilises un autre port/host, configure VITE_AI_BACKEND_URL puis redémarre Vite.`,
+      `Détail navigateur: ${e?.message || String(e)}`,
+    ].join('\n');
+    throw new Error(hint);
+  }
 }
 
 async function extractDialogueFromFile(file: File): Promise<string> {
@@ -94,7 +113,7 @@ async function extractDialogueFromFile(file: File): Promise<string> {
   const formData = new FormData();
   formData.append('file', file);
 
-  const resp = await fetch(`${apiBase}/api/bo5/extract-text`, {
+  const resp = await safeFetch(`${apiBase}/api/bo5/extract-text`, {
     method: 'POST',
     body: formData,
   });
@@ -115,7 +134,7 @@ async function analyzeBo5(params: {
 }): Promise<Bo5Result> {
   const apiBase = getApiBaseUrl();
 
-  const resp = await fetch(`${apiBase}/api/bo5/analyze`, {
+  const resp = await safeFetch(`${apiBase}/api/bo5/analyze`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -185,7 +204,7 @@ async function downloadBo5Pdf(params: {
 }): Promise<void> {
   const apiBase = getApiBaseUrl();
   const resultTrimmed = trimResultForPdf(params.result);
-  const resp = await fetch(`${apiBase}/api/bo5/pdf`, {
+  const resp = await safeFetch(`${apiBase}/api/bo5/pdf`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -206,7 +225,7 @@ async function downloadBo5Pdf(params: {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `bo5_report_${new Date().toISOString().replace(/[:.]/g, '-')}.pdf`;
+  a.download = `report_${new Date().toISOString().replace(/[:.]/g, '-')}.pdf`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -219,7 +238,7 @@ async function saveBo5ToCrm(params: {
 }): Promise<{ success: boolean; message?: string; visit_id?: string; report_id?: string }> {
   const apiBase = getApiBaseUrl();
   const resultTrimmed = trimResultForCrm(params.result);
-  const resp = await fetch(`${apiBase}/api/bo5/save-to-crm`, {
+  const resp = await safeFetch(`${apiBase}/api/bo5/save-to-crm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -244,6 +263,8 @@ export function BO5() {
   const [topK, setTopK] = useState(5);
   const [dialogue, setDialogue] = useState(EXAMPLES[selectedExample]);
 
+  const isDev = Boolean((import.meta as any).env?.DEV);
+
   const [isExtracting, setIsExtracting] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSavingCrm, setIsSavingCrm] = useState(false);
@@ -254,6 +275,8 @@ export function BO5() {
 
   const [doctorName, setDoctorName] = useState('');
   const [delegateName, setDelegateName] = useState('');
+
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const objections = result?.objections || [];
 
@@ -386,9 +409,11 @@ export function BO5() {
       <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg">
         <div className="flex items-center justify-between gap-6 flex-wrap">
           <div>
-            <h1 className="text-2xl font-semibold text-[#2F748E] mb-2">BO5 – Reporting (Connected)</h1>
-            <p className="text-[#20AA99] font-medium">Uses the same LLM+RAG logic as Streamlit BO5</p>
-            <p className="text-xs text-[#2F748E]/60 mt-1">API: {getApiBaseUrl()}</p>
+            <h1 className="text-2xl font-semibold text-[#2F748E] mb-1">Reporting</h1>
+            <p className="text-sm text-[#2F748E]/70">Générez un rapport à partir d’un dialogue ou d’un fichier.</p>
+            {isDev ? (
+              <p className="text-xs text-[#2F748E]/60 mt-1">API: {getApiBaseUrl() || 'Vite proxy (/api/bo5)'}</p>
+            ) : null}
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -398,7 +423,7 @@ export function BO5() {
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `bo5_report_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+                a.download = `report_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
                 a.click();
                 URL.revokeObjectURL(url);
               }}
@@ -459,16 +484,61 @@ export function BO5() {
             <div className="bg-white/80 backdrop-blur-xl rounded-xl p-6">
               <div className="text-center mb-4">
                 <div className="w-32 h-32 mx-auto rounded-full bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-xl relative overflow-hidden ring-4 ring-white/20">
-                  <div className="absolute inset-0 bg-[#20AA99]/20 blur-2xl animate-pulse"></div>
+                  <div className="absolute inset-0 bg-[#20AA99]/20 blur-2xl"></div>
                   <img src={avaDoctorImage} alt="Dr. AVA" className="w-full h-full object-cover object-top" />
                 </div>
-                <p className="text-[#2F748E] font-semibold mt-3">AVA BO5 Analyzer</p>
-                <p className="text-[#20AA99] text-xs">RAG + Groq + ML</p>
+                <p className="text-[#2F748E] font-semibold mt-3">Importer un fichier</p>
+                <p className="text-[#2F748E]/70 text-xs">PDF ou JSON</p>
               </div>
 
-              <div className="relative bg-[#F4FBFF] rounded-lg p-4 border border-[#20AA99]/20">
-                <div className="absolute -top-2 left-1/2 -translate-x-1/2 w-0 h-0 border-l-8 border-r-8 border-b-8 border-transparent border-b-[#F4FBFF]"></div>
-                <p className="text-sm text-[#2F748E]">"Paste a dialogue or upload a PDF/JSON, then generate the report."</p>
+              <div
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFile(true);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFile(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFile(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFile(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) void onUpload(f);
+                }}
+                className={`border-2 border-dashed rounded-xl p-4 transition-colors ${
+                  isDraggingFile ? 'border-[#20AA99]/70 bg-[#F4FBFF]' : 'border-[#20AA99]/30 bg-white'
+                }`}
+              >
+                <label className="block cursor-pointer">
+                  <input
+                    type="file"
+                    accept="application/pdf,application/json,.pdf,.json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void onUpload(f);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                  <div className="flex items-center justify-center gap-2 text-[#2F748E]">
+                    <Upload className="w-4 h-4 text-[#20AA99]" />
+                    <span className="text-sm font-medium">
+                      {isExtracting ? 'Extraction…' : isDraggingFile ? 'Déposer le fichier ici' : 'Choisir un fichier'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#2F748E]/60 mt-1 text-center">
+                    Glisser-déposer ou cliquer • extraction côté serveur
+                  </p>
+                </label>
               </div>
             </div>
           </div>
@@ -552,26 +622,9 @@ export function BO5() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-[#2F748E]/60">Upload (PDF or JSON)</label>
-              <div className="flex items-center gap-3">
-                <label className="flex-1 border-2 border-dashed border-[#20AA99]/30 rounded-lg p-3 text-center hover:bg-[#F4FBFF] transition-colors cursor-pointer">
-                  <input
-                    type="file"
-                    accept="application/pdf,application/json,.pdf,.json"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void onUpload(f);
-                      e.currentTarget.value = '';
-                    }}
-                  />
-                  <div className="flex items-center justify-center gap-2 text-[#2F748E]">
-                    <Upload className="w-4 h-4 text-[#20AA99]" />
-                    <span className="text-sm font-medium">{isExtracting ? 'Extracting…' : 'Choose file'}</span>
-                  </div>
-                  <p className="text-xs text-[#2F748E]/60 mt-1">Extracts text server-side</p>
-                </label>
-              </div>
+              <p className="text-xs text-[#2F748E]/60">
+                Astuce: vous pouvez aussi coller un dialogue directement ci-dessus.
+              </p>
             </div>
           </div>
 
@@ -658,7 +711,7 @@ export function BO5() {
           <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-6 border border-[#20AA99]/10 shadow-lg">
             <div className="flex items-center gap-2 mb-4">
               <FileText className="w-5 h-5 text-[#20AA99]" />
-              <h3 className="text-lg font-semibold text-[#2F748E]">AI-Generated BO5 Report</h3>
+              <h3 className="text-lg font-semibold text-[#2F748E]">AI-Generated Report</h3>
             </div>
 
             {result?.analysis ? (
@@ -719,7 +772,7 @@ export function BO5() {
             ) : (
               <div className="p-8 rounded-lg bg-[#F4FBFF] border border-[#20AA99]/20 text-center">
                 <MessageSquare className="w-12 h-12 mx-auto text-[#20AA99]/40 mb-3" />
-                <p className="text-[#2F748E]/60">Generate a report to see the BO5 analysis</p>
+                <p className="text-[#2F748E]/60">Generate a report to see the analysis</p>
               </div>
             )}
           </div>

@@ -24,7 +24,7 @@ const navigation = [
       { name: 'Commercial Interaction', href: '/commercial', icon: Briefcase },
       { name: 'Marketing AI', href: '/marketing', icon: Sparkles },
       { name: 'Visit Intelligence', href: '/visit-intelligence', icon: FileText },
-      { name: 'BO5 Reporting', href: '/bo5', icon: FileText },
+      { name: 'Reporting', href: '/bo5', icon: FileText },
 
     ],
   },

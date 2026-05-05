@@ -25,6 +25,11 @@ export default defineConfig({
   // 🔥 BO4 (IMPORTANT : connexion React → backend Node)
   server: {
     proxy: {
+      // BO5 (FastAPI)
+      '/api/bo5': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
       '/api': {
         target: 'http://localhost:5000',
         changeOrigin: true,
