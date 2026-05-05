@@ -30,6 +30,23 @@ import edge_tts
 from dotenv import load_dotenv
 
 load_dotenv()
+# Ensure HF token environment vars are set for model downloads (if provided)
+hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACEHUB_API_TOKEN") or os.environ.get("HF_HUB_TOKEN")
+if hf_token:
+    os.environ["HF_TOKEN"] = hf_token
+    os.environ["HUGGINGFACEHUB_API_TOKEN"] = hf_token
+    os.environ["HF_HUB_TOKEN"] = hf_token
+    print("[INFO] HF token loaded from environment")
+else:
+    print("[WARN] HF token not found in environment; model downloads may be rate-limited")
+
+# Startup environment quick-check
+print("--- STARTUP: ENVIRONMENT CHECK ---")
+for key in ("GROQ_API_KEY", "DID_API_KEY", "ELEVEN_LABS_API_KEY"):
+    print(f"{key}: {'OK' if os.environ.get(key) else 'MISSING'}")
+did_src = os.environ.get("DID_SOURCE_URL") or os.environ.get("DID_SRC") or ""
+print(f"DID_SOURCE_URL: {did_src or 'NOT SET'}")
+print("----------------------------------")
 
 # Import Smart Detector
 try:
@@ -43,7 +60,7 @@ except ImportError:
 # CONFIGURATION
 # ============================================================================
 
-CHROMA_PATH = "C:/Users/elkou/OneDrive/Bureau/AVA/ai_backend/rag/chroma_db"
+CHROMA_PATH = os.path.join(os.path.dirname(__file__), "chroma_db")
 COLLECTION_NAME = "products"
 EMBEDDING_MODEL = "BAAI/bge-m3"
 TOP_K_RETRIEVAL = 40  # Increased for better recall with BGE-M3
@@ -53,9 +70,10 @@ FINAL_TOP_K = 5
 # - 45% for English terms (back pain, hair loss) with semantic matching
 MIN_SCORE_THRESHOLD = 0.15  # Lowered significantly to guarantee 5 products are returned in normal mode
 
-# Data paths
-PRODUCTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\parapharmacie_vital_final_v2.json"
-SCRIPTS_JSON_PATH = "C:\\Users\\elkou\\OneDrive\\Bureau\\AVA\\ai_backend\\data\\scripts_top_sellers.json"
+# Data paths - use relative paths for cross-user compatibility
+CHROMA_PATH = os.path.join(os.path.dirname(__file__), "chroma_db")
+PRODUCTS_JSON_PATH = os.path.join(os.path.dirname(__file__), "../../data/parapharmacie_vital_final_v2.json")
+SCRIPTS_JSON_PATH = os.path.join(os.path.dirname(__file__), "../../data/scripts_top_sellers.json")
 
 # SCORING WEIGHTS - AI-FIRST OVERHAUL (100% Accuracy for Synonyms)
 SCORING_WEIGHTS = {
@@ -151,9 +169,9 @@ class MedicalRecommendationEngine:
         self.bm25_index = None
         self.bm25_docs = []
         
-        # Initialize components
-        self._init_chroma()
+        # Initialize components (embeddings must load before chroma ingestion)
         self._init_embeddings()
+        self._init_chroma()
         self._init_bm25()
         
         self.use_groq = True
@@ -253,11 +271,109 @@ class MedicalRecommendationEngine:
     def _init_chroma(self):
         try:
             self.client = chromadb.PersistentClient(path=CHROMA_PATH)
-            self.collection = self.client.get_collection(COLLECTION_NAME)
-            self._initialized = True
-            print(f"[OK] ChromaDB: {self.collection.count()} products")
+            # Try to get existing collection; if it doesn't exist, create it
+            try:
+                self.collection = self.client.get_collection(COLLECTION_NAME)
+            except Exception:
+                try:
+                    # create_collection may have different signatures depending on chromadb version
+                    self.collection = self.client.create_collection(name=COLLECTION_NAME)
+                    print(f"[INFO] ChromaDB: Created collection '{COLLECTION_NAME}'")
+                except Exception as e_create:
+                    print(f"[ERROR] ChromaDB: failed to create collection: {e_create}")
+                    self.collection = None
+
+            if self.collection is not None:
+                try:
+                    count = self.collection.count()
+                except Exception:
+                    count = 0
+                self._initialized = True
+                print(f"[OK] ChromaDB: {count} products")
+
+                # If collection is empty, attempt to ingest products from local DB
+                if count == 0 and self.products_db:
+                    try:
+                        print(f"[INFO] ChromaDB collection empty — ingesting {len(self.products_db)} products...")
+                        # Build sanitized lists, only include non-empty documents
+                        ids = []
+                        metadatas = []
+                        documents = []
+                        def _field_to_text(value):
+                            if value is None:
+                                return ""
+                            if isinstance(value, dict):
+                                return ' '.join(str(v) for v in value.values() if v is not None)
+                            if isinstance(value, list):
+                                return ' '.join(str(v) for v in value if v is not None)
+                            return str(value)
+
+                        seq_id = 0
+                        for pname, pdata in self.products_db.items():
+                            indications_text = _field_to_text(pdata.get('indications'))
+                            compositions_text = _field_to_text(pdata.get('compositions'))
+                            doc_text = ' '.join(filter(None, [str(pname), indications_text, compositions_text])).strip()
+                            if not doc_text:
+                                continue
+                            ids.append(str(seq_id))
+                            meta = {"name": pname}
+                            if pdata.get('gamme'):
+                                meta['brand'] = str(pdata.get('gamme'))
+                            metadatas.append(meta)
+                            documents.append(doc_text)
+                            seq_id += 1
+
+                        # Encode embeddings in batches, retry per-document on failure
+                        embeddings = []
+                        batch_size = 64
+                        for i in range(0, len(documents), batch_size):
+                            batch_docs = documents[i:i+batch_size]
+                            try:
+                                batch_emb = self.model.encode(batch_docs)
+                                if hasattr(batch_emb, 'tolist'):
+                                    batch_emb = batch_emb.tolist()
+                                # Ensure each embedding is a list of floats
+                                for emb in batch_emb:
+                                    if emb is None:
+                                        raise ValueError("None embedding")
+                                embeddings.extend(batch_emb)
+                            except Exception:
+                                # Fallback: encode documents one by one
+                                for doc in batch_docs:
+                                    try:
+                                        single = self.model.encode([doc])
+                                        if hasattr(single, 'tolist'):
+                                            single = single.tolist()
+                                        emb = single[0] if isinstance(single, (list, tuple, np.ndarray)) else single
+                                        if emb is None:
+                                            raise Exception("None embedding")
+                                        embeddings.append(emb)
+                                    except Exception as e_single:
+                                        print(f"[WARN] Failed to encode document for '{doc[:30]}...': {e_single}")
+
+                        # Ensure lengths match before adding
+                        if not (len(ids) == len(metadatas) == len(documents) == len(embeddings)):
+                            print(f"[ERROR] Ingestion length mismatch ids:{len(ids)} metas:{len(metadatas)} docs:{len(documents)} embeds:{len(embeddings)}")
+                        else:
+                            try:
+                                self.collection.add(ids=ids, metadatas=metadatas, documents=documents, embeddings=embeddings)
+                            except TypeError:
+                                try:
+                                    self.collection.add(documents=documents, metadatas=metadatas, ids=ids, embeddings=embeddings)
+                                except Exception as e_add2:
+                                    print(f"[WARN] Chroma add failed: {e_add2}")
+
+                            try:
+                                new_count = self.collection.count()
+                            except Exception:
+                                new_count = len(ids)
+                            print(f"[OK] ChromaDB ingestion complete: {new_count} products")
+                    except Exception as e_ingest:
+                        print(f"[ERROR] Chroma ingestion failed: {e_ingest}")
+            else:
+                print("[WARN] ChromaDB collection unavailable, falling back to BM25-only search")
         except Exception as e:
-            print(f"[ERROR] ChromaDB: {e}")
+            print(f"[ERROR] ChromaDB init error: {e}")
     
     def _init_embeddings(self):
         try:

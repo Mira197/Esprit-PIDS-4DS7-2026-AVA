@@ -24,11 +24,7 @@ const navigation = [
       { name: 'Commercial Interaction', href: '/commercial', icon: Briefcase },
       { name: 'Marketing AI', href: '/marketing', icon: Sparkles },
       { name: 'Visit Intelligence', href: '/visit-intelligence', icon: FileText },
-<<<<<<< HEAD
       { name: 'Reporting', href: '/bo5', icon: FileText },
-
-=======
->>>>>>> origin/farah
     ],
   },
   {

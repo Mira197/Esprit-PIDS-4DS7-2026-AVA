@@ -6,10 +6,12 @@ from datetime import datetime
 from typing import Any
 
 import requests
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+
+from ai_backend.rag.query.query_bo3_medical import get_engine, VoiceAssistant, generate_results_pdf, generate_prescription_pdf
 
 
 class BO5AnalyzeRequest(BaseModel):
@@ -44,30 +46,17 @@ allowed_origins = [
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],   # 🔥 autoriser tout
-    allow_credentials=False,  # 🔥 IMPORTANT
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import List, Optional, Dict, Any
-import tempfile
-import os
-import json
-import re
-from fastapi.responses import Response
-
-from rag.query.query_bo3_medical import get_engine, VoiceAssistant, generate_results_pdf, generate_prescription_pdf
-
-app = FastAPI(title="AVATAR Medical API", version="1.0.0")
-
-# Setup CORS to allow the React frontend to communicate with this API
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # In production, specify your frontend origin
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# Simple favicon endpoint to avoid browser 404 noise
+@app.get("/favicon.ico")
+def favicon() -> Response:
+    return Response(status_code=204)
 
 
 @app.get("/health")
@@ -474,12 +463,17 @@ async def bo5_extract_text(file: UploadFile = File(...)) -> dict[str, str]:
 		raise HTTPException(status_code=400, detail=f"Failed to extract text: {exc}") from exc
 
 # Initialize singletons
+engine = None
+ava = None
+
 try:
     engine = get_engine()
     ava = VoiceAssistant()
     print("[INIT] Engine and Voice Assistant initialized successfully.")
 except Exception as e:
     print(f"[INIT ERROR] Failed to initialize engine or ava: {e}")
+    import traceback
+    traceback.print_exc()
 
 @app.get("/api/daily-reco")
 def get_daily_reco():
@@ -513,19 +507,26 @@ def health_check():
 
 @app.get("/api/voice/greet")
 def get_greeting(lang: str = "en"):
+    if ava is None:
+        raise HTTPException(status_code=503, detail="Voice Assistant not initialized. Please try again later.")
     greetings = {
         "en": "Hello, I am AVA, your clinical assistant. How can I help you today?",
         "fr": "Bonjour, je suis AVA, votre assistante clinique. Comment puis-je vous aider aujourd'hui ?",
         "ar": "مرحباً، أنا AVA، مساعدتك السريرية. كيف يمكنني مساعدتك اليوم؟"
     }
     msg = greetings.get(lang, greetings["en"])
-    tts_audio = ava.text_to_speech(msg, lang)
-    import base64
-    audio_b64 = base64.b64encode(tts_audio).decode('utf-8') if tts_audio else None
-    return {"text": msg, "audio_base64": audio_b64}
+    try:
+        tts_audio = ava.text_to_speech(msg, lang)
+        import base64
+        audio_b64 = base64.b64encode(tts_audio).decode('utf-8') if tts_audio else None
+        return {"text": msg, "audio_base64": audio_b64}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/stats")
 def get_stats():
+    if engine is None:
+        raise HTTPException(status_code=503, detail="Engine not initialized. Please try again later.")
     try:
         return engine.get_stats()
     except Exception as e:
@@ -533,6 +534,8 @@ def get_stats():
 
 @app.post("/api/search")
 def search_products(request: SearchRequest):
+    if engine is None:
+        raise HTTPException(status_code=503, detail="Engine not initialized. Please try again later.")
     try:
         results = engine.recommend(
             query=request.query,
@@ -848,6 +851,8 @@ def process_voice(
 
 @app.post("/api/feedback")
 def submit_feedback(request: FeedbackRequest):
+    if engine is None:
+        raise HTTPException(status_code=503, detail="Engine not initialized. Please try again later.")
     try:
         engine.add_feedback(request.product_name, request.is_helpful)
         return {"status": "Feedback received"}
