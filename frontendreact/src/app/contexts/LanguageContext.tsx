@@ -443,20 +443,27 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return typeof result === 'string' ? result : path;
   };
 
+  // Global queue to prevent concurrent rate-limiting from translation API
   const t_ai = async (text: string): Promise<string> => {
     if (!text || language === 'EN') return text;
     const cacheKey = `${language}:${text}`;
     if (translationCache[cacheKey]) return translationCache[cacheKey];
 
-    try {
-      const response = await apiService.translate(text, language);
-      const translatedText = response.translated_text || text;
-      setTranslationCache(prev => ({ ...prev, [cacheKey]: translatedText }));
-      return translatedText;
-    } catch (err) {
-      console.warn("AI Translation failed", err);
-      return text;
-    }
+    return new Promise((resolve) => {
+      (window as any)._translationQueue = ((window as any)._translationQueue || Promise.resolve()).then(async () => {
+        try {
+          const response = await apiService.translate(text, language);
+          const translatedText = response.translated_text || text;
+          setTranslationCache(prev => ({ ...prev, [cacheKey]: translatedText }));
+          resolve(translatedText);
+        } catch (err) {
+          console.warn("AI Translation failed", err);
+          resolve(text);
+        }
+        // Small delay to respect rate limits
+        await new Promise(r => setTimeout(r, 250));
+      });
+    });
   };
 
   return (

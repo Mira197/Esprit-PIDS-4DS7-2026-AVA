@@ -40,6 +40,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogClose,
 } from "../../components/ui/dialog";
 import {
   Select,
@@ -49,6 +50,97 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { Slider } from "../../components/ui/slider";
+
+export function TranslatedProductName({ product }: { product: any }) {
+  const { language, t_ai } = useLanguage();
+  const [translated, setTranslated] = useState('');
+
+  useEffect(() => {
+    let baseName = product?.name || '';
+    let brand = product?.brand || '';
+    let hasBrand = false;
+
+    if (brand && baseName.toLowerCase().startsWith(brand.toLowerCase())) {
+      baseName = baseName.slice(brand.length).trim();
+      hasBrand = true;
+    }
+
+    if (language === 'AR' && baseName) {
+      t_ai(baseName).then(res => {
+        setTranslated(hasBrand ? `${res} ${brand}` : res);
+      });
+    } else {
+      setTranslated(baseName);
+    }
+  }, [product, language, t_ai]);
+
+  return <span dir={language === 'AR' ? 'rtl' : 'ltr'}>{translated}</span>;
+}
+
+const KNOWN_TERMS: Record<string, string> = {
+  'adulte': 'بالغ',
+  'femme enceinte': 'حامل',
+  'enfant': 'طفل',
+  'senior': 'كبار السن',
+  'gélule': 'كبسولة',
+  'capsule': 'كبسولة',
+  'sirop': 'شراب',
+  'crème': 'كريم',
+  'gel': 'جل',
+  'spray': 'بخاخ',
+  'huile': 'زيت',
+  'savon': 'صابون',
+  'gouttes': 'قطرات',
+  'sachet': 'كيس',
+  'général': 'عام',
+};
+
+export function AiText({ text }: { text: string | string[] }) {
+  const { language, t_ai } = useLanguage();
+  const [translated, setTranslated] = useState<string>('');
+
+  useEffect(() => {
+    let rawText = '';
+    let needsApi = false;
+
+    if (language === 'AR' && text) {
+      // First, handle arrays or comma-separated strings
+      const isArrayLike = Array.isArray(text) || (typeof text === 'string' && text.includes(','));
+      
+      if (isArrayLike) {
+        const parts = Array.isArray(text) ? text : text.split(',');
+        const mapped = parts.map(t => {
+          const lower = t.trim().toLowerCase();
+          return KNOWN_TERMS[lower] || t.trim();
+        });
+        rawText = mapped.join('، ');
+        // If any element was NOT in known terms, we need API for the whole text or at least the missing parts
+        needsApi = mapped.some((m, i) => m === parts[i].trim() && !KNOWN_TERMS[parts[i].trim().toLowerCase()]);
+        if (needsApi) {
+            rawText = typeof text === 'string' ? text : text.join(', ');
+        }
+      } else {
+        const lower = (text as string).toLowerCase().trim();
+        if (KNOWN_TERMS[lower]) {
+          rawText = KNOWN_TERMS[lower];
+        } else {
+          rawText = text as string;
+          needsApi = true;
+        }
+      }
+
+      if (needsApi) {
+        t_ai(rawText).then(setTranslated).catch(() => setTranslated(rawText));
+      } else {
+        setTranslated(rawText);
+      }
+    } else {
+      setTranslated(Array.isArray(text) ? text.join(', ') : (text || ''));
+    }
+  }, [text, language, t_ai]);
+
+  return <span dir={language === 'AR' ? 'rtl' : 'ltr'}>{translated}</span>;
+}
 
 export function SimulationConfig() {
   const navigate = useNavigate();
@@ -85,6 +177,7 @@ export function SimulationConfig() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   // No longer fetch backend stats on mount; trending data comes from successful searches
 
@@ -103,7 +196,7 @@ export function SimulationConfig() {
     try {
       // Construct payload with all required SearchRequest fields
       const payload = {
-        query_req: query.trim(),
+        query: query.trim(),
         role: filters.role || "Pharmacist",
         mode: filters.mode || "normal",
         budget: Number(filters.budget) || 50,
@@ -185,10 +278,8 @@ export function SimulationConfig() {
   const handleFeedback = async (productName: string, isHelpful: boolean) => {
     try {
       await apiService.submitFeedback(productName, isHelpful);
-      toast.success("Thank you for your feedback!", {
-        duration: 2000,
-        icon: isHelpful ? '👍' : '👎',
-      });
+      setFeedbackMessage("Thank you for your feedback");
+      setTimeout(() => setFeedbackMessage(null), 2000);
     } catch (err) {
       console.error("Feedback submission failed", err);
     }
@@ -230,7 +321,7 @@ export function SimulationConfig() {
                 <Brain className="text-white" size={24} />
               </div>
               <div>
-                <h1 id="page-title" className="text-3xl font-black text-[#2F748E] tracking-tight">AVA <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#20AA99] to-[#8ABFA3]">CLINICAL</span></h1>
+                <h1 id="page-title" className="text-3xl font-black text-[#2F748E] tracking-tight">AVA <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#20AA99] to-[#8ABFA3]">{language === 'AR' ? 'السريرية' : 'CLINICAL'}</span></h1>
                 <p className="text-[#2F748E]/50 font-bold text-xs uppercase tracking-widest">{t('sim.medical_engine')}</p>
               </div>
             </div>
@@ -299,11 +390,7 @@ export function SimulationConfig() {
             </div>
 
             {/* Initial state: show neutral message before any search */}
-            {!hasSearched && (
-              <div className="mt-3 px-2">
-                <p className="text-sm text-muted-foreground">Enter a query and click Analyze to get recommendations.</p>
-              </div>
-            )}
+            {/* Removed the default message to respect text mode simplicity */}
 
             {/* No matches indicator (only after receiving backend response) */}
             {hasSearched && !isLoading && !error && results.length === 0 && (
@@ -495,9 +582,7 @@ export function SimulationConfig() {
               <div className="flex-1">
                 <div className="flex flex-wrap items-center gap-4 mb-6">
                   <h4 className="text-2xl font-black text-[#2F748E] group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-[#2F748E] group-hover:to-[#20AA99] transition-all duration-300">
-                    {product.name.toLowerCase().startsWith(product.brand?.toLowerCase() || '')
-                      ? product.name.slice(product.brand?.length || 0).trim()
-                      : product.name}
+                    <TranslatedProductName product={product} />
                   </h4>
                   <div className="flex items-center gap-1.5 px-4 py-1.5 bg-gradient-to-r from-[#20AA99] to-[#2F748E] rounded-full shadow-lg shadow-[#20AA99]/20">
                     <Sparkles size={12} className="text-white" />
@@ -508,7 +593,7 @@ export function SimulationConfig() {
                 <div className="flex flex-wrap items-center gap-4 text-sm mb-8">
                   <div className="flex items-center gap-2 px-4 py-2 bg-white rounded-2xl border border-slate-100 shadow-sm">
                     <Pill size={16} className="text-[#20AA99]" />
-                    <span className="font-bold text-[#2F748E] text-xs uppercase">{product.form || 'N/A'}</span>
+                    <span className="font-bold text-[#2F748E] text-xs uppercase"><AiText text={product.form || 'N/A'} /></span>
                   </div>
                   <div className="flex items-center gap-2 px-4 py-2 bg-white rounded-2xl border border-slate-100 shadow-sm">
                     <BriefcaseMedical size={16} className="text-[#2F748E]" />
@@ -516,7 +601,7 @@ export function SimulationConfig() {
                   </div>
                   <div className="flex items-center gap-2 px-4 py-2 bg-[#F4FBFF] rounded-2xl border border-[#20AA99]/10 shadow-sm">
                     <span className="text-[10px] font-black text-[#20AA99] opacity-40">TND</span>
-                    <span className="font-black text-[#20AA99]">{product.price || 'N/A'}</span>
+                    <span className="font-black text-[#20AA99]">{String(product.price || 'N/A').replace(' TND', '')}</span>
                   </div>
                 </div>
 
@@ -528,7 +613,7 @@ export function SimulationConfig() {
                       <Brain size={16} /> {t('sim.ai_analysis')}
                     </div>
                     <p className="text-base text-[#2F748E] leading-relaxed font-medium italic opacity-80">
-                      "{product.explanation}"
+                      "<AiText text={product.explanation} />"
                     </p>
                   </div>
                 </div>
@@ -540,10 +625,7 @@ export function SimulationConfig() {
                       <div className="w-1 h-1 rounded-full bg-blue-500" /> {t('sim.target_pop')}
                     </div>
                     <div className="text-sm text-[#2F748E] font-black flex flex-wrap gap-2">
-                      {Array.isArray(product.target_population)
-                        ? product.target_population.map((p: any, i: any) => <span key={i} className="px-3 py-1 bg-blue-50 rounded-lg text-blue-600 border border-blue-100/50">{p}</span>)
-                        : <span className="px-3 py-1 bg-blue-50 rounded-lg text-blue-600 border border-blue-100/50">{product.target_population || 'General'}</span>
-                      }
+                      <span className="px-3 py-1 bg-blue-50 rounded-lg text-blue-600 border border-blue-100/50"><AiText text={product.target_population || 'General'} /></span>
                     </div>
                   </div>
                   <div className="bg-white/60 p-5 rounded-3xl border border-white shadow-sm hover:border-[#20AA99]/10 transition-colors">
@@ -551,7 +633,7 @@ export function SimulationConfig() {
                       <div className="w-1 h-1 rounded-full bg-[#20AA99]" /> {t('sim.indications')}
                     </div>
                     <div className="text-sm text-[#2F748E] font-black truncate">
-                      {Array.isArray(product.indications) ? product.indications.join(', ') : product.indications}
+                      <AiText text={product.indications} />
                     </div>
                   </div>
                 </div>
@@ -611,9 +693,7 @@ export function SimulationConfig() {
                 </div>
                 <div>
                   <h2 className="text-3xl font-black text-[#2F748E] tracking-tight">
-                    {selectedProduct?.name?.toLowerCase().startsWith(selectedProduct?.brand?.toLowerCase() || '')
-                      ? selectedProduct.name.slice(selectedProduct.brand?.length || 0).trim()
-                      : selectedProduct?.name}
+                    {selectedProduct && <TranslatedProductName product={selectedProduct} />}
                   </h2>
                 </div>
               </div>
@@ -622,15 +702,15 @@ export function SimulationConfig() {
             <div className="space-y-8 relative z-10">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {[
-                  { label: t('modal.brand'), value: selectedProduct?.brand, icon: BriefcaseMedical, color: 'text-[#2F748E]' },
-                  { label: t('modal.price'), value: `${selectedProduct?.price} TND`, icon: Activity, color: 'text-[#20AA99]' },
-                  { label: t('modal.format'), value: selectedProduct?.form, icon: Pill, color: 'text-[#8ABFA3]' },
+                  { label: t('modal.brand'), value: selectedProduct?.brand, icon: BriefcaseMedical, color: 'text-[#2F748E]', isTranslated: false },
+                  { label: t('modal.price'), value: `${String(selectedProduct?.price || '').replace(' TND', '')} TND`, icon: Activity, color: 'text-[#20AA99]', isTranslated: false },
+                  { label: t('modal.format'), value: selectedProduct?.form, icon: Pill, color: 'text-[#8ABFA3]', isTranslated: true },
                 ].map((item, i) => (
                   <div key={i} className="bg-white/60 p-5 rounded-3xl border border-white shadow-sm">
                     <div className="text-[9px] font-black text-[#2F748E]/30 uppercase tracking-[0.2em] mb-2 flex items-center gap-2">
                       <item.icon size={12} className={item.color} /> {item.label}
                     </div>
-                    <div className="text-base font-black text-[#2F748E]">{item.value}</div>
+                    <div className="text-base font-black text-[#2F748E]">{item.isTranslated ? <AiText text={item.value || 'N/A'} /> : item.value}</div>
                   </div>
                 ))}
               </div>
@@ -642,9 +722,7 @@ export function SimulationConfig() {
                       <Activity size={18} className="text-[#20AA99]" /> {t('modal.detailed_indications')}
                     </h4>
                     <div className="text-sm text-[#2F748E]/70 bg-white/40 p-6 rounded-3xl border border-white leading-relaxed font-medium">
-                      {selectedProduct?.indications_detaillees?.length > 0
-                        ? selectedProduct.indications_detaillees.join(', ')
-                        : selectedProduct?.indications?.join(', ') || 'N/A'}
+                      <AiText text={selectedProduct?.indications_detaillees?.length > 0 ? selectedProduct.indications_detaillees : (selectedProduct?.indications || 'N/A')} />
                     </div>
                   </div>
 
@@ -656,7 +734,7 @@ export function SimulationConfig() {
                       {selectedProduct?.compositions?.map((comp: string, i: number) => (
                         <div key={i} className="flex items-center gap-3">
                           <div className="w-1.5 h-1.5 rounded-full bg-[#20AA99]" />
-                          {comp}
+                          <AiText text={comp} />
                         </div>
                       ))}
                     </div>
@@ -669,9 +747,7 @@ export function SimulationConfig() {
                       <AlertCircle size={18} /> {t('modal.contra')}
                     </h4>
                     <div className="text-sm text-red-700/80 leading-relaxed font-bold break-words max-h-[120px] overflow-y-auto scrollbar-hide pl-1">
-                      {selectedProduct?.contraindications?.length > 0
-                        ? selectedProduct.contraindications.join(', ')
-                        : t('modal.no_contra')}
+                      <AiText text={selectedProduct?.contraindications?.length > 0 ? selectedProduct.contraindications : t('modal.no_contra')} />
                     </div>
                   </div>
 
@@ -680,20 +756,23 @@ export function SimulationConfig() {
                       <Sparkles size={18} /> {t('modal.benefits_advice')}
                     </h4>
                     <div className="space-y-4">
-                      <p className="text-xs text-[#2F748E]/80 leading-relaxed"><span className="font-black uppercase tracking-wider text-[#20AA99]">{t('modal.benefits')}:</span> {selectedProduct?.benefits?.join(', ') || 'Optimizes general well-being.'}</p>
-                      <p className="text-xs text-[#2F748E]/80 leading-relaxed"><span className="font-black uppercase tracking-wider text-[#2F748E]">{t('modal.advice')}:</span> {selectedProduct?.advice || 'Follow the product leaflet.'}</p>
+                      <p className="text-xs text-[#2F748E]/80 leading-relaxed"><span className="font-black uppercase tracking-wider text-[#20AA99]">{t('modal.benefits')}:</span> <AiText text={selectedProduct?.benefits || 'Optimizes general well-being.'} /></p>
+                      <p className="text-xs text-[#2F748E]/80 leading-relaxed"><span className="font-black uppercase tracking-wider text-[#2F748E]">{t('modal.advice')}:</span> <AiText text={selectedProduct?.advice || 'Follow the product leaflet.'} /></p>
                     </div>
                   </div>
                 </div>
               </div>
 
               <div className="pt-10 border-t border-[#2F748E]/5 flex flex-col md:flex-row justify-end gap-4">
-                <button
-                  onClick={() => setIsDetailsOpen(false)}
-                  className="px-8 py-4 text-[#2F748E]/60 font-black uppercase tracking-[0.2em] text-[10px] hover:text-[#2F748E] transition-colors"
-                >
-                  {t('modal.close')}
-                </button>
+                <DialogClose asChild>
+                  <motion.button
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                    className="px-8 py-4 bg-slate-200 hover:bg-slate-300 text-[#2F748E] font-black uppercase tracking-[0.2em] text-sm rounded-xl border-2 border-[#2F748E] transition-all cursor-pointer shadow-md z-50 pointer-events-auto"
+                  >
+                    {t('modal.close')}
+                  </motion.button>
+                </DialogClose>
                 {filters.role === 'Doctor' && (
                   <motion.button
                     whileHover={{ scale: 1.05 }}
@@ -709,7 +788,25 @@ export function SimulationConfig() {
         </DialogContent>
       </Dialog>
       <DailyRecommendation />
+
+      {/* Feedback Message Popup */}
+      {feedbackMessage && (
+        <motion.div
+          initial={{ opacity: 0, y: 20, scale: 0.95 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 20, scale: 0.95 }}
+          transition={{ duration: 0.3 }}
+          className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 bg-white border-2 border-[#20AA99] rounded-2xl shadow-2xl shadow-[#20AA99]/20 p-6 flex items-center gap-4 max-w-sm"
+        >
+          <div className="w-12 h-12 rounded-full bg-[#20AA99]/10 flex items-center justify-center flex-shrink-0">
+            <Sparkles className="text-[#20AA99]" size={24} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <p className="text-base font-black text-[#20AA99] tracking-tight">{feedbackMessage}</p>
+            <p className="text-xs text-[#2F748E]/40 font-bold uppercase tracking-wider">Your input helps improve AVA</p>
+          </div>
+        </motion.div>
+      )}
     </main>
   );
 }
-

@@ -546,7 +546,7 @@ export function LiveSimulation() {
                         ? 'bg-gradient-to-br from-[#2F748E] to-[#20AA99] text-white rounded-tr-none'
                         : 'bg-white border border-[#20AA99]/10 text-[#2F748E] rounded-tl-none shadow-[0_4px_20px_rgba(32,170,153,0.04)]'
                       }`}>
-                      <p className="text-base font-medium leading-relaxed">{msg.text}</p>
+                      <p className="text-base font-medium leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                       {msg.audio_base64 && (
                         <CustomAudioPlayer
                           audioBase64={msg.audio_base64}
@@ -635,23 +635,24 @@ export function LiveSimulation() {
               className="fixed inset-0 bg-[#2F748E]/10 backdrop-blur-md z-[100]"
             />
             <motion.div
-              initial={{ x: '100%' }}
+              initial={{ x: language === 'AR' ? '-100%' : '100%' }}
               animate={{ x: 0 }}
-              exit={{ x: '100%' }}
+              exit={{ x: language === 'AR' ? '-100%' : '100%' }}
               transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-              className="fixed right-0 top-0 bottom-0 w-full md:w-[500px] bg-white/90 backdrop-blur-3xl z-[110] shadow-[-20px_0_100px_rgba(0,0,0,0.08)] border-l border-white/40 flex flex-col"
+              className={`fixed ${language === 'AR' ? 'left-0' : 'right-0'} top-0 bottom-0 w-full md:w-[500px] bg-white/90 backdrop-blur-3xl z-[110] shadow-[-20px_0_100px_rgba(0,0,0,0.08)] ${language === 'AR' ? 'border-r' : 'border-l'} border-white/40 flex flex-col`}
+              style={{ direction: language === 'AR' ? 'rtl' : 'ltr' }}
             >
               <div className="p-8 flex-1 overflow-y-auto scrollbar-hide">
-                <div className="flex items-center justify-between mb-8">
+                <div className={`flex items-center justify-between mb-8 ${language === 'AR' ? 'flex-row-reverse' : ''}`}>
                   <div className="flex items-center gap-4">
                     <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#20AA99] to-[#2F748E] flex items-center justify-center shadow-xl shadow-[#20AA99]/20">
                       {isHistoryDrawerOpen ? <Activity size={24} className="text-white" /> : <Sparkles size={24} className="text-white" />}
                     </div>
                     <div>
-                      <h2 className="text-2xl font-black text-[#2F748E] tracking-tight uppercase leading-none">
+                      <h2 className={`text-2xl font-black text-[#2F748E] tracking-tight uppercase leading-none ${language === 'AR' ? 'text-right' : ''}`}>
                         {isHistoryDrawerOpen ? 'Product History' : 'Candidates'}
                       </h2>
-                      <p className="text-[9px] font-black text-[#20AA99] uppercase tracking-[0.3em] mt-2">
+                      <p className={`text-[9px] font-black text-[#20AA99] uppercase tracking-[0.3em] mt-2 ${language === 'AR' ? 'text-right' : ''}`}>
                         {isHistoryDrawerOpen ? `${searchHistory.length} Recently Viewed` : `${results.length} Matches Detected`}
                       </p>
                     </div>
@@ -668,14 +669,14 @@ export function LiveSimulation() {
                   {(isHistoryDrawerOpen ? searchHistory : results).map((item, i) => (
                     <motion.div
                       key={i}
-                      initial={{ opacity: 0, x: 20 }}
+                      initial={{ opacity: 0, x: language === 'AR' ? -20 : 20 }}
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ delay: i * 0.1 }}
                       className={`bg-white rounded-[2rem] p-6 border border-[#20AA99]/10 hover:border-[#20AA99]/30 shadow-sm hover:shadow-md transition-all duration-500 cursor-pointer ${isHistoryDrawerOpen ? 'hover:bg-slate-50' : ''}`}
                       onClick={() => isHistoryDrawerOpen && handleManualSend(item.query)}
                     >
-                      <div className="flex items-center justify-between mb-4">
-                        <h3 className="text-xl font-black text-[#2F748E]">
+                      <div className={`flex items-center justify-between mb-4 ${language === 'AR' ? 'flex-row-reverse' : ''}`}>
+                        <h3 className={`text-xl font-black text-[#2F748E] ${language === 'AR' ? 'text-right' : ''}`}>
                           {isHistoryDrawerOpen ? item.query : item.name}
                         </h3>
                         {(isHistoryDrawerOpen ? item.resultsCount !== undefined : item.score) && (
@@ -686,7 +687,7 @@ export function LiveSimulation() {
                       </div>
 
                       {isHistoryDrawerOpen ? (
-                        <div className="flex items-center justify-between">
+                        <div className={`flex items-center justify-between ${language === 'AR' ? 'flex-row-reverse' : ''}`}>
                           <span className="text-[9px] font-black text-[#2F748E]/40 uppercase tracking-widest">
                             {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
@@ -696,24 +697,24 @@ export function LiveSimulation() {
                         </div>
                       ) : (
                         <>
-                          <div className="flex flex-wrap gap-2 mb-6">
+                          <div className={`flex flex-wrap gap-2 mb-6 ${language === 'AR' ? 'flex-row-reverse justify-end' : ''}`}>
                             <span className="px-3 py-1 bg-[#F4FBFF] text-[#2F748E] rounded-lg text-[9px] font-black uppercase tracking-tighter border border-[#20AA99]/5">{item.form}</span>
                             <span className="px-3 py-1 bg-white text-[#20AA99] rounded-lg text-[9px] font-black uppercase tracking-tighter border border-[#20AA99]/5">{item.brand || 'VITAL'}</span>
                             <span className="px-3 py-1 bg-[#2F748E]/5 text-[#2F748E] rounded-lg text-[9px] font-black uppercase tracking-tighter">{item.price}</span>
                           </div>
 
                           {item.explanation && (
-                            <div className="bg-[#F4FBFF] p-5 rounded-2xl border border-[#20AA99]/10 relative">
-                              <div className="absolute left-0 top-6 bottom-6 w-1 bg-gradient-to-b from-[#20AA99] to-[#2F748E] rounded-full" />
-                              <p className="text-sm text-[#2F748E] italic leading-relaxed pl-6 font-medium">"{item.explanation}"</p>
+                            <div className={`bg-[#F4FBFF] p-5 rounded-2xl border border-[#20AA99]/10 relative ${language === 'AR' ? 'text-right' : ''}`}>
+                              <div className={`absolute top-6 bottom-6 w-1 bg-gradient-to-b from-[#20AA99] to-[#2F748E] rounded-full ${language === 'AR' ? 'right-0' : 'left-0'}`} />
+                              <p className={`text-sm text-[#2F748E] italic leading-relaxed font-medium ${language === 'AR' ? 'pr-6' : 'pl-6'}`}>"{item.explanation}"</p>
                             </div>
                           )}
 
                           <button
                             onClick={(e) => { e.stopPropagation(); handleDownloadPrescription(item); }}
-                            className="w-full mt-6 py-4 bg-white border-2 border-[#20AA99]/20 text-[#20AA99] font-black rounded-2xl hover:bg-[#20AA99] hover:text-white transition-all uppercase tracking-widest text-[9px]"
+                            className={`w-full mt-6 py-4 bg-white border-2 border-[#20AA99]/20 text-[#20AA99] font-black rounded-2xl hover:bg-[#20AA99] hover:text-white transition-all uppercase tracking-widest text-[9px] flex items-center justify-center ${language === 'AR' ? 'flex-row-reverse' : ''}`}
                           >
-                            <Download size={14} className="inline mr-2" /> {t('sim.download_prescription')}
+                            <Download size={14} className={language === 'AR' ? 'ml-2' : 'mr-2'} /> {t('sim.download_prescription')}
                           </button>
                         </>
                       )}
@@ -740,4 +741,3 @@ export function LiveSimulation() {
     </main>
   );
 }
-

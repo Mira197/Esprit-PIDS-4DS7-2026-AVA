@@ -12,6 +12,7 @@ import {
   Settings,
   Shield,
   Play,
+  Brain,
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 
@@ -28,6 +29,7 @@ export function Sidebar() {
       items: [
         { name: 'Targeted Training ', href: '/bo1/training', icon: GraduationCap },
         { name: 'Start Simulation', href: '/bo1/simulation-config', icon: Play },
+        { name: 'Recommendation Engine', href: '/bo3/recommendation-engine', icon: Brain },
         { name: t('nav.live_visit_simulation'), href: '/live-visit-simulation', icon: Play },
         { name: t('nav.intelligent_calendar'), href: '/intelligent-calendar', icon: Play },
         { name: t('nav.commercial'), href: '/commercial', icon: Briefcase },

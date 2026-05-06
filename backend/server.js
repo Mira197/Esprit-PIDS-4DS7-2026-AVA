@@ -10,6 +10,7 @@ import avatarAyaRoute from "./routes/avatarAya.routes.js";
 
 import bo4Routes from "./routes/bo4.js"; // ✅ FIX
 import doctorRoutes from "./routes/bo4Doctor.js";
+import marketingRoutes from "./routes/marketing.js";
 
 import reportRoute from "./routes/reportRoute.js";
 import bo2VisitRoutes from "./routes/bo2Visit.routes.js";
@@ -46,6 +47,7 @@ mongoose.connect(MONGO_URI)
 
 
     app.use("/api/bo4", bo4Routes); // ✅ METTRE ICI
+    app.use("/api/marketing", marketingRoutes);
 
     app.use("/api/reports", reportRoute);
 
@@ -56,6 +58,7 @@ mongoose.connect(MONGO_URI)
     console.log("  - GET  /api/reports");
     console.log("  - GET  /api/reports/doctor/:doctor_id");
     console.log("  - GET  /api/reports/:id");
+    console.log("  - POST /api/marketing/send-email");
 
 
     app.listen(PORT, () => {

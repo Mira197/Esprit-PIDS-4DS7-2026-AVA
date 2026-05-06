@@ -61,8 +61,8 @@ const AI_SUGGESTIONS = [
   "Soulignez le taux de sécurité de 98,5% spécifiquement chez les patients de plus de 75 ans.",
 ];
 
-// Use the Node backend proxy only. It already forwards to the Python bridge.
-const API_BASE = import.meta.env.VITE_BO2_API_BASE || 'http://127.0.0.1:5000/api/bo2-simulation';
+// Use same-origin API path by default (works with Vite proxy and avoids cross-origin routing issues).
+const API_BASE = import.meta.env.VITE_BO2_API_BASE || '/api/bo2-simulation';
 
 // Grid columns helper based on sidebar collapse state and screen size
 function getGridColumns(sidebarCollapsed: boolean): string {

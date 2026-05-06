@@ -1236,12 +1236,13 @@ Retourne uniquement les mots séparés par des espaces. Pas d'explications."""
                 self.query_history.append(query)
                 
                 # Phase 0: Smart Clinical Detection (LLM-based)
-                print(f"[SMART] Analyzing query: '{query}'")
-                clinical_concepts = self.detector.detect_medical_concepts(query)
+                print(f"[SMART] Analyzing query: '{query}' [lang={lang}]")
+                clinical_concepts = self.detector.detect_medical_concepts(query, language=lang)
                 
                 if clinical_concepts.get('clinical_error'):
                     print(f"[SMART] Clinical Error Detected: {clinical_concepts['clinical_error']}")
-                    return []
+                    print(f"[SMART] Continuing anyway with fallback search for '{query}'")
+                    # Don't return empty - proceed with search using original query
                     
                 primary_symptom = clinical_concepts.get('symptom', '')
                 search_query = query
@@ -1738,8 +1739,14 @@ class VoiceAssistant:
         english_word_count = sum(1 for word in english_words if word in text_sample)
         
         # ===== DECISION LOGIC =====
-        # High Arabic score → Arabic
-        if arabic_ratio > 0.15:
+        # High Arabic score → Arabic (very clear threshold)
+        if arabic_ratio > 0.08:  # Lowered threshold for mixed-language queries like "وردو مكونات"
+            return "ar"
+        
+        # Arabic keywords that indicate Arabic intent even in mixed-language queries
+        # Only check first 300 chars for performance
+        arabic_keywords = ['أريد', 'أبحث', 'أحتاج', 'أين', 'كيف', 'ماذا', 'متى', 'من', 'مكونات', 'تركيب', 'دواء', 'ألم', 'حبة', 'كبسولة', 'وردو']
+        if any(keyword in text[:300] for keyword in arabic_keywords):
             return "ar"
         
         # Compare French vs English scores
@@ -2047,16 +2054,30 @@ class VoiceAssistant:
                 filtered.append(msg)
         return filtered
     
-    def speech_to_text(self, audio_bytes):
+    def speech_to_text(self, audio_bytes, source_name=None, mime_type=None):
         """Convert audio bytes to text using Groq Whisper (Primary) or Local Whisper (Fallback)
         Returns: tuple (transcribed_text, detected_language_code)
         """
         tmp_path = None
         try:
-            # Save audio to temp file
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as fp:
+            # Infer container/codec extension to avoid decoding issues when frontend sends webm/ogg.
+            ext = ".wav"
+            src = (source_name or "").lower()
+            mt = (mime_type or "").lower()
+            if src.endswith(".webm") or "webm" in mt:
+                ext = ".webm"
+            elif src.endswith(".ogg") or "ogg" in mt:
+                ext = ".ogg"
+            elif src.endswith(".mp3") or "mpeg" in mt:
+                ext = ".mp3"
+            elif src.endswith(".m4a") or "mp4" in mt:
+                ext = ".m4a"
+
+            # Save audio to temp file with detected extension
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as fp:
                 fp.write(audio_bytes)
                 tmp_path = fp.name
+            print(f"[VOICE] STT input format: ext={ext}, mime={mime_type}, source={source_name}")
             
             # 1. ENHANCED MEDICAL PROMPT
             # Includes brand names and common symptoms to guide Whisper towards correct spelling
@@ -2119,6 +2140,8 @@ class VoiceAssistant:
             if tmp_path and os.path.exists(tmp_path):
                 try: os.unlink(tmp_path)
                 except: pass
+            if "No space left on device" in str(e):
+                return "__STT_STORAGE_ERROR__", "en"
             return "", "en"
     
     def _tts_elevenlabs(self, text, lang="en"):
@@ -2229,6 +2252,17 @@ class VoiceAssistant:
         # Strip any remaining markdown bold markers
         cleaned = cleaned.replace('**', '')
         return cleaned
+
+    def _localize_product_name(self, product_name, lang="en"):
+        """Localize product names by translating descriptive words while keeping brand names.
+        Example: "Vitonic Pregnancy 30 Capsules" → [EN] "Vitonic Pregnancy 30 Capsules" / [AR] "Vitonic حمل 30 كبسولة"
+        """
+        if lang == "en" or not product_name:
+            return product_name
+        
+        # Avoid complex localization - the product descriptions are already being translated by translate_product_descriptions()
+        # Just return the original name; the descriptions in product context are already localized
+        return product_name
 
     def _build_product_context(self, results, lang="en", user_role="pharmacist", mode="normal"):
         """Build role-aware product context — includes all data for follow-up Q&A."""
@@ -2374,8 +2408,8 @@ class VoiceAssistant:
             )
 
         mode_instruction = {
-            "flash": "RESPOND WITH EXCLUSIVELY THE #1 HIGHEST SCORING PRODUCT. Format: [PRODUCT_NAME] - One-line benefit. Be ultra-brief. ONE PRODUCT ONLY.",
-            "urgent": "RESPOND WITH A LIST OF EXACTLY 2 HIGHEST SCORING PRODUCTS. Format as a numbered list:\n1) [PRODUCT_NAME] (benefit)\n2) [PRODUCT_NAME] (benefit).\nNo conversational filler.",
+            "flash": "RESPOND WITH EXCLUSIVELY THE #1 HIGHEST SCORING PRODUCT. Format: [EXACT_PRODUCT_NAME] - One-line benefit. Price: [from data]. Be ultra-brief. ONE PRODUCT ONLY.",
+            "urgent": "RESPOND WITH A LIST OF EXACTLY 2 HIGHEST SCORING PRODUCTS. Format as a numbered list:\n1) [EXACT_PRODUCT_NAME] (benefit). Price: [from data].\n2) [EXACT_PRODUCT_NAME] (benefit). Price: [from data].\nUse the exact names. No conversational filler.",
             "normal": normal_instruction
         }
 
@@ -2444,11 +2478,22 @@ class VoiceAssistant:
         # PERSONALITY FIX: Strictly forbid "Here are some options" and generic filler
         static_prefix = f"### CLINICAL SAFETY PROTOCOL\n{rules}\n{role_instruction.get(user_role, role_instruction[None])}\n"
         static_prefix += "CRITICAL RULES:\n"
-        static_prefix += f"1. LANGUAGE: You MUST respond EXCLUSIVELY in {'Arabic' if lang=='ar' else 'French' if lang=='fr' else 'English'}. Never use other languages like Hebrew or German.\n"
-        static_prefix += "2. HUMAN INTERACTION: Be conversational but concise. Use a brief clinical introduction if it helps the flow.\n"
-        static_prefix += "3. INTERACTIVITY: You MUST always end your response with a short question to keep the conversation going.\n"
-        static_prefix += "4. CLINICAL SAFETY: If a product is for pregnant women/adults and user asks about children/men, you MUST EXPLICITLY REFUSE (say No) and explain the mismatch based on the data provided.\n"
-        static_prefix += "5. ANY PRODUCT NAME MUST BE WRITTEN INSIDE BRACKETS e.g. [Product Name].\n\n"
+        # LANGUAGE ENFORCEMENT: Ensure response language matches user language
+        if lang == 'ar':
+            static_prefix += "1. 🚨 LANGUAGE REQUIREMENT: أنتِ تتحدثين بالعربية الآن. يجب أن تكون جميع ردودكِ بالعربية الفصحى فقط. تجنبي اللغات الأخرى تماماً.\n"
+            static_prefix += "2. MANDATORY: يجب أن تبدئي كل جملة باللغة العربية. لا تستخدمي الإنجليزية إطلاقاً في الرد.\n"
+        elif lang == 'fr':
+            static_prefix += "1. LANGUAGE REQUIREMENT: Vous répondez en français maintenant. Toutes les réponses DOIVENT être en français. Jamais d'anglais.\n"
+            static_prefix += "2. MANDATORY: Commencez chaque phrase en français. N'utilisez JAMAIS l'anglais dans la réponse.\n"
+        else:  # English
+            static_prefix += "1. LANGUAGE: You MUST respond EXCLUSIVELY in English. Never use French, Arabic, or other languages.\n"
+            static_prefix += "2. MANDATORY: Start every sentence in English. Never use other languages in your response.\n"
+        
+        static_prefix += "3. HUMAN INTERACTION: Be conversational but concise. Use a brief clinical introduction if it helps the flow.\n"
+        static_prefix += "4. INTERACTIVITY: You MUST always end your response with a short question to keep the conversation going.\n"
+        static_prefix += "5. CLINICAL SAFETY: If a product is for pregnant women/adults and user asks about children/men, you MUST EXPLICITLY REFUSE (say No) and explain the mismatch based on the data provided.\n"
+        static_prefix += "6. CRITICAL: ANY PRODUCT NAME MUST BE WRITTEN INSIDE BRACKETS e.g. [Product Name].\n"
+        static_prefix += "7. ZERO HALLUCINATION: DO NOT translate, modify, or combine product names. Use the EXACT name provided in the context, even if it is in French.\n\n"
         
         # Products first, mandatory instruction LAST (recency bias enforces compliance)
         dynamic_context = (

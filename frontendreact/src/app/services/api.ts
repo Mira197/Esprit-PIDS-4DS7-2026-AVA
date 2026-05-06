@@ -75,6 +75,7 @@ export const apiService = {
   processVoice: async (audioBlob: Blob, mode: string, role: string, history: any[], filters: any, currentResults: any[]) => {
     const formData = new FormData();
     formData.append('audio', audioBlob, 'recording.webm');
+    formData.append('audio_mime', audioBlob.type || 'audio/webm');
     formData.append('mode', mode);
     formData.append('role', role);
     formData.append('history', JSON.stringify(history));

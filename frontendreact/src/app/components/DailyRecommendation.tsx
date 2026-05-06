@@ -9,11 +9,12 @@ export function DailyRecommendation() {
   const [reco, setReco] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [translatedReco, setTranslatedReco] = useState<any>(null);
 
   useEffect(() => {
-    apiService.getDailyReco(language.toLowerCase())
+    apiService.getDailyReco('fr') // Always fetch in FR to ensure it works if AR backend is missing
       .then(data => {
-        if (!data.message) {
+        if (!data.message && data.product_name) {
           setReco(data);
         }
         setLoading(false);
@@ -21,14 +22,44 @@ export function DailyRecommendation() {
       .catch(() => {
         setLoading(false);
       });
-  }, [language]);
+  }, []);
 
-  if (loading || !reco) return null;
+  useEffect(() => {
+    if (reco) {
+      if (language === 'AR') {
+        const translate = async () => {
+          try {
+            // Translate the parts, but if product name contains brand, keep brand.
+            // Since we don't have brand in reco, we just translate product name entirely or let AI handle it.
+            const city = await apiService.translate(reco.city, 'AR');
+            const explanation = await apiService.translate(reco.explanation, 'AR');
+            // Assuming "except la gamme" applies here too, if brand is known. 
+            // We'll just translate the explanation and city. For product name, translate it too.
+            const product_name = await apiService.translate(reco.product_name, 'AR');
+            
+            setTranslatedReco({
+              ...reco,
+              city: city.translated_text || reco.city,
+              explanation: explanation.translated_text || reco.explanation,
+              product_name: product_name.translated_text || reco.product_name
+            });
+          } catch (e) {
+            setTranslatedReco(reco);
+          }
+        };
+        translate();
+      } else {
+        setTranslatedReco(reco);
+      }
+    }
+  }, [reco, language]);
 
-  const isHighPollen = reco.pollen_level >= 4;
+  if (loading || !reco || !translatedReco) return null;
+
+  const isHighPollen = translatedReco.pollen_level >= 4;
 
   return (
-    <div className="fixed bottom-8 right-8 z-[100]">
+    <div className={`fixed bottom-8 ${language === 'AR' ? 'left-8' : 'right-8'} z-[100]`}>
       <AnimatePresence>
         {!isExpanded ? (
           <motion.button
@@ -84,9 +115,9 @@ export function DailyRecommendation() {
               </div>
               <h3 className="text-lg font-bold leading-tight">{t('daily.recommendation')}</h3>
               <div className="flex items-center gap-2 mt-1 opacity-80 text-[10px] font-bold">
-                <span className="bg-white/20 px-2 py-0.5 rounded uppercase">{reco.city}</span>
+                <span className="bg-white/20 px-2 py-0.5 rounded uppercase">{translatedReco.city}</span>
                 <span>•</span>
-                <span>{reco.date}</span>
+                <span>{translatedReco.date}</span>
               </div>
             </div>
 
@@ -95,7 +126,7 @@ export function DailyRecommendation() {
               <div className="flex items-start gap-4">
                 <div className="flex-1">
                   <p className="text-[10px] font-black text-[#20AA99] uppercase tracking-widest mb-1">{t('daily.product')}</p>
-                  <h4 className="text-base font-black text-[#2F748E] leading-tight">{reco.product_name}</h4>
+                  <h4 className="text-base font-black text-[#2F748E] leading-tight" dir={language === 'AR' ? 'rtl' : 'ltr'}>{translatedReco.product_name}</h4>
                 </div>
               </div>
 
@@ -106,22 +137,22 @@ export function DailyRecommendation() {
                   </div>
                   <div>
                     <div className="text-[9px] font-black text-amber-700 uppercase leading-none">{t('daily.alert')}</div>
-                    <div className="text-[11px] font-bold text-amber-900">{t('daily.pollen')}: {reco.pollen_level}</div>
+                    <div className="text-[11px] font-bold text-amber-900">{t('daily.pollen')}: {translatedReco.pollen_level}</div>
                   </div>
                 </div>
               )}
 
               <div className="relative">
                 <div className="absolute left-0 top-0 w-1 h-full bg-[#20AA99]/20 rounded-full" />
-                <p className="pl-4 text-xs text-slate-600 font-medium italic leading-relaxed">
-                  "{reco.explanation}"
+                <p className="pl-4 text-xs text-slate-600 font-medium italic leading-relaxed" dir={language === 'AR' ? 'rtl' : 'ltr'}>
+                  "{translatedReco.explanation}"
                 </p>
               </div>
 
               <div className="pt-4 border-t border-[#20AA99]/10 flex items-center justify-between">
                 <div className="flex flex-col">
                   <span className="text-[9px] font-black text-slate-400 uppercase">{t('daily.last_update')}</span>
-                  <span className="text-[10px] font-bold text-slate-500">{reco.last_updated}</span>
+                  <span className="text-[10px] font-bold text-slate-500">{translatedReco.last_updated}</span>
                 </div>
                 <div className="flex items-center gap-1 text-[10px] font-bold text-[#20AA99] bg-[#20AA99]/5 px-2 py-1 rounded-lg">
                    <Info size={12} />

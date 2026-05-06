@@ -118,16 +118,17 @@ class SmartMedicalDetector:
             return self._fallback_detection(query, language)
     
     def _llm_detect(self, query: str, language: str) -> Dict[str, Any]:
-        """Use Groq LLM for intelligent medical detection"""
+        """Use Groq LLM for intelligent medical detection - handles EN/FR/AR"""
         
-        system_prompt = """Tu es un expert médical spécialisé dans l'analyse de demandes.
-Analyse la demande du utilisateur et extrais les CONCEPTS MÉDICAUX et les PARAMÈTRES de recherche.
-IMPORTANT: Comprends le CONTEXTE et fournis les traductions nécessaires pour la base de données.
+        system_prompt = """You are a medical expert analyzing user requests across English, French, and Arabic.
+Extract medical concepts and search parameters from the user query.
+IMPORTANT: Understand the CONTEXT and provide necessary translations for database search.
 
-Retourne TOUJOURS un JSON valide avec ces champs :
+Return ALWAYS a valid JSON with these fields:
 {
     "symptom": "primary symptom in English",
     "symptom_fr": "primary symptom translated to FRENCH (for DB search)",
+    "symptom_ar": "primary symptom in Arabic if applicable",
     "symptom_category": "pain|digestion|immunity|memory|skin|fatigue|nausea|respiratory|gynecology|prostate|circulatory|metabolic|other",
     "severity": "mild|moderate|severe|unknown",
     "population": "child|adult|pregnant|senior|general",
@@ -140,14 +141,17 @@ Retourne TOUJOURS un JSON valide avec ces champs :
     "confidence": 0.85
 }
 
-Règles:
-1. "symptom_fr" doit être le terme médical précis en FRANÇAIS.
-2. Détecte le "mode" (flash/urgent/normal) et le "role" (doctor/pharmacist) si mentionnés.
-3. Détecte le "budget" (nombre seul).
-4. VÉRIFICATION CLINIQUE: Si impossible (ex: "homme enceinte"), ajoute "clinical_error": "description".
+Rules:
+1. "symptom_fr" MUST be the precise medical term in FRENCH.
+2. "symptom_ar" is the term in Arabic if language is Arabic.
+3. Detect "mode", "role", and "budget" if mentioned.
+4. NEVER add "clinical_error" unless it's truly impossible (not just unusual).
+5. For Arabic queries, ensure you accurately understand the medical terminology.
+6. If unsure, err on the side of CONFIDENCE = 0.5 rather than rejecting the query.
 """
         
-        user_prompt = f"Demande du utilisateur ({language.upper()}): {query}\n\nExtraits les concepts médicaux en JSON."
+        language_label = {'en': 'English', 'fr': 'French', 'ar': 'Arabic'}.get(language, language.upper())
+        user_prompt = f"User request ({language_label}): {query}\n\nExtract medical concepts and return JSON."
         
         try:
             completion = self.groq_client.chat.completions.create(

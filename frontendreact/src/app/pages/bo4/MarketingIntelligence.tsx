@@ -1,5 +1,5 @@
-import { Sparkles, Image as ImageIcon, Users, CheckCircle2, Globe, FileText, Mail, Copy, Loader2, Wand2, SendHorizonal, ChevronDown, UserCheck } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { Sparkles, Image as ImageIcon, Users, CheckCircle2, Globe, FileText, Mail, Copy, Loader2, Wand2, SendHorizonal, ChevronDown, UserCheck, Paperclip, Trash2 } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
 
 const campaignTargets = ['Doctor', 'Pharmacist', 'Specialist', 'Hospital Administrator'];
 const languages = ['English', 'French', 'Arabic'];
@@ -7,6 +7,20 @@ const tones = ['Professionnel & inspirant', 'Chaleureux & bienveillant', 'Dynami
 const langMap: Record<string, string> = { English: 'english', French: 'français', Arabic: 'العربية' };
 const langFlag: Record<string, string> = { English: '🇬🇧', French: '🇫🇷', Arabic: '🇸🇦' };
 const langLabel: Record<string, string> = { English: 'English', French: 'Français', Arabic: 'عربي' };
+const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
+const ALLOWED_ATTACHMENT_MIME_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg']);
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let size = bytes / 1024;
+  let unitIndex = 0;
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex += 1;
+  }
+  return `${size.toFixed(size >= 10 ? 0 : 1)} ${units[unitIndex]}`;
+}
 
 // ✅ Use relative path → Vite proxy forwards to Express :3001
 const API_BASE = "/api/bo4";
@@ -66,7 +80,11 @@ export function MarketingIntelligence() {
   const [emailNlpError, setEmailNlpError]       = useState('');
   const [sendLoading, setSendLoading]           = useState(false);
   const [sendSuccess, setSendSuccess]           = useState(false);
+  const [sendSuccessMessage, setSendSuccessMessage] = useState('Email envoyé avec succès');
   const [sendError, setSendError]               = useState('');
+  const [attachments, setAttachments]           = useState<File[]>([]);
+  const [attachmentError, setAttachmentError]   = useState('');
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
 
   // ── Doctor selector from MongoDB ─────────────────────────────────────────
   const [specialties, setSpecialties]           = useState<string[]>([]);
@@ -98,6 +116,50 @@ export function MarketingIntelligence() {
     setSelectedDoctors(prev =>
       prev.includes(email) ? prev.filter(e => e !== email) : [...prev, email]
     );
+  };
+
+  const emailSubject = emailProduct.trim() ? `Présentation produit ${emailProduct.trim()}` : '';
+
+  const validateAndAddAttachments = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+
+    const acceptedFiles: File[] = [];
+    const problems: string[] = [];
+
+    Array.from(files).forEach((file) => {
+      const normalizedType = (file.type || '').toLowerCase();
+      const normalizedName = file.name.toLowerCase();
+      const extensionAllowed = /\.(pdf|png|jpe?g)$/i.test(normalizedName);
+      const mimeAllowed = ALLOWED_ATTACHMENT_MIME_TYPES.has(normalizedType);
+
+      if (!extensionAllowed || (!mimeAllowed && normalizedType)) {
+        problems.push(`${file.name} : format non supporté`);
+        return;
+      }
+
+      if (file.size > MAX_ATTACHMENT_SIZE) {
+        problems.push(`${file.name} : taille supérieure à 10 MB`);
+        return;
+      }
+
+      acceptedFiles.push(file);
+    });
+
+    if (acceptedFiles.length > 0) {
+      setAttachments((prev) => [...prev, ...acceptedFiles]);
+    }
+
+    setAttachmentError(problems.join(' • '));
+  };
+
+  const handleAttachmentChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    validateAndAddAttachments(event.target.files);
+    event.target.value = '';
+  };
+
+  const removeAttachment = (indexToRemove: number) => {
+    setAttachments((prev) => prev.filter((_, index) => index !== indexToRemove));
+    setAttachmentError('');
   };
 
   const handleGenerateCaption = async () => {
@@ -141,7 +203,6 @@ export function MarketingIntelligence() {
     setEmailLoading(true); setEmailError(''); setGeneratedEmail('');
     setSendSuccess(false); setSendError('');
     try {
-      // ⚠️ On génère SANS envoyer : on ne passe PAS doctorEmail ici
       const data = await safeFetch(`${API_BASE}/email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -149,7 +210,7 @@ export function MarketingIntelligence() {
           product:     emailProduct.trim(),
           target:      selectedTarget,
           language:    langMap[selectedLanguage] || 'français',
-          doctorEmail: '',   // pas d'envoi automatique
+          doctorEmail: '',
         }),
       });
       setGeneratedEmail(data.emailContent);
@@ -174,30 +235,47 @@ export function MarketingIntelligence() {
     finally { setEmailNlpLoading(false); }
   };
 
-  // ── Envoi manuel déclenché par le bouton "Envoyer" ──────────────────────────
+  // ── Envoi réel déclenché par le bouton Send Email ──────────────────────────
   const handleSendEmail = async () => {
-    const primaryEmail = doctorEmail.trim() || selectedDoctors[0] || '';
-    const ccEmails     = selectedDoctors.filter(e => e !== primaryEmail);
+    const primaryEmail = doctorEmail.trim();
+    const ccEmails     = selectedDoctors.filter(e => e && e !== primaryEmail);
 
-    if (!primaryEmail) { setSendError("Veuillez saisir ou sélectionner un email."); return; }
-    if (!generatedEmail.trim()) { setSendError("Veuillez d'abord générer un email."); return; }
+    if (!primaryEmail) { setSendError("Veuillez saisir l'adresse email principale dans To."); return; }
+    if (!emailSubject.trim()) { setSendError("Le sujet est vide."); return; }
+    if (!generatedEmail.trim()) { setSendError("Veuillez d'abord générer ou rédiger le contenu de l'email."); return; }
+
+    const formData = new FormData();
+    formData.append('to', primaryEmail);
+    formData.append('subject', emailSubject);
+    formData.append('body', generatedEmail.trim());
+    formData.append('cc', JSON.stringify(ccEmails));
+    attachments.forEach((file) => formData.append('attachments', file));
+
+    console.log("[EMAIL_SEND] payload", {
+      to: primaryEmail,
+      cc: ccEmails,
+      subject: emailSubject,
+      body: generatedEmail.trim(),
+      attachments: attachments.map((file) => file.name),
+    });
 
     setSendLoading(true); setSendError(''); setSendSuccess(false);
     try {
-      const data = await safeFetch(`${API_BASE}/email`, {
+      const data = await safeFetch(`/api/marketing/send-email`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          product:     emailProduct.trim(),
-          target:      selectedTarget,
-          language:    langMap[selectedLanguage] || 'français',
-          doctorEmail: primaryEmail,
-          ccEmails:    ccEmails,          // ← CC list
-          emailBody:   generatedEmail.trim(),
-        }),
+        body: formData,
       });
+      setSendSuccessMessage(attachments.length > 0 ? 'Email envoyé avec pièces jointes' : 'Email envoyé avec succès');
       setSendSuccess(true);
       setTimeout(() => setSendSuccess(false), 5000);
+      if (data?.message) {
+        console.log("[EMAIL_SEND] response", data);
+      }
+      setAttachments([]);
+      setAttachmentError('');
+      if (attachmentInputRef.current) {
+        attachmentInputRef.current.value = '';
+      }
     } catch (e: any) { setSendError(e.message); }
     finally { setSendLoading(false); }
   };
@@ -455,19 +533,58 @@ export function MarketingIntelligence() {
             )}
               {emailNlpSuccess && <div className="mb-3 p-3 rounded-lg text-sm border bg-green-50 border-green-200 text-green-700 flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/>Orthographe corrigée !</div>}
               {emailNlpError && <div className="mb-3 p-3 rounded-lg text-sm border bg-red-50 border-red-200 text-red-600">❌ {emailNlpError}</div>}
-              {sendSuccess && <div className="mb-3 p-3 rounded-lg text-sm border bg-green-50 border-green-200 text-green-700 flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/>✅ Email envoyé avec succès à <strong>{doctorEmail}</strong> !</div>}
+              {sendSuccess && <div className="mb-3 p-3 rounded-lg text-sm border bg-green-50 border-green-200 text-green-700 flex items-center gap-2"><CheckCircle2 className="w-4 h-4"/>Email envoyé avec succès</div>}
               {sendError && <div className="mb-3 p-3 rounded-lg text-sm border bg-red-50 border-red-200 text-red-600">❌ {sendError}</div>}
               {generatedEmail
                 ?<div className="mb-4">
-                    {doctorEmail&&<div className="flex flex-wrap gap-x-3 gap-y-1 mb-3 pb-3 border-b border-[#20AA99]/20 text-xs">
-                      <span className="text-[#2F748E]/60">To:</span><span className="font-medium text-[#2F748E]">{doctorEmail}</span>
-                      <span className="text-[#2F748E]/60 ml-auto">Subject:</span><span className="font-medium text-[#2F748E]">Présentation produit {emailProduct}</span>
-                    </div>}
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 mb-3 pb-3 border-b border-[#20AA99]/20 text-xs">
+                      <span className="text-[#2F748E]/60">To:</span><span className="font-medium text-[#2F748E]">{doctorEmail || '—'}</span>
+                      <span className="text-[#2F748E]/60">CC:</span><span className="font-medium text-[#2F748E]">{selectedDoctors.length > 0 ? selectedDoctors.join(', ') : '—'}</span>
+                      <span className="text-[#2F748E]/60 ml-auto">Subject:</span><span className="font-medium text-[#2F748E]">{emailSubject || '—'}</span>
+                    </div>
                     <div className="flex justify-between items-center mb-1">
                       <label className="text-xs font-medium text-[#2F748E]">Email <span className="text-[#20AA99]">(éditable — modifiez avant envoi)</span></label>
                       <span className="text-xs text-[#2F748E]/40">{generatedEmail.length} chars</span>
                     </div>
                     <textarea value={generatedEmail} onChange={e=>setGeneratedEmail(e.target.value)} rows={12} className={textareaCls}/>
+                    <div className="mt-4 p-4 rounded-xl border border-dashed border-[#20AA99]/30 bg-[#F4FBFF]">
+                      <div className="flex items-center justify-between gap-3 mb-3">
+                        <div className="flex items-center gap-2">
+                          <Paperclip className="w-4 h-4 text-[#20AA99]" />
+                          <h4 className="text-sm font-semibold text-[#2F748E]">Pièces jointes</h4>
+                        </div>
+                        <span className="text-xs text-[#2F748E]/60">PDF, PNG, JPG, JPEG - 10 MB max par fichier</span>
+                      </div>
+                      <input
+                        ref={attachmentInputRef}
+                        type="file"
+                        multiple
+                        accept=".pdf,.png,.jpg,.jpeg"
+                        onChange={handleAttachmentChange}
+                        className="block w-full text-sm text-[#2F748E] file:mr-4 file:rounded-lg file:border-0 file:bg-gradient-to-r file:from-[#20AA99] file:to-[#2F748E] file:px-4 file:py-2 file:text-sm file:font-medium file:text-white hover:file:cursor-pointer"
+                      />
+                      {attachmentError && <p className="mt-2 text-xs text-red-600">❌ {attachmentError}</p>}
+                      {attachments.length > 0 && (
+                        <div className="mt-3 space-y-2">
+                          {attachments.map((file, index) => (
+                            <div key={`${file.name}-${file.lastModified}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-[#20AA99]/20 bg-white px-3 py-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium text-[#2F748E]">{file.name}</p>
+                                <p className="text-xs text-[#2F748E]/50">{formatBytes(file.size)}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => removeAttachment(index)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Supprimer
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 :<div className="p-8 rounded-lg bg-[#F4FBFF] border border-[#20AA99]/20 mb-4 text-center min-h-[160px] flex flex-col items-center justify-center"><Mail className="w-12 h-12 mx-auto text-[#20AA99]/40 mb-3"/><p className="text-[#2F748E]/60">Enter a product name and click "Generate Email"</p></div>
               }
@@ -481,13 +598,13 @@ export function MarketingIntelligence() {
               {/* ── Bouton Envoyer séparé ── */}
               {generatedEmail&&(
                 <div className="mt-3 pt-3 border-t border-[#20AA99]/20">
-                  {!doctorEmail.trim()&&<p className="text-xs text-amber-600 mb-2">⚠️ Saisissez l'adresse email du docteur ci-dessus pour pouvoir envoyer.</p>}
+                  {!doctorEmail.trim()&&<p className="text-xs text-amber-600 mb-2">⚠️ Saisissez l'adresse email principale dans To pour pouvoir envoyer.</p>}
                   <button
                     onClick={handleSendEmail}
-                    disabled={sendLoading||!doctorEmail.trim()}
-                    className={`w-full py-3 rounded-lg font-semibold text-white shadow-lg transition-all flex items-center justify-center gap-2 ${sendLoading||!doctorEmail.trim()?'bg-gray-400 cursor-not-allowed':'bg-gradient-to-r from-[#2F748E] to-[#1a5570] hover:shadow-xl'}`}
+                    disabled={sendLoading||!doctorEmail.trim()||!generatedEmail.trim()||!emailSubject.trim()}
+                    className={`w-full py-3 rounded-lg font-semibold text-white shadow-lg transition-all flex items-center justify-center gap-2 ${sendLoading||!doctorEmail.trim()||!generatedEmail.trim()||!emailSubject.trim()?'bg-gray-400 cursor-not-allowed':'bg-gradient-to-r from-[#2F748E] to-[#1a5570] hover:shadow-xl'}`}
                   >
-                    {sendLoading?<><Loader2 className="w-5 h-5 animate-spin"/>Envoi en cours...</>:<><SendHorizonal className="w-5 h-5"/>Envoyer l'email au docteur</>}
+                    {sendLoading?<><Loader2 className="w-5 h-5 animate-spin"/>Envoi en cours...</>:<><SendHorizonal className="w-5 h-5"/>Send Email</>}
                   </button>
                 </div>
               )}

@@ -105,7 +105,14 @@ export async function createAvatarTalk({ text, lang }) {
       });
       
       if (result.ok) return await pollTalk(result.payload.id);
-      
+
+      // Graceful fallback on Payment Required (402)
+      if (result.status === 402) {
+        console.warn(`⚠️ [D-ID] Level 1 Payment Required (402). Using fallback.`);
+        const fallbackUrl = process.env.DID_FALLBACK_URL || null;
+        return { talk_id: null, video_url: fallbackUrl, error: 'd-id_payment_required', message: result.payload?.error?.message || 'D-ID payment required' };
+      }
+
       console.warn(`⚠️ [D-ID] Level 1 Failed (${result.status}):`, result.payload?.error?.message || "Unknown");
     }
   }
@@ -117,6 +124,13 @@ export async function createAvatarTalk({ text, lang }) {
   if (result2.ok) {
     console.log("✅ [D-ID] Level 2 Success!");
     return await pollTalk(result2.payload.id);
+  }
+
+  // Graceful fallback on Payment Required (402) for level 2
+  if (result2.status === 402) {
+    console.warn(`⚠️ [D-ID] Level 2 Payment Required (402). Using fallback.`);
+    const fallbackUrl = process.env.DID_FALLBACK_URL || null;
+    return { talk_id: null, video_url: fallbackUrl, error: 'd-id_payment_required', message: result2.payload?.error?.message || 'D-ID payment required' };
   }
 
   console.error("❌ [D-ID] All levels failed.", result2.payload);

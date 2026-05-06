@@ -45,6 +45,7 @@ export const router = createBrowserRouter([
       { path: "settings", Component: Settings },
       { path: "admin", Component: AdminPanel },
       { path: "simulation-config", Component: SimulationConfig },
+      { path: "bo3/recommendation-engine", Component: SimulationConfig },
       { path: "live-simulation", Component: LiveSimulation },
       { path: "performance-report", Component: PerformanceReport },
       { path: "bo1/training", Component: BO1TrainingMode },

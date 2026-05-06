@@ -181,70 +181,163 @@
   }
 }
 
-/* ============ ACCESSIBILITY STYLES ============ */
+/* ============ HIGH CONTRAST ACCESSIBLE MODE ============ */
 
-/* High Contrast Mode */
 html.high-contrast {
-  --background: #ffffff;
-  --foreground: #000000;
-  --card: #ffffff;
-  --card-foreground: #000000;
-  --primary: #000080;
-  --secondary: #008000;
-  --accent: #0000ff;
-  --border: #000000;
-  --muted: #f0f0f0;
-  --muted-foreground: #333333;
+  --background: #000000;
+  --foreground: #ffffff;
+  --primary: #ffff00;
+  --border: #ffffff;
 }
 
-html.high-contrast body {
-  @apply border-2 border-foreground;
-  background-color: #ffffff;
-  color: #000000;
+html.high-contrast {
+  background-color: #000000 !important;
+  color: #ffffff !important;
   font-weight: 600;
 }
 
-html.high-contrast button,
-html.high-contrast a,
-html.high-contrast input,
-html.high-contrast select {
-  @apply border-2 border-black;
-  font-weight: 700;
+html.high-contrast body {
+  background-color: #000000 !important;
+  color: #ffffff !important;
 }
 
-html.high-contrast h1, 
-html.high-contrast h2, 
-html.high-contrast h3, 
-html.high-contrast h4,
-html.high-contrast h5,
-html.high-contrast h6 {
-  @apply font-bold text-black;
-  text-decoration: underline;
+/* Remove decorative effects */
+html.high-contrast * {
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
-html.high-contrast .glass {
-  background-color: rgba(255, 255, 255, 0.95);
-  border: 2px solid #000000;
+/* Text */
+html.high-contrast p, html.high-contrast span, html.high-contrast li, html.high-contrast label {
+  color: #ffffff !important;
+}
+
+/* Headings - Yellow for emphasis */
+html.high-contrast h1, html.high-contrast h2, html.high-contrast h3, 
+html.high-contrast h4, html.high-contrast h5, html.high-contrast h6 {
+  color: #ffff00 !important;
+  font-weight: 800 !important;
+  margin: 16px 0 12px 0 !important;
+}
+
+/* Links - Yellow underlined */
+html.high-contrast a {
+  color: #ffff00 !important;
+  text-decoration: underline 2px !important;
+  text-underline-offset: 4px !important;
+  font-weight: 700 !important;
+}
+
+html.high-contrast a:hover {
+  background-color: #ffff00 !important;
+  color: #000000 !important;
+}
+
+/* Cards - Dark grey boxes */
+html.high-contrast .glass, html.high-contrast .glass-card, 
+html.high-contrast [class*="card"] {
+  background-color: #1a1a1a !important;
+  color: #ffffff !important;
+  border: 2px solid #ffffff !important;
+  padding: 12px !important;
+}
+
+/* Buttons - Yellow with black text */
+html.high-contrast button, html.high-contrast input[type="button"],
+html.high-contrast input[type="submit"], html.high-contrast [role="button"] {
+  background-color: #ffff00 !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+  font-weight: 700 !important;
+  padding: 10px 20px !important;
+  cursor: pointer !important;
+  border-radius: 3px !important;
+  min-height: 44px !important;
+}
+
+html.high-contrast button:hover {
+  background-color: #ffffff !important;
+  box-shadow: 0 0 0 3px #ffff00 !important;
+}
+
+html.high-contrast button:focus {
+  outline: 3px solid #ffff00 !important;
+  outline-offset: 2px !important;
+}
+
+/* Form inputs - White with black border */
+html.high-contrast input, html.high-contrast select, html.high-contrast textarea {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+  font-weight: 600 !important;
+  padding: 8px !important;
+  border-radius: 3px !important;
+}
+
+html.high-contrast input:focus, html.high-contrast select:focus, html.high-contrast textarea:focus {
+  outline: 3px solid #ffff00 !important;
+  outline-offset: 2px !important;
+}
+
+/* Alerts - Yellow background */
+html.high-contrast [role="alert"], html.high-contrast .alert {
+  background-color: #ffff00 !important;
+  color: #000000 !important;
+  border-left: 5px solid #000000 !important;
+  padding: 12px !important;
+  margin: 8px 0 !important;
+  border-radius: 3px !important;
+}
+
+/* Active tabs */
+html.high-contrast [aria-selected="true"], html.high-contrast .active {
+  background-color: #ffff00 !important;
+  color: #000000 !important;
+  font-weight: 700 !important;
 }
 
 /* Font Size: Large */
 html.font-large {
   --font-size: 18px;
+  font-size: 18px;
 }
 
 html.font-large h1 { @apply text-5xl; }
 html.font-large h2 { @apply text-4xl; }
 html.font-large h3 { @apply text-3xl; }
 html.font-large h4 { @apply text-2xl; }
+html.font-large h5 { @apply text-xl; }
+html.font-large h6 { @apply text-lg; }
 html.font-large body { @apply text-lg; }
+html.font-large p { @apply text-lg; }
+html.font-large span { @apply text-lg; }
+html.font-large button { @apply text-lg; }
+html.font-large a { @apply text-lg; }
+html.font-large label { @apply text-lg; }
+html.font-large li { @apply text-lg; }
+html.font-large td { @apply text-lg; }
+html.font-large th { @apply text-lg; }
 
 /* Font Size: Extra Large */
 html.font-xlarge {
   --font-size: 20px;
+  font-size: 20px;
 }
 
 html.font-xlarge h1 { @apply text-6xl; }
 html.font-xlarge h2 { @apply text-5xl; }
 html.font-xlarge h3 { @apply text-4xl; }
 html.font-xlarge h4 { @apply text-3xl; }
+html.font-xlarge h5 { @apply text-2xl; }
+html.font-xlarge h6 { @apply text-xl; }
 html.font-xlarge body { @apply text-xl; }
+html.font-xlarge p { @apply text-xl; }
+html.font-xlarge span { @apply text-xl; }
+html.font-xlarge button { @apply text-xl; }
+html.font-xlarge a { @apply text-xl; }
+html.font-xlarge label { @apply text-xl; }
+html.font-xlarge li { @apply text-xl; }
+html.font-xlarge td { @apply text-xl; }
+html.font-xlarge th { @apply text-xl; }

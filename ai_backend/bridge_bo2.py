@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import importlib
 import os
 import re
 import uuid
@@ -60,10 +61,11 @@ except Exception:
     GROQ_STT_OK = False
 
 try:
-    from gtts import gTTS
-
+    _gtts_mod = importlib.import_module("gtts")
+    gTTS = getattr(_gtts_mod, "gTTS")
     TTS_OK = True
 except Exception:
+    gTTS = None
     TTS_OK = False
 
 
