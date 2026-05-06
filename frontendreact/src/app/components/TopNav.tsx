@@ -178,18 +178,14 @@ export function TopNav() {
         </div>
 
         {/* Search Bar */}
-        <div className="flex-1 max-w-2xl mx-12">
-          <div className="relative group">
-            <div className="absolute inset-0 bg-[#20AA99]/5 rounded-2xl blur-xl group-focus-within:bg-[#20AA99]/10 transition-colors"></div>
-            <div className="relative flex items-center">
-              <Search className="absolute left-4 w-5 h-5 text-[#2F748E]/50 group-focus-within:text-[#20AA99] transition-colors" aria-hidden="true" />
-              <input
-                type="text"
-                placeholder={t('header.search')}
-                aria-label={t('header.search')}
-                className="w-full pl-12 pr-4 py-3 rounded-2xl bg-white/50 border border-white/30 focus:bg-white focus:border-[#20AA99]/50 focus:outline-none focus:ring-4 focus:ring-[#20AA99]/10 transition-all text-[#2F748E] placeholder:text-[#2F748E]/30"
-              />
-            </div>
+        <div className="flex-1 max-w-xl mx-8">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#2F748E]/40" />
+            <input
+              type="text"
+              placeholder="Search..."
+              className="w-full pl-10 pr-4 py-2 rounded-lg bg-white border border-[#20AA99]/20 focus:outline-none focus:ring-2 focus:ring-[#20AA99]/50 focus:border-transparent transition-all text-[#2F748E]"
+            />
           </div>
         </div>
 

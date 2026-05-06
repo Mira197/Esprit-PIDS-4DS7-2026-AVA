@@ -26,8 +26,8 @@ export function Sidebar() {
     {
       name: t('nav.ai_modes'),
       items: [
-        { name: t('nav.training'), href: '/training', icon: GraduationCap },
-        { name: t('nav.start_sim'), href: '/simulation-config', icon: Play },
+        { name: 'Targeted Training ', href: '/bo1/training', icon: GraduationCap },
+        { name: 'Start Simulation', href: '/bo1/simulation-config', icon: Play },
         { name: t('nav.live_visit_simulation'), href: '/live-visit-simulation', icon: Play },
         { name: t('nav.intelligent_calendar'), href: '/intelligent-calendar', icon: Play },
         { name: t('nav.commercial'), href: '/commercial', icon: Briefcase },
@@ -53,6 +53,11 @@ export function Sidebar() {
       ],
     },
   ];
+
+  const isActivePath = (href: string) => {
+    if (href === '/') return location.pathname === '/';
+    return location.pathname === href || location.pathname.startsWith(`${href}/`);
+  };
 
   return (
     <aside className="w-72 glass border-r border-white/20 h-full overflow-hidden flex flex-col z-50">
@@ -87,7 +92,7 @@ export function Sidebar() {
                   </p>
                   <div className="space-y-1">
                     {section.items.map((item) => {
-                      const isActive = location.pathname === item.href;
+                      const isActive = isActivePath(item.href);
                       return (
                         <Link
                           key={item.name}
@@ -115,18 +120,18 @@ export function Sidebar() {
                 </div>
               ) : (
                 <Link
-                  to={section.href}
+                  to={section.href || '/'}
                   className={`
                     group relative flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300
                     ${
-                      location.pathname === section.href
+                      section.href && isActivePath(section.href)
                         ? 'bg-[#20AA99] text-white shadow-xl shadow-[#20AA99]/20'
                         : 'text-[#2F748E]/60 hover:bg-white/50 hover:text-[#20AA99] hover:shadow-sm'
                     }
                   `}
                 >
-                  <section.icon className={`w-5 h-5 shrink-0 transition-transform duration-300 ${location.pathname === section.href ? 'scale-110' : 'group-hover:scale-110'}`} />
-                  <span className={`text-sm font-bold whitespace-nowrap overflow-hidden text-ellipsis ${location.pathname === section.href ? '' : 'font-medium'}`}>
+                  {section.icon ? <section.icon className={`w-5 h-5 shrink-0 transition-transform duration-300 ${section.href && isActivePath(section.href) ? 'scale-110' : 'group-hover:scale-110'}`} /> : null}
+                  <span className={`text-sm font-bold whitespace-nowrap overflow-hidden text-ellipsis ${section.href && isActivePath(section.href) ? '' : 'font-medium'}`}>
                     {section.name}
                   </span>
                 </Link>
