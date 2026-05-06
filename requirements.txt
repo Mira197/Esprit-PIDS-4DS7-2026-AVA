@@ -11,7 +11,7 @@ python-docx>=1.1.0
 python-pptx>=0.6.23
 reportlab>=4.2.0
 arabic-reshaper>=3.0.0
-python-bidi>=0.6.0
+# python-bidi>=0.6.0  # Commented: requires MSVC build tools (link.exe)
 openai-whisper>=20231117
 edge-tts>=6.1.0
 imageio-ffmpeg
@@ -31,7 +31,7 @@ langchain
 langchain-community
 langchain-huggingface
 langchain-chroma
-fasttext-wheel>=0.9.2
+# fasttext-wheel>=0.9.2  # Commented: requires Microsoft C++ Build Tools
 gTTS>=2.4.0
 SpeechRecognition>=3.10.0
 pydantic>=2.7.0
@@ -51,5 +51,4 @@ torch
 torchvision
 torchaudio
 transformers>=4.30.0
-elevenlabs
-
+# elevenlabs  # Commented: Windows long path issue with this package

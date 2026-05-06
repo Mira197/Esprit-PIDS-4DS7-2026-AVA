@@ -17,9 +17,8 @@ import { AdminPanel } from "./pages/AdminPanel";
 import { SimulationConfig } from "./pages/bo3/SimulationConfig";
 import { LiveSimulation } from "./pages/bo3/LiveSimulation";
 import { PerformanceReport } from "./pages/PerformanceReport";
-import { SimulationConfig } from "./pages/SimulationConfig";
-import { LiveSimulation } from "./pages/LiveSimulation";
-import { PerformanceReport } from "./pages/PerformanceReport";
+
+
 import { BO1SimulationConfig } from "./pages/bo1/BO1SimulationConfig";
 import { BO1LiveSimulation } from "./pages/bo1/BO1LiveSimulation";
 import { BO1PerformanceReport } from "./pages/bo1/BO1PerformanceReport";
@@ -48,10 +47,6 @@ export const router = createBrowserRouter([
       { path: "simulation-config", Component: SimulationConfig },
       { path: "live-simulation", Component: LiveSimulation },
       { path: "performance-report", Component: PerformanceReport },
-    ],
-  },
-      { path: "performance-report", Component: PerformanceReport },
-
       { path: "bo1/training", Component: BO1TrainingMode },
       { path: "bo1/simulation-config", Component: BO1SimulationConfig },
       { path: "bo1/performance-report", Component: BO1PerformanceReport },

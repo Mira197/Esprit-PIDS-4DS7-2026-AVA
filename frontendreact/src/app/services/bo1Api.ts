@@ -129,11 +129,18 @@ export interface AvatarTalkResponse {
   status: string;
 }
 
+const BO1_API_PREFIX = "/api/bo1";
+
 function getApiBaseUrl() {
+  // In development, use relative paths (proxied through Vite dev server)
+  // In production, use configured URL or fallback to relative paths
+  if ((import.meta as any).env.DEV) {
+    return "";
+  }
   return (
     (import.meta as any).env?.VITE_BO1_API_BASE_URL ||
     (import.meta as any).env?.VITE_API_BASE_URL ||
-    "http://127.0.0.1:8000"
+    ""
   );
 }
 
@@ -143,11 +150,10 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(url, init);
   } catch (err: any) {
-    const base = getApiBaseUrl();
     const msg =
       err?.name === "TypeError"
-        ? `Failed to fetch: cannot reach API at ${base} (request: ${path}). Is the FastAPI server running, and does VITE_BO1_API_BASE_URL match the backend port?`
-        : `Request failed for ${base}${path}`;
+        ? `Failed to fetch: cannot reach API (request: ${path}). Is the FastAPI server running at port 8000?`
+        : `Request failed for ${path}`;
     throw new Error(msg);
   }
   if (!res.ok) {
@@ -174,14 +180,14 @@ export const bo1Api = {
   health: () => apiFetch<{ status: "ok" }>(`/health`),
 
   startSimulation: (payload: SimulationStartRequest) =>
-    apiFetch<SimulationStartResponse>(`/bo1/simulation/start`, {
+    apiFetch<SimulationStartResponse>(`${BO1_API_PREFIX}/simulation/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
 
   sendMessage: (params: { session_id: string; text: string; groq_api_key?: string }) =>
-    apiFetch<SimulationMessageResponse>(`/bo1/simulation/message`, {
+    apiFetch<SimulationMessageResponse>(`${BO1_API_PREFIX}/simulation/message`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(params),
@@ -202,14 +208,14 @@ export const bo1Api = {
     if (params.elevenlabs_api_key) fd.append("elevenlabs_api_key", params.elevenlabs_api_key);
     if (typeof params.enable_tts === "boolean") fd.append("enable_tts", String(params.enable_tts));
 
-    return apiFetch<SimulationVoiceResponse>(`/bo1/simulation/voice`, {
+    return apiFetch<SimulationVoiceResponse>(`${BO1_API_PREFIX}/simulation/voice`, {
       method: "POST",
       body: fd,
     });
   },
 
   evaluateSimulation: (params: { session_id: string; groq_api_key?: string; user_id?: string }) =>
-    apiFetch<SimulationEvaluateResponse>(`/bo1/simulation/evaluate`, {
+    apiFetch<SimulationEvaluateResponse>(`${BO1_API_PREFIX}/simulation/evaluate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(params),
@@ -218,7 +224,7 @@ export const bo1Api = {
   generatePdfReport: async (session_id: string) => {
     const fd = new FormData();
     fd.append("session_id", session_id);
-    const url = `${getApiBaseUrl()}/bo1/report/pdf`;
+    const url = `${getApiBaseUrl()}${BO1_API_PREFIX}/report/pdf`;
     const res = await fetch(url, { method: "POST", body: fd });
     if (!res.ok) {
       throw new Error(`${res.status} ${res.statusText}`);
@@ -233,7 +239,7 @@ export const bo1Api = {
     generation?: QuizGenerationMode;
     groq_api_key?: string;
   }) =>
-    apiFetch<any[]>(`/bo1/training/quiz`, {
+    apiFetch<any[]>(`${BO1_API_PREFIX}/training/quiz`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -252,7 +258,7 @@ export const bo1Api = {
     generation?: QuizGenerationMode;
     groq_api_key?: string;
   }) =>
-    apiFetch<any[]>(`/bo1/training/situational-quiz`, {
+    apiFetch<any[]>(`${BO1_API_PREFIX}/training/situational-quiz`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -286,7 +292,7 @@ export const bo1Api = {
             generation: params?.generation,
             groq_api_key: params?.groq_api_key,
           };
-    return apiFetch<any[]>(`/bo1/training/flashcards`, {
+    return apiFetch<any[]>(`${BO1_API_PREFIX}/training/flashcards`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -301,23 +307,23 @@ export const bo1Api = {
     messages: ChatMessage[];
     groq_api_key?: string;
   }) =>
-    apiFetch<{ messages: ChatMessage[] }>(`/bo1/training/micro-simulation`, {
+    apiFetch<{ messages: ChatMessage[] }>(`${BO1_API_PREFIX}/training/micro-simulation`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
 
   getRecommendations: (score_data: any, max_recs = 3) =>
-    apiFetch<any[]>(`/bo1/training/recommendations`, {
+    apiFetch<any[]>(`${BO1_API_PREFIX}/training/recommendations`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ score_data, max_recs }),
     }),
 
-  getProgression: (user_id: string) => apiFetch<ProgressionStateResponse>(`/bo1/progression/${user_id}`),
+  getProgression: (user_id: string) => apiFetch<ProgressionStateResponse>(`${BO1_API_PREFIX}/progression/${user_id}`),
 
   updateProgression: (payload: ProgressionUpdateRequest) =>
-    apiFetch<ProgressionStateResponse>(`/bo1/progression/update`, {
+    apiFetch<ProgressionStateResponse>(`${BO1_API_PREFIX}/progression/update`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -326,43 +332,43 @@ export const bo1Api = {
   // ========== NOUVELLES MÉTHODES ==========
 
   getProgressionHistory: (user_id: string) =>
-    apiFetch<ProgressionHistoryResponse>(`/bo1/progression/${user_id}/history`, {
+    apiFetch<ProgressionHistoryResponse>(`${BO1_API_PREFIX}/progression/${user_id}/history`, {
       method: "GET",
     }),
 
   startMicroSim: (payload: StartMicroSimRequest) =>
-    apiFetch<StartMicroSimResponse>(`/bo1/training/micro-simulation/start`, {
+    apiFetch<StartMicroSimResponse>(`${BO1_API_PREFIX}/training/micro-simulation/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
 
   continueMicroSim: (payload: ContinueMicroSimRequest) =>
-    apiFetch<ContinueMicroSimResponse>(`/bo1/training/micro-simulation`, {
+    apiFetch<ContinueMicroSimResponse>(`${BO1_API_PREFIX}/training/micro-simulation`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
 
   evaluateMicroSim: (payload: MicroSimEvaluateRequest) =>
-    apiFetch<MicroSimEvaluateResponse>(`/bo1/training/micro-simulation/evaluate`, {
+    apiFetch<MicroSimEvaluateResponse>(`${BO1_API_PREFIX}/training/micro-simulation/evaluate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
 
   createAvatarTalk: (text: string, language: LanguageCode = "fr") =>
-    apiFetch<AvatarTalkResponse>(`/bo1/avatar/talk`, {
+    apiFetch<AvatarTalkResponse>(`${BO1_API_PREFIX}/avatar/talk`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, language }),
     }),
 
-  getAvatarTalkStatus: (talkId: string) => apiFetch<AvatarTalkResponse>(`/bo1/avatar/talk/${encodeURIComponent(talkId)}`),
+  getAvatarTalkStatus: (talkId: string) => apiFetch<AvatarTalkResponse>(`${BO1_API_PREFIX}/avatar/talk/${encodeURIComponent(talkId)}`),
 
   getAvatarVideoProxyUrl: (videoUrl: string) => {
     const base = getApiBaseUrl();
-    return `${base}/bo1/avatar/video-proxy?url=${encodeURIComponent(videoUrl)}`;
+    return `${base}${BO1_API_PREFIX}/avatar/video-proxy?url=${encodeURIComponent(videoUrl)}`;
   },
 };
 

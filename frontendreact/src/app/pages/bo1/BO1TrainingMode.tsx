@@ -425,7 +425,7 @@ export function BO1TrainingMode() {
 
           <AnimatePresence mode="wait">
             {/* Quiz Produits */}
-            <TabsContent value="quiz" className="mt-0 outline-none">
+            <TabsContent key="quiz" value="quiz" className="mt-0 outline-none">
               <motion.div 
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -601,7 +601,7 @@ export function BO1TrainingMode() {
             </TabsContent>
 
             {/* Quiz Situationnel */}
-            <TabsContent value="situational" className="mt-0 outline-none">
+            <TabsContent key="situational" value="situational" className="mt-0 outline-none">
               <motion.div 
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -779,7 +779,7 @@ export function BO1TrainingMode() {
             </TabsContent>
 
             {/* Flashcards - UI améliorée avec logique intacte */}
-            <TabsContent value="flashcards" className="mt-0 outline-none">
+            <TabsContent key="flashcards" value="flashcards" className="mt-0 outline-none">
               <motion.div 
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
@@ -902,7 +902,7 @@ export function BO1TrainingMode() {
             </TabsContent>
 
             {/* Micro-Simulation - UI améliorée avec logique intacte */}
-            <TabsContent value="micro" className="mt-0 outline-none">
+            <TabsContent key="micro" value="micro" className="mt-0 outline-none">
               <motion.div 
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -1052,7 +1052,7 @@ export function BO1TrainingMode() {
             </TabsContent>
 
             {/* Progression - UI améliorée avec données intactes */}
-            <TabsContent value="progress" className="mt-0 outline-none">
+            <TabsContent key="progress" value="progress" className="mt-0 outline-none">
               <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="space-y-8">
                  <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                     {[
