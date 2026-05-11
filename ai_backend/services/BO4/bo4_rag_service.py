@@ -3,17 +3,15 @@ import re
 import sys
 import os
 import chromadb
-from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+from chromadb.utils import embedding_functions
 
 CHROMA_DIR = "ai_backend/rag/chroma_db"
 
-embedding_function = DefaultEmbeddingFunction()
+EMBED_MODEL = "BAAI/bge-m3"
+embedding_function = embedding_functions.SentenceTransformerEmbeddingFunction(model_name=EMBED_MODEL)
 client = chromadb.PersistentClient(path=CHROMA_DIR)
 
-collection = client.get_or_create_collection(
-    name="products",
-    embedding_function=embedding_function
-)
+collection = client.get_or_create_collection(name="products")
 
 # ── stderr logger safe pour Windows (pas d'emojis, encoding UTF-8 forcé) ─────
 def _log(msg: str):
@@ -27,8 +25,9 @@ def _log(msg: str):
 
 
 def search_product_context(query: str, n_results: int = 3) -> str:
+    query_embedding = embedding_function([query])[0]
     results = collection.query(
-        query_texts=[query],
+        query_embeddings=[query_embedding],
         n_results=n_results
     )
     documents = results.get("documents", [[]])[0]
@@ -78,8 +77,9 @@ def product_exists_in_rag(product_name: str) -> bool:
                 return True
 
         # Strategy 3 : fallback sémantique
+        query_embedding = embedding_function([product_name])[0]
         semantic = collection.query(
-            query_texts=[product_name],
+            query_embeddings=[query_embedding],
             n_results=3,
             include=["distances", "metadatas"]
         )

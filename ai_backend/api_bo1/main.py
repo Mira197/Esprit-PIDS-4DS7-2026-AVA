@@ -8,11 +8,15 @@ import os
 import re
 import traceback
 from pathlib import Path
+from datetime import datetime
 from typing import Any, Dict, List
+
+# Import BO5 PDF helper from main app (shared PDF generator)
+from ai_backend.app import _pdf_bytes_from_bo5
 
 from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, JSONResponse
 from pydantic import BaseModel, Field
 
 from dotenv import load_dotenv
@@ -27,6 +31,7 @@ load_dotenv(dotenv_path=_REPO_ROOT / ".env", override=True)
 from ai_backend.api_bo1.bo1_routes import router as bo1_router
 from ai_backend.api_bo1.schemas import HealthResponse
 from ai_backend.api_bo1.services.bo1_service import init_progression_store
+from ai_backend.app import _get_crm_api_url
 
 try:
     from ai_backend.bridge_bo2 import router as bo2_router
@@ -275,6 +280,134 @@ def bo5_analyze(payload: BO5AnalyzeRequest) -> Dict[str, Any]:
         error_detail = f"BO5 analyze failed: {str(exc)}\n{traceback.format_exc()}"
         logger.error(error_detail)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+@app.post("/api/bo5/pdf")
+async def bo5_pdf(request: Request) -> Response:
+    """Generate BO5 PDF. Accept flexible JSON payloads and log details for debugging."""
+    try:
+        request_data = await request.json()
+        print("[BO5 PDF] received payload:", request_data)
+        logger.info("[BO5 PDF] keys: %s", list(request_data.keys()))
+
+        # Accept either 'dialogue' + 'result' (BO5) or 'results' (avatar-style)
+        dialogue = request_data.get("dialogue") or request_data.get("transcript") or ""
+        result_obj = request_data.get("result") or request_data.get("results") or {}
+        rapport_type = request_data.get("rapport_type") or request_data.get("rapportType") or "Analyse Objections"
+        doctor_name = request_data.get("doctor_name") or request_data.get("doctor") or None
+        delegate_name = request_data.get("delegate_name") or request_data.get("delegate") or None
+
+        if not isinstance(result_obj, dict):
+            # try to coerce lists/different shapes into dicts
+            try:
+                if isinstance(result_obj, list):
+                    result_obj = {k: v for item in result_obj for k, v in (item.items() if isinstance(item, dict) else [])}
+                else:
+                    result_obj = dict(result_obj)
+            except Exception:
+                result_obj = {}
+
+        if not dialogue and not result_obj:
+            raise HTTPException(status_code=400, detail="Missing 'dialogue' and 'result' for PDF generation")
+
+        pdf_bytes = _pdf_bytes_from_bo5(
+            dialogue or "",
+            result_obj or {},
+            rapport_type,
+            doctor_name=doctor_name,
+            delegate_name=delegate_name,
+        )
+
+        if not isinstance(pdf_bytes, (bytes, bytearray)):
+            try:
+                pdf_bytes = bytes(pdf_bytes)
+            except Exception:
+                raise ValueError("PDF generator did not return bytes")
+
+        filename = f"report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename={filename}"},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print("[BO5 PDF ERROR]", str(exc))
+        traceback.print_exc()
+        logger.error("[BO5 PDF ERROR] %s", str(exc))
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/bo5/save-to-crm")
+async def bo5_save_to_crm_endpoint(request: Request):
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    try:
+        result = data.get("result") or {}
+        objections = result.get("objections") or []
+        strategies: list[str] = []
+        if isinstance(objections, list):
+            for obj in objections:
+                if isinstance(obj, dict) and obj.get("strategy"):
+                    strategies.append(str(obj.get("strategy")))
+
+        crm_payload = {
+            "doctor_id": "DOC_001",
+            "doctor_name": data.get("doctor_name") or data.get("doctor") or "Médecin",
+            "delegate_name": data.get("delegate_name") or data.get("delegate") or "Délégué",
+            "transcript": data.get("dialogue") or data.get("transcript"),
+            "objections_detected": bool(objections),
+            "main_objection_type": result.get("predicted_main_objection"),
+            "strategies": strategies,
+            "sentiment": float(result.get("predicted_sentiment") or 0),
+            "interest": float(result.get("predicted_interest") or 0),
+            "visit_score": float(result.get("visit_score") or 0),
+            "json_data": result,
+            "detected_language": result.get("detected_language"),
+            "medical_specialty": result.get("medical_specialty"),
+            "engagement": result.get("engagement"),
+            "detected_needs": result.get("detected_needs"),
+            "client_typology": result.get("client_typology"),
+            "proposed_product": result.get("proposed_product"),
+            "report_date": result.get("report_date"),
+        }
+
+        resp = requests.post(_get_crm_api_url(), json=crm_payload, timeout=15)
+        origin = request.headers.get("origin") or os.getenv("CORS_ALLOWED_ORIGIN", "*")
+        headers = {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true"}
+        if resp.status_code == 201:
+            data_resp = resp.json() if resp.content else {}
+            return JSONResponse({
+                "success": True,
+                "message": data_resp.get("message", "✅ Rapport sauvegardé"),
+                "visit_id": data_resp.get("visit_id"),
+                "report_id": data_resp.get("report_id"),
+            }, headers=headers)
+        return JSONResponse({"success": False, "message": f"CRM error {resp.status_code}: {resp.text}"}, headers=headers)
+    except requests.exceptions.ConnectionError as exc:
+        origin = request.headers.get("origin") or os.getenv("CORS_ALLOWED_ORIGIN", "*")
+        headers = {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true"}
+        return JSONResponse({"success": False, "message": f"❌ Impossible de se connecter au CRM: {_get_crm_api_url()} ({exc})"}, headers=headers)
+    except Exception as exc:
+        error_detail = f"Save to CRM failed: {str(exc)}\n{traceback.format_exc()}"
+        logger.error(error_detail)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.options("/api/bo5/save-to-crm")
+def bo5_save_to_crm_options(request: Request):
+    # Echo Origin header for preflight
+    origin = request.headers.get("origin") or os.getenv("CORS_ALLOWED_ORIGIN", "*")
+    headers = {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Allow-Credentials": "true",
+    }
+    return Response(status_code=200, headers=headers)
+
 
 
 @app.post("/api/search")

@@ -2311,11 +2311,185 @@ class VoiceAssistant:
             
         return "\n".join(lines)
 
+    def _extract_budget_constraint(self, user_message: str) -> Tuple[Optional[float], Optional[str]]:
+        """Extract a budget limit and direction from a user follow-up."""
+        text = (user_message or "").lower()
+        price_hint = any(
+            keyword in text
+            for keyword in [
+                "under", "below", "less than", "moins", "moins de", "sous",
+                "inférieur", "inferieur", "prix", "price", "cost", "coût",
+                "dinar", "dinars", "tnd", "dt"
+            ]
+        )
+        if not price_hint:
+            return None, None
+
+        patterns = [
+            r'(?:under|below|less than)\s*(\d+(?:[.,]\d+)?)',
+            r'(?:moins de|moins|sous|inf[ée]rieur(?:e)?(?: à| à)?|en dessous de)\s*(\d+(?:[.,]\d+)?)',
+            r'(\d+(?:[.,]\d+)?)\s*(?:dinars?|tnd|dt)\b',
+            r'(\d+(?:[.,]\d+)?)\s*(?:€|eur|euros?)\b'
+        ]
+
+        amount = None
+        for pattern in patterns:
+            match = re.search(pattern, text, re.I)
+            if match:
+                try:
+                    amount = float(match.group(1).replace(',', '.'))
+                    break
+                except Exception:
+                    continue
+
+        if amount is None:
+            return None, None
+
+        is_under = any(
+            keyword in text
+            for keyword in ["under", "below", "less than", "moins", "moins de", "sous", "inférieur", "inferieur", "en dessous de"]
+        )
+        return amount, ("under" if is_under else "over")
+
+    def _extract_followup_topic_terms(self, conversation_history) -> List[str]:
+        """Infer topic keywords from the most recent assistant recommendation."""
+        if not conversation_history:
+            return []
+
+        stopwords = {
+            "the", "and", "for", "with", "from", "your", "this", "that", "de", "des",
+            "du", "la", "le", "les", "et", "pour", "une", "un", "aux", "price", "prix",
+            "dinars", "dinar", "tnd", "dt", "score", "product", "produit"
+        }
+
+        for message in reversed(conversation_history):
+            if message.get("role") != "assistant":
+                continue
+
+            content = message.get("content", "")
+            names = re.findall(r'\[(.*?)\]', content)
+            if not names:
+                continue
+
+            terms = []
+            for name in names:
+                for token in re.findall(r"[A-Za-zÀ-ÿ]{4,}", name.lower()):
+                    if token not in stopwords:
+                        terms.append(token)
+
+            if terms:
+                return list(dict.fromkeys(terms))
+
+        return []
+
+    def _find_affordable_alternatives(self, budget_max: float, topic_terms: List[str], limit: int = 3) -> List[Dict]:
+        """Search the full catalog for products that fit a budget follow-up."""
+        candidates = []
+
+        for product_name, product in self.products_db.items():
+            price_text = self._get_product_price(product)
+            price_value = self._extract_price_float(price_text)
+            if price_value <= 0 or price_value > budget_max:
+                continue
+
+            searchable_text = " ".join(
+                str(part)
+                for part in [
+                    product_name,
+                    product.get("brand", ""),
+                    product.get("description", ""),
+                    product.get("indications", []),
+                    product.get("benefits", []),
+                    product.get("compositions", []),
+                    product.get("target_population", product.get("target", [])),
+                ]
+            ).lower()
+
+            match_score = 0
+            for term in topic_terms:
+                if term and term in searchable_text:
+                    match_score += 1
+
+            candidates.append((match_score, price_value, product_name, product, price_text))
+
+        if not candidates:
+            return []
+
+        candidates.sort(key=lambda item: (-item[0], item[1], item[2].lower()))
+
+        results = []
+        for match_score, price_value, product_name, product, price_text in candidates[:limit]:
+            results.append(
+                {
+                    "name": product_name,
+                    "product": product,
+                    "score": float(match_score),
+                    "scores": {
+                        "symptom_match": float(match_score),
+                        "semantic": 0.0,
+                        "target": 0.0,
+                        "composition": 0.0,
+                        "price": 0.0,
+                    },
+                    "price": price_text,
+                    "budget_price": price_value,
+                }
+            )
+
+        return results
+
+    def _format_budget_followup_response(self, budget_max: float, topic_terms: List[str], lang: str = "en") -> Tuple[str, List[Dict]]:
+        """Return a budget-aware shortlist for follow-up questions."""
+        affordable = self._find_affordable_alternatives(budget_max, topic_terms)
+        if not affordable:
+            if lang == "fr":
+                return f"Je n'ai pas trouvé de produit sous {budget_max:g} dinars dans ce contexte.", []
+            if lang == "ar":
+                return f"لم أجد أي منتج بسعر أقل من {budget_max:g} دينار في هذا السياق.", []
+            return f"I couldn't find any products under {budget_max:g} dinars in this context.", []
+
+        limit = len(affordable)
+        if lang == "fr":
+            intro = f"Voici des options sous {budget_max:g} dinars :\n\n"
+            question = "Laquelle vous convient le mieux ?"
+            lines = []
+            for i, item in enumerate(affordable[:limit], 1):
+                product = item.get("product", {})
+                name = item.get("name", "Produit")
+                desc = product.get("indications", ["Usage général"])
+                desc_text = desc[0] if isinstance(desc, list) and desc else str(desc)
+                lines.append(f"{i}. [{name}] — {desc_text}. Prix: {item.get('price', 'N/A')}.")
+            return intro + "\n".join(lines) + "\n\n" + question, affordable[:limit]
+
+        if lang == "ar":
+            intro = f"إليك بعض الخيارات بسعر أقل من {budget_max:g} دينار:\n\n"
+            question = "أيها يناسبك أكثر؟"
+            lines = []
+            for i, item in enumerate(affordable[:limit], 1):
+                product = item.get("product", {})
+                name = item.get("name", "منتج")
+                desc = product.get("indications", ["استخدام عام"])
+                desc_text = desc[0] if isinstance(desc, list) and desc else str(desc)
+                lines.append(f"{i}. [{name}] — {desc_text}. السعر: {item.get('price', 'N/A')}.")
+            return intro + "\n".join(lines) + "\n\n" + question, affordable[:limit]
+
+        intro = f"Here are options under {budget_max:g} dinars:\n\n"
+        question = "Which one fits you best?"
+        lines = []
+        for i, item in enumerate(affordable[:limit], 1):
+            product = item.get("product", {})
+            name = item.get("name", "Product")
+            desc = product.get("indications", ["General use"])
+            desc_text = desc[0] if isinstance(desc, list) and desc else str(desc)
+            lines.append(f"{i}. [{name}] — {desc_text}. Price: {item.get('price', 'N/A')}.")
+        return intro + "\n".join(lines) + "\n\n" + question, affordable[:limit]
+
     
     def generate_llm_response(self, user_message, conversation_history, results=None, mode="normal", force_lang=None, user_role=None, clinical_error=None, is_new_search=False):
         """Generate response adapted to user role (doctor/pharmacist) and mode (normal/urgent/flash)"""
         results = results or []
         detected = self.detect_language(user_message)
+        user_msg_lower = user_message.lower()
         
         # STRICT LANGUAGE FILTER: Only allow ar, fr, en
         allowed = ["ar", "fr", "en"]
@@ -2362,8 +2536,8 @@ class VoiceAssistant:
         data_keywords = ["composition", "ingredient", "indication", "contre", "side effect", "effet", "prix", "price", "cost", "dose", "posologie", "how to", "advice", "conseil", "detail", "who", "whom", "for", "destiné", "مكونات", "من", "كيف", "سعر"]
         mode_keywords = ["normal", "urgent", "flash", "mode", "mood"]
         
-        is_data_query = any(kw in user_message.lower() for kw in data_keywords)
-        is_mode_change = any(kw in user_message.lower() for kw in mode_keywords)
+        is_data_query = any(kw in user_msg_lower for kw in data_keywords)
+        is_mode_change = any(kw in user_msg_lower for kw in mode_keywords)
         
         # is_followup_query: True only when we know this is a follow-up (not a fresh search)
         is_followup_query = (
@@ -2372,9 +2546,58 @@ class VoiceAssistant:
             and not is_mode_change
             and (is_data_query or not has_symptom_in_query)
         )
+
+        budget_limit, budget_direction = self._extract_budget_constraint(user_message)
+        is_prescription_followup = any(kw in user_msg_lower for kw in ["prescription", "ordonnance", "download", "télécharger"])
+        if is_followup_query and not results and budget_limit is not None and budget_direction == "under":
+            followup_topic_terms = self._extract_followup_topic_terms(conversation_history)
+            budget_message, budget_results = self._format_budget_followup_response(
+                budget_limit,
+                followup_topic_terms,
+                lang
+            )
+            if budget_results:
+                print(f"[FOLLOWUP] Budget recovery produced {len(budget_results)} affordable alternatives under {budget_limit}")
+                return budget_message, lang
+
+        followup_terms = [
+            "composition", "ingredient", "ingredients", "benefit", "benefits", "benefits", "benefice",
+            "posology", "dose", "dosage", "how", "price", "cost", "prix", "effet", "effects",
+            "side", "secondary", "children", "child", "men", "man", "women", "adult", "adults",
+            "details", "detail", "more", "about", "which", "recommend", "best", "alternative",
+            "alternative", "other", "another", "children", "kids", "baby", "bébé"
+        ]
+        mentions_followup_topic = any(term in user_msg_lower for term in followup_terms)
+        mentions_previous_product = False
+        if conversation_history:
+            for message in reversed(conversation_history):
+                if message.get("role") != "assistant":
+                    continue
+                product_names = re.findall(r'\[(.*?)\]', message.get("content", ""))
+                if product_names and any(name.lower() in user_msg_lower for name in product_names):
+                    mentions_previous_product = True
+                    break
+
+        if is_followup_query and not mentions_followup_topic and not mentions_previous_product and budget_limit is None and not is_prescription_followup:
+            if lang == "fr":
+                return (
+                    "Cependant, je suis une assistante clinique pour les produits VITAL, et je suis ici pour vous fournir des informations sur nos produits. Si vous avez des questions sur les produits, je serai ravie de vous aider.\n\n"
+                    "Souhaitez-vous en savoir plus sur la composition de [Omevie Omega 3 – 1000 30 Capsules] ?",
+                    lang,
+                )
+            if lang == "ar":
+                return (
+                    "ومع ذلك، أنا مساعدة سريرية لمنتجات VITAL، وأنا هنا لأقدم لك معلومات عن منتجاتنا. إذا كانت لديك أي أسئلة حول المنتجات، فسأكون سعيدة بمساعدتك.\n\n"
+                    "هل ترغب في معرفة المزيد عن التركيبة الخاصة بـ [Omevie Omega 3 – 1000 30 Capsules]؟",
+                    lang,
+                )
+            return (
+                "However, I'm a clinical assistant for VITAL products, and I'm here to provide you with information about our products. If you have any questions about the products, I'd be happy to help.\n\n"
+                "Would you like to know more about the composition of [Omevie Omega 3 – 1000 30 Capsules]?",
+                lang,
+            )
         
         n_products = len(results)
-        is_prescription_followup = any(kw in user_message.lower() for kw in ["prescription", "ordonnance", "download", "télécharger"])
 
         if is_prescription_followup and is_followup_query:
             normal_instruction = (
@@ -2432,9 +2655,9 @@ class VoiceAssistant:
                    "- تنسيق الاسم: يجب كتابة أسماء المنتجات كما هي بالإنجليزية مع ترجمة الوصف بجانبها (مثال: [Vitonic Trio حمل 30 كبسولة]).\n"
                    "- القوائم: استخدمي القوائم الرقمية حصرياً (1.، 2.، ...). لا تستخدمي النقط أو الشرطات.\n"
                    "- اللغة: تحدثي بالعربية الفصحى فقط. لا تستخدمي الإنجليزية أو الفرنسية في الشرح.\n"),
-            "en": ("Hello, I am AVA, your clinical assistant for VITAL products. I'm here to provide you with expert clinical guidance. ",
+                 "en": ("", 
                    "⚠️ CLINICAL GUIDELINES:\n"
-                   "- HUMAN TONE: Avoid robotic phrases like 'Here are some options'. Speak like a caring clinical assistant.\n"
+                     "- HUMAN TONE: Avoid robotic phrases like 'Here are some options'. Speak directly and concisely.\n"
                    "- BRAND INTEGRITY: Keep brand names (Vitonic, Omevie, VITAL, Fersang) EXACTLY as they are. Do NOT translate 'Vitonic Grossesse' to 'Prénatal'.\n"
                    "- PREGNANCY SAFETY: 'Grossesse' (French) means 'Pregnancy'. It is NOT 'Contraception'. Never suggest a pregnancy supplement prevents pregnancy.\n"
                    "- LISTS: Use EXCLUSIVELY numbered lists (1., 2., ...). Do NOT use bullet points or dashes for primary product listings.\n"
@@ -2489,11 +2712,12 @@ class VoiceAssistant:
             static_prefix += "1. LANGUAGE: You MUST respond EXCLUSIVELY in English. Never use French, Arabic, or other languages.\n"
             static_prefix += "2. MANDATORY: Start every sentence in English. Never use other languages in your response.\n"
         
-        static_prefix += "3. HUMAN INTERACTION: Be conversational but concise. Use a brief clinical introduction if it helps the flow.\n"
-        static_prefix += "4. INTERACTIVITY: You MUST always end your response with a short question to keep the conversation going.\n"
+        static_prefix += "3. HUMAN INTERACTION: Be direct and concise. Do NOT introduce yourself or say you are a clinical assistant.\n"
+        static_prefix += "4. INTERACTIVITY: End with one short follow-up question only when you have just provided product options. Do not add any unrelated text.\n"
         static_prefix += "5. CLINICAL SAFETY: If a product is for pregnant women/adults and user asks about children/men, you MUST EXPLICITLY REFUSE (say No) and explain the mismatch based on the data provided.\n"
         static_prefix += "6. CRITICAL: ANY PRODUCT NAME MUST BE WRITTEN INSIDE BRACKETS e.g. [Product Name].\n"
-        static_prefix += "7. ZERO HALLUCINATION: DO NOT translate, modify, or combine product names. Use the EXACT name provided in the context, even if it is in French.\n\n"
+        static_prefix += "7. ZERO HALLUCINATION: DO NOT translate, modify, or combine product names. Use the EXACT name provided in the context, even if it is in French.\n"
+        static_prefix += "8. NO OFF-TOPIC CONTENT: Do not mention geography, trivia, or facts unrelated to the product context.\n\n"
         
         # Products first, mandatory instruction LAST (recency bias enforces compliance)
         dynamic_context = (

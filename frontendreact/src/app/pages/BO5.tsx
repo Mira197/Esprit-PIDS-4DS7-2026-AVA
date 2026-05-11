@@ -202,9 +202,13 @@ async function downloadBo5Pdf(params: {
   doctorName?: string;
   delegateName?: string;
 }): Promise<void> {
-  const apiBase = getApiBaseUrl();
+  const API_BASE = (import.meta as any).env?.VITE_AI_API_BASE || (import.meta as any).env?.VITE_AI_BACKEND_URL || 'http://127.0.0.1:8000';
+  const endpoint = `${API_BASE.replace(/\/$/, '')}/api/bo5/pdf`;
   const resultTrimmed = trimResultForPdf(params.result);
-  const resp = await safeFetch(`${apiBase}/api/bo5/pdf`, {
+
+  console.log('PDF EXPORT DEBUG', { endpoint, payload: { dialogue: params.dialogue, result: resultTrimmed } });
+
+  const resp = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -217,8 +221,9 @@ async function downloadBo5Pdf(params: {
   });
 
   if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(text || `PDF export failed (${resp.status})`);
+    const text = await resp.text().catch(() => null);
+    console.error('PDF export backend error:', { status: resp.status, text });
+    throw new Error(`PDF export failed (${resp.status}): ${text || resp.statusText}`);
   }
 
   const blob = await resp.blob();
@@ -236,9 +241,10 @@ async function saveBo5ToCrm(params: {
   doctorName?: string;
   delegateName?: string;
 }): Promise<{ success: boolean; message?: string; visit_id?: string; report_id?: string }> {
-  const apiBase = getApiBaseUrl();
+  const API_BASE = (import.meta as any).env?.VITE_AI_API_BASE || (import.meta as any).env?.VITE_AI_BACKEND_URL || 'http://127.0.0.1:8000';
   const resultTrimmed = trimResultForCrm(params.result);
-  const resp = await safeFetch(`${apiBase}/api/bo5/save-to-crm`, {
+  const endpoint = `${API_BASE.replace(/\/$/, '')}/api/bo5/save-to-crm`;
+  const resp = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -250,8 +256,9 @@ async function saveBo5ToCrm(params: {
   });
 
   if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(text || `CRM save failed (${resp.status})`);
+    const text = await resp.text().catch(() => null);
+    console.error('CRM save backend error:', { status: resp.status, text });
+    throw new Error(`CRM save failed (${resp.status}): ${text || resp.statusText}`);
   }
 
   return (await resp.json()) as any;

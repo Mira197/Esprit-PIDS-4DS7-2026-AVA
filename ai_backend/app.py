@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, List, Optional, Dict
 
 import requests
-from fastapi import FastAPI, File, HTTPException, UploadFile, Form
+from fastapi import FastAPI, File, HTTPException, UploadFile, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -769,15 +769,27 @@ def process_text(request: TextProcessRequest):
 		if "flash" in transcribed_lower: current_mode = "flash"
 		elif "urgent" in transcribed_lower or "urgency" in transcribed_lower: current_mode = "urgent"
 
-		# Search intent detection
+		# Search intent vs Follow-up detection
+		follow_up_keywords = {
+			"en": ["which", "best", "price", "under", "dinar", "composition", "how to", "posology", "dosage", "dose", "side effect", "why", "detail", "more", "about", "this one", "this product", "first", "second", "third", "mode", "filter", "cheap"],
+			"fr": ["lequel", "meilleur", "prix", "moins de", "dinar", "composition", "comment", "posologie", "postologie", "dose", "dosage", "pourquoi", "détail", "plus", "sur", "celui", "ce produit", "premier", "deuxième", "mode", "filtre", "moins cher", "effets secondaires", "contre-indication"],
+			"ar": ["أيها", "أفضل", "سعر", "أقل", "دينار", "مكونات", "كيف", "لماذا", "تفاصيل", "أكثر", "عن", "هذا", "المنتج", "الأول", "الثاني", "وضع", "أرخص", "جرعة", "أعراض", "موانع"]
+		}
+		kw_lang = detected_lang if detected_lang in follow_up_keywords else "en"
+		definitely_follow_up = len(prev_results) > 0 and any(re.search(rf"\b{re.escape(kw)}\b", transcribed_lower, re.I) for kw in follow_up_keywords[kw_lang])
+
 		search_keywords = {
-			"en": ["find", "product", "recommend", "need", "pain", "symptom", "problem", "medicine"],
-			"fr": ["cherche", "produit", "recommande", "besoin", "douleur", "symptôme"],
-			"ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض"]
+			"en": ["find", "product", "recommend", "need", "pain", "symptom", "problem", "medicine", "for"],
+			"fr": ["cherche", "produit", "recommande", "besoin", "douleur", "symptôme", "pour"],
+			"ar": ["أبحث", "منتج", "أحتاج", "ألم", "عرض", "مرض", "لـ"]
 		}
 		
-		kw_lang = detected_lang if detected_lang in search_keywords else "en"
-		is_new_search = any(re.search(rf"\b{re.escape(kw)}\b", transcribed_lower, re.I) for kw in search_keywords[kw_lang])
+		kw_lang_search = detected_lang if detected_lang in search_keywords else "en"
+		is_new_search = not definitely_follow_up and any(re.search(rf"\b{re.escape(kw)}\b", transcribed_lower, re.I) for kw in search_keywords[kw_lang_search])
+		
+		# Fallback: if we have NO previous results, always try a new search
+		if not prev_results:
+			is_new_search = True
 		
 		target_ui_lang = detected_lang if detected_lang in ['ar', 'fr', 'en'] else ui_filters.get('language', 'en')
 
