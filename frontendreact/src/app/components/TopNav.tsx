@@ -52,7 +52,7 @@ export function TopNav() {
       return;
     }
 
-    let timeoutId: NodeJS.Timeout;
+    let timeoutId: ReturnType<typeof window.setTimeout> | undefined;
     let lastSpokenTarget: HTMLElement | null = null;
 
     const handleMouseOver = (e: MouseEvent) => {
@@ -78,7 +78,9 @@ export function TopNav() {
 
       if (textToRead && textToRead.length > 0 && textToRead.length < 500) {
         e.stopPropagation();
-        clearTimeout(timeoutId);
+        if (timeoutId !== undefined) {
+          clearTimeout(timeoutId);
+        }
         
         timeoutId = setTimeout(async () => {
           window.speechSynthesis.cancel();
@@ -140,7 +142,9 @@ export function TopNav() {
     };
 
     const handleMouseOut = () => {
-        clearTimeout(timeoutId);
+        if (timeoutId !== undefined) {
+          clearTimeout(timeoutId);
+        }
     };
 
     window.addEventListener('mouseover', handleMouseOver);
@@ -149,7 +153,9 @@ export function TopNav() {
     return () => {
       window.removeEventListener('mouseover', handleMouseOver);
       window.removeEventListener('mouseout', handleMouseOut);
-      clearTimeout(timeoutId);
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
       window.speechSynthesis.cancel();
     };
   }, [hoverReaderEnabled, language]);
@@ -159,7 +165,7 @@ export function TopNav() {
       <div className="h-full px-8 flex items-center justify-between">
         {/* AVA Logo and Title */}
         <div className="flex items-center gap-6">
-          <div className="flex items-center gap-4 group cursor-pointer" onClick={() => navigate('/')}>
+          <div className="flex items-center gap-4 group cursor-pointer" onClick={() => navigate('/dashboard')}>
             <div className="relative">
               <div className="absolute -inset-1 brand-gradient rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200"></div>
               <div className="relative w-11 h-11 rounded-xl bg-white flex items-center justify-center shadow-2xl overflow-hidden" aria-hidden="true">
@@ -312,6 +318,16 @@ export function TopNav() {
               <p className="text-[10px] text-white/70 font-medium">Administrator</p>
             </div>
           </div>
+
+          {/* Static Logout Button (frontend-only) */}
+          <button
+            onClick={() => navigate('/login')}
+            className="flex items-center gap-2 px-3 py-2 rounded-md bg-white text-[#0f5060] hover:bg-[#20AA99] hover:text-white transition-all shadow-sm"
+            aria-label="Logout"
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M16 17l5-5-5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/><path d="M21 12H9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/><path d="M13 19H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            <span className="text-sm font-medium">Logout</span>
+          </button>
         </div>
       </div>
     </header>

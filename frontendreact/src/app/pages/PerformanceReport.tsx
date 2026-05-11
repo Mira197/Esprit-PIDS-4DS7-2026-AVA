@@ -260,7 +260,7 @@ export function PerformanceReport() {
             <Link to="/live-simulation" className="text-muted-foreground hover:text-foreground text-sm font-medium py-2 px-4 transition-colors">
               Retry Simulation
             </Link>
-            <Link to="/" className="bg-primary text-primary-foreground hover:bg-primary/90 text-sm font-medium py-2 px-6 rounded-lg shadow-lg shadow-primary/20 transition-all flex items-center gap-2">
+            <Link to="/dashboard" className="bg-primary text-primary-foreground hover:bg-primary/90 text-sm font-medium py-2 px-6 rounded-lg shadow-lg shadow-primary/20 transition-all flex items-center gap-2">
               Back to Dashboard
               <CheckCircle size={16} />
             </Link>

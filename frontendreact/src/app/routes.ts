@@ -1,4 +1,4 @@
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, redirect } from "react-router";
 import { Layout } from "./components/Layout";
 import { Dashboard } from "./pages/Dashboard";
 import { TrainingMode } from "./pages/TrainingMode";
@@ -24,13 +24,18 @@ import { BO1LiveSimulation } from "./pages/bo1/BO1LiveSimulation";
 import { BO1PerformanceReport } from "./pages/bo1/BO1PerformanceReport";
 import { BO1TrainingMode } from "./pages/bo1/BO1TrainingMode";
 import { BO1Analytics } from "./pages/bo1/BO1Analytics";
+import Login from "./pages/Login";
 
 export const router = createBrowserRouter([
   {
     path: "/",
+    loader: () => redirect('/login'),
+  },
+  {
+    path: "/",
     Component: Layout,
     children: [
-      { index: true, Component: Dashboard },
+      { path: "dashboard", Component: Dashboard },
       { path: "training", Component: TrainingMode },
       { path: "commercial", Component: CommercialMode },
       { path: "marketing", Component: MarketingIntelligence },
@@ -61,5 +66,9 @@ export const router = createBrowserRouter([
   {
     path: "/bo1/live-simulation",
     Component: BO1LiveSimulation,
+  },
+  {
+    path: "/login",
+    Component: Login,
   },
 ]);

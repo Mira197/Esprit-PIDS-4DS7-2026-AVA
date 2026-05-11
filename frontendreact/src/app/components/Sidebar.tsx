@@ -17,13 +17,21 @@ import {
 import { useLanguage } from '../contexts/LanguageContext';
 
 const avaLogo = new URL('../../assets/ava_logo.png', import.meta.url).href;
+// Use local doctor image if present, otherwise fallback to external placeholder
+const doctorImage = (() => {
+  try {
+    return new URL('../../assets/profile2.jpg', import.meta.url).href;
+  } catch (e) {
+    return 'https://i.pravatar.cc/150?img=47';
+  }
+})();
 
 export function Sidebar() {
   const location = useLocation();
   const { t } = useLanguage();
 
   const navigation = [
-    { name: t('nav.dashboard'), href: '/', icon: LayoutDashboard },
+    { name: t('nav.dashboard'), href: '/dashboard', icon: LayoutDashboard },
     {
       name: t('nav.ai_modes'),
       items: [
@@ -64,21 +72,19 @@ export function Sidebar() {
   return (
     <aside className="w-72 glass border-r border-white/20 h-full overflow-hidden flex flex-col z-50">
       <div className="flex flex-col h-full">
-        {/* Brand/Logo Header */}
-        <div className="p-8">
-          <div className="flex items-center gap-4 group cursor-pointer">
+        {/* Doctor Profile Header */}
+        <div className="p-6">
+          <div className="flex items-center gap-4">
             <div className="relative">
-              <div className="absolute -inset-1 brand-gradient rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-1000"></div>
-              <div className="relative w-10 h-10 rounded-xl bg-white flex items-center justify-center shadow-lg overflow-hidden">
-                <img src={avaLogo} alt="AVA Logo" className="w-7 h-7 object-contain" />
+              <div className="relative w-14 h-14 rounded-full bg-white flex items-center justify-center shadow-lg overflow-hidden">
+                <img src={doctorImage} alt="Dr. Sarah Martinez" className="w-full h-full object-cover rounded-full" />
               </div>
+              {/* online status */}
+              <span className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-green-400 ring-2 ring-white shadow-sm" aria-hidden="true" />
             </div>
-            <div>
-              <p className="font-bold text-[#2F748E] tracking-tight">AVA Systems</p>
-              <div className="flex items-center gap-1">
-                <div className="w-1.5 h-1.5 rounded-full bg-[#20AA99] animate-pulse"></div>
-                <p className="text-[10px] font-bold text-[#20AA99] uppercase tracking-widest">Medical AI</p>
-              </div>
+            <div className="min-w-0">
+              <p className="font-semibold text-[#0f5060] truncate">Dr. Sarah Martinez</p>
+              <p className="text-[11px] text-[#20AA99] font-medium mt-0.5">Cardiologist</p>
             </div>
           </div>
         </div>
